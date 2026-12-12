@@ -2831,6 +2831,49 @@ func TestOpenAIGatewayService_SelectAccountWithScheduler_SessionStickyEscapeDisa
 	require.True(t, decision.StickySessionHit)
 }
 
+func TestSubscriptionOnlyGroupImagesAndResponses(t *testing.T) {
+	for _, advanced := range []string{"true", "false"} {
+		t.Run("advanced="+advanced, func(t *testing.T) {
+			cfg := newSchedulerTestSubscriptionPriorityConfig()
+			cfg.RunMode = config.RunModeSimple
+			groupID, other := int64(42), int64(43)
+			cfg.Gateway.OpenAISubscriptionOnlyGroupIDs = []int64{groupID}
+			accounts := []Account{
+				{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 1},
+				{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1, Priority: 10, Credentials: map[string]any{"plan_type": "plus"}},
+			}
+			svc := &OpenAIGatewayService{
+				cfg: cfg, accountRepo: schedulerTestOpenAIAccountRepo{accounts: accounts},
+				cache: &schedulerTestGatewayCache{}, rateLimitService: newOpenAIAdvancedSchedulerRateLimitService(advanced),
+				concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{acquireResults: map[int64]bool{1: true, 2: true}}),
+			}
+			ctx := WithOpenAIImagesEndpoint(WithOpenAIImageGenerationIntent(context.Background()))
+			selected, _, err := svc.SelectAccountWithSchedulerForImages(ctx, &groupID, "", "gpt-image-2", nil, OpenAIImagesCapabilityNative)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), selected.Account.ID)
+			selected.ReleaseFunc()
+
+			exhausted := map[int64]struct{}{2: {}}
+			catalog, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", "", exhausted)
+			require.ErrorIs(t, err, ErrNoAvailableAccounts)
+			require.Nil(t, catalog)
+			selected, err = svc.SelectAccountWithLoadAwareness(ctx, &groupID, "", "gpt-5.4", exhausted)
+			require.ErrorIs(t, err, ErrNoAvailableAccounts)
+			require.Nil(t, selected)
+			selected, _, err = svc.SelectAccountWithSchedulerForImages(ctx, &groupID, "", "gpt-image-2", exhausted, OpenAIImagesCapabilityNative)
+			require.ErrorIs(t, err, ErrNoAvailableAccounts)
+			require.Nil(t, selected)
+			selected, _, err = svc.SelectAccountWithSchedulerForCapability(context.Background(), &groupID, "", "", "gpt-5.4", exhausted, OpenAIUpstreamTransportAny, OpenAIEndpointCapabilityResponses, false, false, false)
+			require.ErrorIs(t, err, ErrNoAvailableAccounts)
+			require.Nil(t, selected)
+			selected, _, err = svc.SelectAccountWithSchedulerForImages(ctx, &other, "", "gpt-image-2", exhausted, OpenAIImagesCapabilityNative)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), selected.Account.ID)
+			selected.ReleaseFunc()
+		})
+	}
+}
+
 func TestOpenAIGatewayService_SelectAccountWithScheduler_SubscriptionPriorityChoosesSubscriptionPoolFirst(t *testing.T) {
 	ctx := context.Background()
 	groupID := int64(10120)

@@ -79,6 +79,20 @@ func TestLoadServerTimingConfig(t *testing.T) {
 	})
 }
 
+func TestOpenAISubscriptionOnlyGroups(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("RUN_MODE", RunModeSimple)
+	t.Setenv("GATEWAY_OPENAI_SUBSCRIPTION_ONLY_GROUP_IDS", "11,27")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, []int64{11, 27}, cfg.Gateway.OpenAISubscriptionOnlyGroupIDs)
+	cfg.RunMode = RunModeStandard
+	require.ErrorContains(t, cfg.Validate(), "requires simple mode")
+	cfg.RunMode = RunModeSimple
+	cfg.Gateway.OpenAISubscriptionOnlyGroupIDs = []int64{0}
+	require.ErrorContains(t, cfg.Validate(), "positive group IDs")
+}
+
 func TestLoadSimpleModeKeyRateLimitEnabledFromEnvironment(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	t.Setenv("SIMPLE_MODE_KEY_RATE_LIMIT_ENABLED", "true")

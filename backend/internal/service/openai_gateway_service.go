@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -1215,6 +1216,10 @@ func (s *OpenAIGatewayService) GetAccessToken(ctx context.Context, account *Acco
 			return "", "", err
 		}
 		account = credAccount
+	}
+	// Recheck the credential owner, including after a shadow or stale scheduling snapshot.
+	if group, _ := ctx.Value(ctxkey.Group).(*Group); group != nil && s.subscriptionOnlyGroup(group.ID) && account.IsOpenAI() && !eligibleOpenAISubscription(account) {
+		return "", "", errors.New("this group requires a ChatGPT subscription account without automatic credit resets")
 	}
 	switch account.Type {
 	case AccountTypeOAuth:

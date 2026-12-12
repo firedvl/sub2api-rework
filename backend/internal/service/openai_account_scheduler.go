@@ -8,6 +8,7 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1773,6 +1774,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	if account == nil {
 		return false, "account_nil"
 	}
+	if !openAISubscriptionPolicyAllows(ctx, account) {
+		return false, "subscription_required"
+	}
 	if source, ok := CompositeRouteSourceFromContext(ctx); ok && source == CompositeRouteSourceAccount {
 		if publicModel, modelOK := RequestedPublicModelFromContext(ctx); modelOK && !explicitModelMappingClaims(*account, publicModel) {
 			return false, "account_model_not_owned"
@@ -2150,6 +2154,28 @@ func (s *OpenAIGatewayService) SelectAccountWithSchedulerForImages(
 	return selection, decision, err
 }
 
+type openAISubscriptionOnlyKey struct{}
+
+func (s *OpenAIGatewayService) subscriptionOnlyGroup(id int64) bool {
+	return s.cfg != nil && slices.Contains(s.cfg.Gateway.OpenAISubscriptionOnlyGroupIDs, id)
+}
+
+func (s *OpenAIGatewayService) withOpenAISubscriptionPolicy(ctx context.Context, groupID *int64, platform string) context.Context {
+	if groupID != nil && s.subscriptionOnlyGroup(*groupID) && NormalizeOpenAICompatiblePlatform(platform) == PlatformOpenAI {
+		return context.WithValue(ctx, openAISubscriptionOnlyKey{}, true)
+	}
+	return ctx
+}
+
+func eligibleOpenAISubscription(account *Account) bool {
+	return account.IsOpenAIChatGPTSubscription() && !account.IsOpenAIAgentIdentity() &&
+		!account.IsOpenAIPersonalAccessToken() && !ResolveOpenAIAutoResetCreditConfig(account).Enabled
+}
+
+func openAISubscriptionPolicyAllows(ctx context.Context, account *Account) bool {
+	return ctx.Value(openAISubscriptionOnlyKey{}) != true || eligibleOpenAISubscription(account)
+}
+
 // selectAccountWithScheduler wraps selectAccountWithSchedulerOnce with a
 // fail-open second pass for the proxy stream circuit (#5056): when the only
 // reason no account is available is that every candidate sits behind a
@@ -2172,6 +2198,7 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 	previousResponseCanMove bool,
 	useUpstreamTokenCost bool,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	ctx = s.withOpenAISubscriptionPolicy(ctx, groupID, platform)
 	selection, decision, err := s.selectAccountWithSchedulerOnce(ctx, groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform, previousResponseCanMove, useUpstreamTokenCost)
 	if err == nil || openAIProxyStreamQuarantineBypassed(ctx) {
 		return selection, decision, err

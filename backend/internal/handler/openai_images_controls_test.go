@@ -17,7 +17,7 @@ func TestOpenAIGatewayHandlerImages_DisabledGroupRejectsBeforeScheduling(t *test
 	gin.SetMode(gin.TestMode)
 
 	body := []byte(`{"model":"gpt-image-2","prompt":"draw","size":"1024x1024"}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/images/generations", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -28,6 +28,7 @@ func TestOpenAIGatewayHandlerImages_DisabledGroupRejectsBeforeScheduling(t *test
 		GroupID: &groupID,
 		Group: &service.Group{
 			ID:                   groupID,
+			Platform:             service.PlatformComposite,
 			AllowImageGeneration: false,
 		},
 		User: &service.User{ID: 333},
@@ -44,6 +45,7 @@ func TestOpenAIGatewayHandlerImages_DisabledGroupRejectsBeforeScheduling(t *test
 	h.Images(c)
 
 	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Equal(t, "gpt-image-2", c.GetString(opsModelKey))
 	require.Equal(t, "permission_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
 	require.Contains(t, rec.Body.String(), service.ImageGenerationPermissionMessage())
 }

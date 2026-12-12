@@ -201,6 +201,21 @@ func (s *GroupRepoSuite) TestUpdate() {
 	s.Require().Equal("updated", got.Name)
 }
 
+func (s *GroupRepoSuite) TestCompositeImagePermissionRoundTrip() {
+	group := &service.Group{Name: "factory-images", Platform: service.PlatformComposite,
+		RateMultiplier: 1, Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard}
+	s.Require().NoError(s.repo.Create(s.ctx, group))
+	for _, allowed := range []bool{false, true, false} {
+		if group.AllowImageGeneration != allowed {
+			group.AllowImageGeneration = allowed
+			s.Require().NoError(s.repo.Update(s.ctx, group))
+		}
+		got, err := s.repo.GetByID(s.ctx, group.ID)
+		s.Require().NoError(err)
+		s.Require().Equal(allowed, got.AllowImageGeneration)
+	}
+}
+
 func (s *GroupRepoSuite) TestGetByID_PreservesMessagesDispatchModelConfig() {
 	group := &service.Group{
 		Name:                  "openai-dispatch",

@@ -515,6 +515,53 @@ func TestAPIKeyService_InvalidateAuthCacheByUserID(t *testing.T) {
 	require.Len(t, cache.deleteAuthKeys, 2)
 }
 
+func TestSimpleModeImagePermissionRefreshesOnlyTheEditedGroup(t *testing.T) {
+	ctx := context.Background()
+	cfg := &config.Config{RunMode: config.RunModeSimple, APIKeyAuth: config.APIKeyAuthCacheConfig{L1Size: 1000, L1TTLSeconds: 60}}
+	groups := &groupRepoStubForAdmin{createID: 1}
+	admin := &adminServiceImpl{cfg: cfg, groupRepo: groups}
+	group, err := admin.CreateGroup(ctx, &CreateGroupInput{Platform: PlatformComposite, Name: "factory", AllowImageGeneration: true})
+	require.NoError(t, err)
+	require.True(t, groups.created.AllowImageGeneration)
+	groups.getByID = group
+	other := &Group{ID: 2, Platform: PlatformOpenAI}
+	reads := make(map[string]int)
+	keys := &authRepoStub{
+		getByKeyForAuth: func(_ context.Context, key string) (*APIKey, error) {
+			reads[key]++
+			g := group
+			if key == "other" {
+				g = other
+			}
+			return &APIKey{ID: g.ID, GroupID: &g.ID, Group: g, User: &User{ID: 1}}, nil
+		},
+		listKeysByGroupID: func(_ context.Context, id int64) ([]string, error) {
+			require.Equal(t, group.ID, id)
+			return []string{"factory"}, nil
+		},
+	}
+	auth := NewAPIKeyService(keys, nil, nil, nil, nil, &authCacheStub{}, cfg)
+	admin.authCacheInvalidator = auth
+	check := func(key string, want bool) {
+		t.Helper()
+		k, err := auth.GetByKey(ctx, key)
+		require.NoError(t, err)
+		require.NotNil(t, k.Group)
+		require.Equal(t, want, GroupAllowsImageGeneration(k.Group))
+		auth.authCacheL1.Wait()
+	}
+	check("factory", true)
+	check("other", false)
+	for _, enabled := range []bool{false, true} {
+		_, err := admin.UpdateGroup(ctx, group.ID, &UpdateGroupInput{AllowImageGeneration: &enabled})
+		require.NoError(t, err)
+		require.Equal(t, enabled, groups.updated.AllowImageGeneration)
+		check("factory", enabled)
+		check("other", false)
+	}
+	require.Equal(t, map[string]int{"factory": 3, "other": 1}, reads)
+}
+
 func TestAPIKeyService_InvalidateAuthCacheByGroupID(t *testing.T) {
 	cache := &authCacheStub{}
 	repo := &authRepoStub{

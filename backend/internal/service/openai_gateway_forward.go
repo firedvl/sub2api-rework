@@ -242,6 +242,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if isCodexCLI {
 		codexImageGenerationExplicitToolPolicy = account.CodexImageGenerationExplicitToolPolicy()
 	}
+	apiKey := getAPIKeyFromContext(c)
+	if s.wouldStripSubscriptionImageTool(apiKey, codexImageGenerationExplicitToolPolicy, reqModel, body) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": "image_generation_unavailable", "message": codexImageToolUnavailable}})
+		return nil, errors.New(codexImageToolUnavailable)
+	}
 	if c != nil {
 		c.Set("openai_ws_transport_decision", string(wsDecision.Transport))
 		c.Set("openai_ws_transport_reason", wsDecision.Reason)
@@ -355,7 +360,6 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		disablePatch()
 	}
 
-	apiKey := getAPIKeyFromContext(c)
 	imageGenerationAllowed := GroupAllowsImageGeneration(nil)
 	if apiKey != nil {
 		imageGenerationAllowed = GroupAllowsImageGeneration(apiKey.Group)

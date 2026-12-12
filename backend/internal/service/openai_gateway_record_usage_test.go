@@ -2052,6 +2052,30 @@ func TestOpenAIGatewayServiceRecordUsage_SimpleModeSkipsBillingAfterPersist(t *t
 	require.Equal(t, 0, subRepo.incrementCalls)
 }
 
+func TestSimpleModeImageUsageAttributesRouteWithoutWalletDebit(t *testing.T) {
+	usage := &openAIRecordUsageLogRepoStub{inserted: true}
+	user := &openAIRecordUsageUserRepoStub{}
+	sub := &openAIRecordUsageSubRepoStub{}
+	svc := newOpenAIRecordUsageServiceForTest(usage, user, sub, nil)
+	svc.cfg.RunMode = config.RunModeSimple
+	group := &Group{ID: 42, Platform: PlatformComposite, RateMultiplier: 1, AllowImageGeneration: true}
+	account := directImagesTestAccount()
+	const endpoint = "/backend-api/codex/images/generations"
+	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+		Result: &OpenAIForwardResult{RequestID: "img_simple", Model: "gpt-image-2", UpstreamModel: "gpt-image-2", ImageCount: 1, ImageSize: "1K", Duration: time.Second},
+		APIKey: &APIKey{ID: 101, GroupID: &group.ID, Group: group}, User: &User{ID: 201}, Account: account,
+		InboundEndpoint: "/v1/images/generations", UpstreamEndpoint: endpoint,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, usage.calls)
+	require.Equal(t, 1, usage.lastLog.ImageCount)
+	require.Equal(t, &group.ID, usage.lastLog.GroupID)
+	require.Equal(t, account.ID, usage.lastLog.AccountID)
+	require.Equal(t, endpoint, *usage.lastLog.UpstreamEndpoint)
+	require.Zero(t, user.deductCalls)
+	require.Zero(t, sub.incrementCalls)
+}
+
 func TestOpenAIGatewayServiceRecordUsage_ImageOnlyUsageStillPersists(t *testing.T) {
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	userRepo := &openAIRecordUsageUserRepoStub{}

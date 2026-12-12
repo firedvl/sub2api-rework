@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -135,10 +137,14 @@ func parseCodexDirectImagesResponse(body []byte) ([]openAIResponsesImageResult, 
 		return nil, upstreamErr
 	}
 	var results []openAIResponsesImageResult
+	if !root.Get("data").IsArray() {
+		return nil, &OpenAIImagesUpstreamError{StatusCode: 502, ErrorType: "upstream_error", Message: "Images API returned invalid image data"}
+	}
 	for _, item := range root.Get("data").Array() {
-		result := strings.TrimSpace(item.Get("b64_json").String())
-		if result == "" {
-			continue
+		result := openAIJSONString(item.Get("b64_json"))
+		// Validate without allocating a second full image; Codex decodes the first item.
+		if n, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(result))); err != nil || n == 0 {
+			return nil, &OpenAIImagesUpstreamError{StatusCode: 502, ErrorType: "upstream_error", Message: "Images API returned invalid base64 image data"}
 		}
 		meta := func(key string) string {
 			if value := item.Get(key).String(); value != "" {

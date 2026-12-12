@@ -4,6 +4,13 @@ import "strings"
 
 const featureKeyCodexImageGenerationBridge = "codex_image_generation_bridge"
 
+const codexImageToolUnavailable = "The selected subscription route does not support the requested image generation tool"
+
+func (s *OpenAIGatewayService) wouldStripSubscriptionImageTool(key *APIKey, policy, model string, body []byte) bool {
+	return policy == codexImageGenerationExplicitToolPolicyStrip && key != nil && key.GroupID != nil &&
+		s.subscriptionOnlyGroup(*key.GroupID) && IsExplicitImageGenerationIntent(openAIResponsesEndpoint, model, body)
+}
+
 const (
 	featureKeyCodexImageGenerationExplicitToolPolicy = "codex_image_generation_explicit_tool_policy"
 

@@ -181,6 +181,47 @@ func TestOpenAIGatewayServiceForward_ExplicitImageToolWorksWithBridgeDisabled(t 
 	require.NotContains(t, instructions, "image_generation")
 }
 
+func TestResponsesImageToolStreamKeepsImageResult(t *testing.T) {
+	stream := `data: {"type":"response.image_generation_call.partial_image","item_id":"ig_1","partial_image_index":0,"partial_image_b64":"YQ=="}
+
+data: {"type":"response.output_item.done","item":{"type":"image_generation_call","id":"ig_1","status":"completed","result":"aGVsbG8=","size":"1024x1024","output_format":"png"}}
+
+data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"gpt-5.4","output":[{"type":"image_generation_call","id":"ig_1","status":"completed","result":"aGVsbG8=","size":"1024x1024","output_format":"png"}],"usage":{"input_tokens":5,"output_tokens":7}}}
+
+`
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}},
+		Body: io.NopCloser(strings.NewReader(stream)),
+	}}
+	svc := newOpenAIImageGenerationControlTestService(upstream)
+	c, rec := newOpenAIImageGenerationControlTestContext(true, "codex_cli_rs/0.177.1")
+	body := []byte(`{"model":"gpt-5.4","input":"shapes","stream":true,"tools":[{"type":"image_generation","model":"gpt-image-2","size":"1024x1024","output_format":"png","partial_images":1}],"tool_choice":{"type":"image_generation"}}`)
+	result, err := svc.Forward(context.Background(), c, directImagesTestAccount(), body)
+	require.NoError(t, err)
+	require.Equal(t, "/backend-api/codex/responses", upstream.lastReq.URL.Path)
+	for _, path := range []string{"tools.0", "tool_choice"} {
+		require.JSONEq(t, gjson.GetBytes(body, path).Raw, gjson.GetBytes(upstream.lastBody, path).Raw)
+	}
+	for _, event := range []string{"response.image_generation_call.partial_image", "response.output_item.done", "response.completed", `"result":"aGVsbG8="`} {
+		require.Contains(t, rec.Body.String(), event)
+	}
+	require.Equal(t, 1, result.ImageCount)
+	require.Equal(t, 7, result.Usage.OutputTokens)
+}
+
+func TestSubscriptionOnlyImageToolCannotSilentlyBecomeText(t *testing.T) {
+	upstream := &httpUpstreamRecorder{}
+	svc := newOpenAIImageGenerationControlTestService(upstream)
+	c, rec := newOpenAIImageGenerationControlTestContext(true, "codex_cli_rs/0.177.1")
+	svc.cfg.Gateway.OpenAISubscriptionOnlyGroupIDs = []int64{*getAPIKeyFromContext(c).GroupID}
+	account := newOpenAIImageGenerationControlTestAccount()
+	account.Extra = map[string]any{featureKeyCodexImageGenerationExplicitToolPolicy: codexImageGenerationExplicitToolPolicyStrip}
+	_, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-5.4","input":"shapes","tools":[{"type":"image_generation"}]}`))
+	require.ErrorContains(t, err, codexImageToolUnavailable)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Nil(t, upstream.lastReq)
+}
+
 func TestOpenAIGatewayServiceForward_AccountPolicyStripsExplicitImageTool(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

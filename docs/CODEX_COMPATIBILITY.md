@@ -6,6 +6,9 @@ This project targets OpenAI Codex CLI through the Responses API with one
 downstream Sub2API key. Compatibility is versioned by Codex release and by the
 selected provider transport.
 
+For the separate built-in Images request, group permissions, subscription
+routing and live checks, see [Codex image generation](codex-image-generation.md).
+
 ## Current Baseline
 
 | Capability | Status | Boundary |

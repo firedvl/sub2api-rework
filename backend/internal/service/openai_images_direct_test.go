@@ -1,13 +1,18 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
+	"image/png"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -15,6 +20,46 @@ import (
 func directImagesTestAccount() *Account {
 	return &Account{ID: 35, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
 		Credentials: map[string]any{"access_token": "test-token", "chatgpt_account_id": "test-account"}}
+}
+
+func TestCodexDirectImagesSubscriptionRoundTrip(t *testing.T) {
+	body := []byte(`{"model":"gpt-image-2","prompt":"colored shapes","size":"auto","background":"opaque","quality":"auto"}`)
+	c, rec := newOpenAIImagesTestContext(t, body)
+	c.Request.URL.Path = "/images/generations"
+	group := &Group{ID: 42, Platform: PlatformComposite, AllowImageGeneration: true}
+	ctx := context.WithValue(c.Request.Context(), ctxkey.Group, group)
+	encoded := encodeOpenAIImageTestPNG(t, 16, 12)
+	resp := openAIImagesJSONResponse()
+	resp.Body = io.NopCloser(strings.NewReader(fmt.Sprintf(`{"created":1710000000,"data":[{"b64_json":%q}],"usage":{"input_tokens":10,"output_tokens":20}}`, encoded)))
+	upstream := &httpUpstreamRecorder{resp: resp}
+	svc := newOpenAIImagesTestService(upstream)
+	svc.cfg.RunMode = config.RunModeSimple
+	svc.cfg.Gateway.OpenAISubscriptionOnlyGroupIDs = []int64{group.ID}
+	parsed, err := svc.ParseOpenAIImagesRequest(c, body)
+	require.NoError(t, err)
+	account := directImagesTestAccount()
+	account.Credentials["plan_type"] = "plus"
+	for _, rejected := range []*Account{newOpenAIImagesAPIKeyAccount(), directImagesTestAccount(), {
+		Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: account.Credentials,
+		Extra: map[string]any{OpenAIAutoResetCreditEnabledExtraKey: true},
+	}} {
+		_, _, err := svc.GetAccessToken(ctx, rejected)
+		require.ErrorContains(t, err, "requires a ChatGPT subscription")
+	}
+	result, err := svc.ForwardImages(ctx, c, account, body, parsed, "")
+	require.NoError(t, err)
+	require.JSONEq(t, string(body), string(upstream.lastBody))
+	require.Equal(t, "/backend-api/codex/images/generations", upstream.lastReq.URL.Path)
+	require.Equal(t, upstream.lastReq.URL.Path, GetActualOpenAIUpstreamEndpoint(c))
+	require.Equal(t, int64(1710000000), gjson.Get(rec.Body.String(), "created").Int())
+	raw, err := base64.StdEncoding.DecodeString(gjson.Get(rec.Body.String(), "data.0.b64_json").String())
+	require.NoError(t, err)
+	img, err := png.Decode(bytes.NewReader(raw))
+	require.NoError(t, err)
+	require.Equal(t, 16, img.Bounds().Dx())
+	require.Equal(t, 12, img.Bounds().Dy())
+	require.Equal(t, 1, result.ImageCount)
+	require.Equal(t, 20, result.Usage.ImageOutputTokens)
 }
 
 func TestCodexDirectImagesRouting(t *testing.T) {
@@ -102,9 +147,11 @@ func TestCodexDirectImagesHTTPErrorFallbacksOnlyWhenEndpointUnavailable(t *testi
 			if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 				require.NoError(t, err)
 				require.NotNil(t, result)
+				require.Equal(t, "/backend-api/codex/responses", GetActualOpenAIUpstreamEndpoint(c))
 				require.Equal(t, 2, calls)
 			} else {
 				require.Error(t, err)
+				require.Equal(t, "/backend-api/codex/images/generations", GetActualOpenAIUpstreamEndpoint(c))
 				require.Equal(t, 1, calls)
 			}
 		})
@@ -205,6 +252,12 @@ func TestCodexDirectImagesStreaming(t *testing.T) {
 }
 
 func TestCodexDirectImagesEmptyResponseFails(t *testing.T) {
+	for _, body := range []string{`{"data":{"b64_json":"AA=="}}`, `{"data":[{"b64_json":1234}]}`, `{"data":[{"b64_json":"!bad"},{"b64_json":"AA=="}]}`} {
+		_, err := parseCodexDirectImagesResponse([]byte(body))
+		var upstreamErr *OpenAIImagesUpstreamError
+		require.ErrorAs(t, err, &upstreamErr)
+		require.Equal(t, http.StatusBadGateway, upstreamErr.StatusCode)
+	}
 	for _, body := range []string{`{"data":[]}`, `{"data":[{"b64_json":""}]}`, `{}`, `{"error":{"message":"overloaded","type":"server_error"}}`, `not json`} {
 		_, err := parseCodexDirectImagesResponse([]byte(body))
 		require.Error(t, err)

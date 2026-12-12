@@ -957,6 +957,38 @@ func TestGatewayService_AnthropicOAuthMimic_RewritesSystemWithBillingBlock(t *te
 	}
 }
 
+func TestClaudeOpus55OAuthImageAndToolResult(t *testing.T) {
+	for _, media := range []string{"image/png", "image/jpeg", "image/webp", "image/gif"} {
+		t.Run(media, func(t *testing.T) {
+			// Opaque fixture bytes test the transport, not provider image decoding.
+			block := `{"type":"image","source":{"type":"base64","media_type":"` + media + `","data":"AQIDBA=="}}`
+			body := []byte(`{"model":"claude-opus-5-5","max_tokens":128,"output_config":{"effort":"high"},"messages":[
+				{"role":"user","content":[{"type":"text","text":"compare"},` + block + `]},
+				{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"read","input":{}}]},
+				{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[` + block + `]}]}]}`)
+			parsed, err := ParseGatewayRequest(NewRequestBodyRef(body), PlatformAnthropic)
+			require.NoError(t, err)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			c.Request.Header.Set("User-Agent", "claude-cli/"+claude.CLICurrentVersion+" (external, cli)")
+			upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(`{"id":"msg_test","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":12,"output_tokens":1}}`)),
+			}}
+			cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}
+			svc := &GatewayService{cfg: cfg, responseHeaderFilter: compileResponseHeaderFilter(cfg), httpUpstream: upstream, rateLimitService: &RateLimitService{}, deferredService: &DeferredService{}}
+			account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "test"}}
+			result, err := svc.Forward(context.Background(), c, account, parsed)
+			require.NoError(t, err)
+			require.Equal(t, "/v1/messages", upstream.lastReq.URL.Path)
+			require.Equal(t, "claude-opus-5-5", result.UpstreamModel)
+			require.Equal(t, result.UpstreamModel, gjson.GetBytes(upstream.lastBody, "model").String())
+			require.Equal(t, "high", gjson.GetBytes(upstream.lastBody, "output_config.effort").String())
+			require.JSONEq(t, gjson.GetBytes(body, "messages").Raw, gjson.GetBytes(upstream.lastBody, "messages").Raw)
+		})
+	}
+}
+
 func TestGatewayService_AnthropicOAuthRealClaudeCodeHaiku_PreservesClientHeadersAndBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

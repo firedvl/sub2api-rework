@@ -7,6 +7,7 @@ import GroupsView from "@/views/admin/GroupsView.vue";
 
 const {
   listGroups,
+  updateGroup,
   getModelsListCandidates,
   getModelAllowlistCandidates,
   getUsageSummary,
@@ -14,6 +15,7 @@ const {
   getLiveCapability,
 } = vi.hoisted(() => ({
   listGroups: vi.fn(),
+  updateGroup: vi.fn(),
   getModelsListCandidates: vi.fn(),
   getModelAllowlistCandidates: vi.fn(),
   getUsageSummary: vi.fn(),
@@ -32,7 +34,7 @@ vi.mock("@/api/admin", () => ({
       getCapacitySummary,
       getLiveCapability,
       create: vi.fn(),
-      update: vi.fn(),
+      update: updateGroup,
       delete: vi.fn(),
       duplicate: vi.fn(),
       updateSortOrder: vi.fn(),
@@ -221,7 +223,11 @@ const mountView = () =>
         GroupCapacityBadge: true,
         GroupRateMultipliersModal: true,
         GroupRPMOverridesModal: true,
-        ReasoningEffortPolicyFields: true,
+        ReasoningEffortPolicyFields: {
+          template: "<div />",
+          methods: { validate: () => true, resetValidation: () => undefined },
+        },
+        GroupRouteDrawer: true,
         CodexManifestAccountsField: CodexManifestAccountsFieldStub,
         PricingEntryCard: true,
         VueDraggable: true,
@@ -251,6 +257,28 @@ describe("GroupsView Codex manifest binding", () => {
     getUsageSummary.mockResolvedValue([]);
     getCapacitySummary.mockResolvedValue([]);
     getLiveCapability.mockResolvedValue({ supported: false });
+  });
+
+  it("submits the image permission on a simple-mode Composite group without pricing fields", async () => {
+    listGroups.mockResolvedValue({
+      items: [{ id: 42, name: "Factory", platform: "composite", status: "active", allow_image_generation: false }],
+      total: 1, page: 1, page_size: 20, pages: 1,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.findAll("button").find((b) => b.text().includes("common.edit"))!.trigger("click");
+    await flushPromises();
+    const checkbox = wrapper.findAll("label")
+      .find((label) => label.text() === "admin.groups.imagePricing.allowImageGeneration")!
+      .get('input[type="checkbox"]');
+    expect((checkbox.element as HTMLInputElement).checked).toBe(false);
+    await checkbox.setValue(true);
+    const form = wrapper.get("form");
+    expect((form.element as HTMLFormElement).checkValidity()).toBe(true);
+    await form.trigger("submit");
+    await flushPromises();
+    expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({ allow_image_generation: true }));
+    wrapper.unmount();
   });
 
   it("preserves consecutive child updates on the reactive edit config", async () => {

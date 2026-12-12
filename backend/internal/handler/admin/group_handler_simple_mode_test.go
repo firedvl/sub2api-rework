@@ -61,7 +61,7 @@ func TestGroupHandlerSimpleModeSanitizesCommercialFields(t *testing.T) {
 	require.False(t, created.IsExclusive)
 	require.Equal(t, service.SubscriptionTypeStandard, created.SubscriptionType)
 	require.Nil(t, created.DailyLimitUSD)
-	require.False(t, created.AllowImageGeneration)
+	require.True(t, created.AllowImageGeneration)
 	require.False(t, created.LongContextPricingEnabled)
 	require.Empty(t, created.ModelPricing)
 	require.False(t, created.AllowBatchImageGeneration)
@@ -84,7 +84,8 @@ func TestGroupHandlerSimpleModeSanitizesCommercialFields(t *testing.T) {
 	require.Nil(t, updated.IsExclusive)
 	require.Empty(t, updated.SubscriptionType)
 	require.Nil(t, updated.DailyLimitUSD)
-	require.Nil(t, updated.AllowImageGeneration)
+	require.NotNil(t, updated.AllowImageGeneration)
+	require.True(t, *updated.AllowImageGeneration)
 	require.Nil(t, updated.LongContextPricingEnabled)
 	require.Nil(t, updated.ModelPricing)
 	require.Nil(t, updated.AllowBatchImageGeneration)
@@ -174,7 +175,7 @@ func TestGroupHandlerSimpleModeResponseUsesFieldAllowlist(t *testing.T) {
 	require.Equal(t, "anthropic", item["platform"])
 	require.Equal(t, float64(3), item["account_count"])
 	require.ElementsMatch(t, []string{
-		"id", "name", "description", "platform", "status", "account_count",
+		"id", "name", "description", "platform", "status", "account_count", "allow_image_generation",
 		"active_account_count", "rate_limited_account_count", "sort_order", "created_at", "updated_at",
 	}, mapKeys(item))
 	for _, forbidden := range []string{
@@ -221,6 +222,7 @@ func TestGroupHandlerSimpleModeAllReadAndWriteResponsesUseFieldAllowlist(t *test
 
 	assertNoAdvancedFields := func(t *testing.T, item map[string]any) {
 		t.Helper()
+		require.Equal(t, false, item["allow_image_generation"])
 		for _, forbidden := range []string{
 			"rate_multiplier", "rpm_limit", "long_context_pricing_enabled", "model_pricing",
 			"allow_batch_image_generation", "video_price_720p", "web_search_price_per_call",
