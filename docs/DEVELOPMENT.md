@@ -2,8 +2,8 @@
 
 ## Prerequisites
 
-- Go 1.27.4, as declared by `backend/go.mod`
-- Node.js 20
+- Go 1.27.5, as declared by `backend/go.mod`
+- Node.js 22 or newer
 - pnpm 9
 - PostgreSQL 15 or newer for database-backed tests and local operation
 - Redis 7 or newer for local operation
