@@ -19,6 +19,24 @@ routing and live checks, see [Codex image generation](codex-image-generation.md)
 | Native hosted web search plus custom functions through Antigravity | Known limitation | The observed `v1internal` transport rejects `googleSearch` with `functionDeclarations` in one request |
 | Standalone `web.run` search | Experimental | Matches the Codex `rust-v0.149.0` alpha-search contract; provider qualification remains transport-specific |
 
+## Images in tool results
+
+On the OpenAI Responses HTTP route, structured tool results can carry
+images even when the latest user message is text. The gateway counts
+these images for vision routing. It checks inline base64 data and file
+framing for PNG, JPEG, GIF and WebP without decoding pixels. It replaces
+each broken image part with a "Tool image unavailable" text part so the
+model knows the image is missing. It keeps the tool call, text and other
+images. It does not fetch remote URLs or file IDs.
+
+Look for `openai.tool_image_invalid` in system logs. The event gives the
+count, first affected input and part indexes (zero-based), reason and an
+allowlisted tool label. For a provider HTTP 400 about invalid image data,
+`openai.input_image_rejected` reports tool and message image counts and
+the first image tool label. Those counts describe the request, not which
+image the provider rejected. Neither event records images, URLs, prompts,
+file IDs, call IDs or arbitrary tool names.
+
 ## Responses Client-Tool Bug
 
 The generic Responses-to-Anthropic path lowers Codex client tools before

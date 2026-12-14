@@ -2330,6 +2330,9 @@ func openAIJSONValueMayContainImageInput(value gjson.Result) bool {
 		if strings.TrimSpace(value.Get("type").String()) == "input_image" || value.Get("image_url").Exists() {
 			return true
 		}
+		if isCodexToolCallOutputItemType(value.Get("type").String()) && openAIJSONValueMayContainImageInput(value.Get("output")) {
+			return true
+		}
 		return openAIJSONValueMayContainImageInput(value.Get("content"))
 	}
 	return false

@@ -879,6 +879,9 @@ func hasOpenAIInputImageValue(value any) bool {
 		if _, ok := v["image_url"]; ok {
 			return true
 		}
+		if isCodexToolCallOutputItemType(firstNonEmptyString(v["type"])) && hasOpenAIInputImageValue(v["output"]) {
+			return true
+		}
 		return hasOpenAIInputImageValue(v["content"])
 	}
 	return false
