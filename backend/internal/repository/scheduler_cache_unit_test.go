@@ -55,7 +55,7 @@ func TestSchedulerCacheWriteAccountIDsSkipsUnencodableTimes(t *testing.T) {
 	require.Nil(t, invalid)
 }
 
-func TestSchedulerCacheRoundTripKeepsOnlyExplicitOpenAIVisionCapability(t *testing.T) {
+func TestSchedulerCacheRoundTripKeepsOpenAIVisionDefaultsAndRestrictions(t *testing.T) {
 	ctx := context.Background()
 	cache := newSchedulerCacheUnit(t)
 	bucket := service.SchedulerBucket{GroupID: 7, Platform: service.PlatformOpenAI, Mode: service.SchedulerModeSingle}
@@ -74,6 +74,10 @@ func TestSchedulerCacheRoundTripKeepsOnlyExplicitOpenAIVisionCapability(t *testi
 			Status: service.StatusActive, Schedulable: true, GroupIDs: []int64{bucket.GroupID},
 			Credentials: map[string]any{"openai_capabilities": []any{"chat_completions"}},
 		},
+		{
+			ID: 14, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+			Status: service.StatusActive, Schedulable: true, GroupIDs: []int64{bucket.GroupID},
+		},
 	}
 
 	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
@@ -83,9 +87,10 @@ func TestSchedulerCacheRoundTripKeepsOnlyExplicitOpenAIVisionCapability(t *testi
 	snapshot, hit, err := cache.GetSnapshot(ctx, bucket)
 	require.NoError(t, err)
 	require.True(t, hit)
-	require.Len(t, snapshot, 2)
+	require.Len(t, snapshot, 3)
 	require.True(t, snapshot[0].SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityVisionInput))
 	require.False(t, snapshot[1].SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityVisionInput))
+	require.True(t, snapshot[2].SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityVisionInput))
 	require.Empty(t, snapshot[0].GetCredential("access_token"))
 	require.Empty(t, snapshot[0].GetCredential("refresh_token"))
 	require.Equal(t, []int64{bucket.GroupID}, snapshot[0].GroupIDs)
@@ -146,6 +151,15 @@ func TestSchedulerCacheRoundTripFeedsNormalVisionSelection(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, selection)
 	require.Equal(t, vision.ID, selection.Account.ID)
+
+	t.Run("vision enabled by default", func(t *testing.T) {
+		account := newAccount(14)
+		account.Credentials = nil
+		selection, err := selectAccount(t, account)
+		require.NoError(t, err)
+		require.NotNil(t, selection)
+		require.Equal(t, account.ID, selection.Account.ID)
+	})
 
 	for _, test := range []struct {
 		name   string

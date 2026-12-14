@@ -86,8 +86,8 @@ const (
 	// OpenAIEndpointCapabilityResponses 表示上游确实提供 /v1/responses 端点。
 	// 与其他能力不同：支持状态来自 accounts.extra 的自动探测标记
 	// （openai_responses_supported / openai_responses_mode），而非
-	// credentials["openai_capabilities"] 配置集。仅用于生图意图的 /v1/responses
-	// 调度，避免把请求调度到会在 forward 阶段被降级为 Chat Completions 的账号（#4417）。
+	// credentials["openai_capabilities"] 配置集。图片输入、生图和压缩请求均需
+	// 避免在 forward 阶段被降级为 Chat Completions（#4417）。
 	OpenAIEndpointCapabilityResponses OpenAIEndpointCapability = "responses"
 )
 
@@ -1870,11 +1870,6 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 			return false
 		}
 	}
-	if capability == OpenAIEndpointCapabilityVisionInput {
-		configured, found := a.openAIEndpointCapabilitySet()
-		return found && configured[string(capability)] &&
-			a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityResponses)
-	}
 	switch capability {
 	case OpenAIEndpointCapabilityChatCompletions:
 	case OpenAIEndpointCapabilityLive:
@@ -1882,7 +1877,7 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 			a.Type == AccountTypeOAuth &&
 			!a.IsOpenAIPersonalAccessToken() &&
 			!a.IsOpenAIAgentIdentity()
-	case OpenAIEndpointCapabilityResponses:
+	case OpenAIEndpointCapabilityResponses, OpenAIEndpointCapabilityVisionInput:
 		// Responses 支持状态由 accounts.extra 的自动探测标记决定，而非
 		// credentials 能力集。已探测确认不支持 /v1/responses 的 APIKey 上游
 		// 必须排除——否则会在 forward 阶段被静默降级为 Chat Completions，
@@ -1890,9 +1885,6 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 		if a.Type == AccountTypeAPIKey && !openai_compat.ShouldUseResponsesAPI(a.Extra) {
 			return false
 		}
-		// 支持 Responses 的上游同样需具备 chat 能力：复用下方 chat_completions
-		// 配置集校验。
-		capability = OpenAIEndpointCapabilityChatCompletions
 	case OpenAIEndpointCapabilityAlphaSearch:
 		// alpha/search 的转发按账号类型分流：OAuth/PAT 走
 		// chatgpt.com/backend-api/codex/alpha/search，API key 走
@@ -1910,8 +1902,19 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	}
 
 	configured, found := a.openAIEndpointCapabilitySet()
+	if capability == OpenAIEndpointCapabilityVisionInput {
+		// Unrestricted OpenAI accounts accept images without a qualification probe.
+		// An explicit allowlist must permit both vision and the underlying chat route.
+		if !found {
+			return a.IsOpenAI()
+		}
+		return configured[string(capability)] && configured[string(OpenAIEndpointCapabilityChatCompletions)]
+	}
 	if !found {
 		return true
+	}
+	if capability == OpenAIEndpointCapabilityResponses {
+		return configured[string(OpenAIEndpointCapabilityChatCompletions)]
 	}
 	if capability == OpenAIEndpointCapabilityAlphaSearch && configured[string(OpenAIEndpointCapabilityChatCompletions)] {
 		return true

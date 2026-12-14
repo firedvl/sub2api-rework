@@ -19,6 +19,8 @@ Image backfill fetches only direct destinations whose public IP is validated and
 
 Dynamic manifest discovery, restrictive explicit mappings, provider ownership, Composite and Standard/Simple scopes, catalog versus availability, operator vision qualification, .13 warm-up and Reset Credit safety, and updater privilege/rollback boundaries remain required.
 
+OpenAI image input defaults to enabled when endpoint capabilities are unrestricted. Explicit capability restrictions and Responses support checks still apply. Vision qualification remains available to verify individual accounts and promote vision into an explicitly restricted capability set.
+
 ## Capability Ledger
 
 The dispositions below were checked against implementation and the evidence map.
@@ -74,7 +76,7 @@ Final validation and CI remain independent acceptance gates.
 | P03 | provider | PRESERVED_DIRECTLY | Astra mode/pro retry and Messages cache | 4aaf5cb73,0aaed397c,5485f368b | Complement existing routing with reasoning.mode preservation, pro request/retry semantics and narrow prompt-cache support. |
 | P04 | provider | ADAPTED_TO_REWORK_UI | Ultrafast service tier | 126ac24c8 | Accept/forward policy-controlled ultrafast as service_tier, preserve priority/flex distinctions in usage/billing; not a model or auth mode. |
 | P05 | provider | PRESERVED_DIRECTLY | Mixed mapped/unrestricted model publication | f49a39356 | Use actual discovered inventory to avoid hiding unmapped account models; do not supplement public catalog with DefaultModelIDs. |
-| P06 | provider | PRESERVED_DIRECTLY | Astra image modality metadata | 8a4694786 | Retain metadata accuracy but do not let family image defaults bypass Rework operator-only identity-bound vision qualification. |
+| P06 | provider | PRESERVED_DIRECTLY | Astra image modality metadata | 8a4694786 | Retain metadata accuracy and explicit capability restrictions. Unrestricted Responses accounts default to vision; retained qualification evidence remains bound to the upstream identity. |
 | P07 | provider | PRESERVED_DIRECTLY | Bridged search capability descriptors | c7538cd25 | Advertise executable search bridge only; preserve Antigravity web-search-only/function-only and truthful mixed-tool rejection. |
 | P08 | provider | PRESERVED_DIRECTLY | Anthropic Fable credit failures scoped by model | 222181efd | Adopt per-model block rather than quarantining entire account; preserve quota provenance and generic429 behavior. |
 | P09 | provider | PRESERVED_DIRECTLY | Claude CLI version override/floor/fingerprint | e9bad40b1,3cb2381bd,ce157b32e,994ca26e9 | Apply same validated version floor to normal/self-heal paths, align outbound UA and billing fingerprint; preserve OAuth identity. |

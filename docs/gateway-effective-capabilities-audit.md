@@ -40,7 +40,7 @@ Paths are relative to `backend/internal` unless stated otherwise.
 | Current scheduler state | `scheduler_snapshot_service.go: PeekSchedulableAccounts`, `account.go: IsSchedulableForModelWithContext` | Passive snapshot only; a miss stays unknown, with no database fallback/rebuild |
 | Quota/cooldowns/health | `gateway_capabilities.go: filterGatewayCapabilityCurrentAccounts`, `ratelimit_service.go`, OpenAI scheduler/runtime blocks | Pure threshold evaluation is reusable; do not call state-mutating scheduler admission or refresh paths |
 | OpenAI endpoint support | `account.go: SupportsOpenAIEndpointCapability`; `openai_account_scheduler.go` | Account route eligibility; absent configuration is not proof of upstream support |
-| Vision | `openai_vision_qualification.go`, `account.go`; manifest modality metadata | Explicit vision route gate and model metadata both matter; qualification itself sends traffic and is excluded |
+| Vision | `openai_vision_qualification.go`, `account.go`; manifest modality metadata | Unrestricted Responses accounts default to vision; explicit capability restrictions and model metadata still matter. Qualification itself sends traffic and is excluded |
 | Responses/Chat/Messages | `server/routes/gateway.go`, gateway/OpenAI handlers, `pkg/apicompat` | Implemented native and compatibility paths; global registration alone is not model entitlement |
 | Streaming/SSE | Provider forwarders and compatibility stream converters | Supported transport paths; runtime completion/replay remains inference-owned |
 | WebSocket | `openai_ws_*`, Responses WebSocket handler | Backend support exists; not part of this HTTP/SSE contract, v1 policy preserved |

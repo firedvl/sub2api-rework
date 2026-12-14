@@ -684,6 +684,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			!imageIntent,
 			requestPlatform,
 		)
+		if err == nil && (selection == nil || selection.Account == nil) {
+			err = service.ErrNoAvailableAccounts
+		}
 		if err != nil {
 			if failoverClientGone(c) {
 				reqLog.Info("openai.account_select_aborted_client_disconnected", zap.Error(err))
@@ -694,19 +697,20 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
 			if len(failedAccountIDs) == 0 {
-				if requiredCapability == service.OpenAIEndpointCapabilityVisionInput {
-					h.handleStreamingAwareErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "HOSTED_VISION_UNAVAILABLE", "HOSTED_VISION_UNAVAILABLE", streamStarted, false)
-					return
-				}
 				if legacyCompact && errors.Is(err, service.ErrNoAvailableCompactAccounts) {
 					markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
 					h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "compact_not_supported", "No available accounts support /responses/compact", streamStarted)
 					return
 				}
-				cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, reqModel, reqModel, requestPlatform)
+				cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, forwardModel, reqModel, requestPlatform)
 				cls = classifySelectionFailureError(err, cls)
 				if !cls.ModelNotFound {
 					markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
+				}
+				// Keep the vision fallback only when there is no more specific model or quota error.
+				if requiredCapability == service.OpenAIEndpointCapabilityVisionInput && cls.Status == http.StatusServiceUnavailable {
+					h.handleStreamingAwareErrorWithCode(c, cls.Status, cls.ErrType, "HOSTED_VISION_UNAVAILABLE", "HOSTED_VISION_UNAVAILABLE", streamStarted, false)
+					return
 				}
 				h.respondNoAccount(c, cls, streamStarted)
 				return
@@ -721,19 +725,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			}
 			return
 		}
-		if selection == nil || selection.Account == nil {
-			if requiredCapability == service.OpenAIEndpointCapabilityVisionInput {
-				h.handleStreamingAwareErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "HOSTED_VISION_UNAVAILABLE", "HOSTED_VISION_UNAVAILABLE", streamStarted, false)
-				return
-			}
-			cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, reqModel, reqModel, requestPlatform)
-			if !cls.ModelNotFound {
-				markOpsRoutingCapacityLimited(c)
-			}
-			h.handleStreamingAwareError(c, cls.Status, cls.ErrType, cls.Message, streamStarted)
-			return
-		}
-		if previousResponseID != "" && selection != nil && selection.Account != nil {
+		if previousResponseID != "" {
 			reqLog.Debug("openai.account_selected_with_previous_response_id", zap.Int64("account_id", selection.Account.ID))
 		}
 		reqLog.Debug("openai.account_schedule_decision",

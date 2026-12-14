@@ -727,7 +727,7 @@ func TestAccountSupportsOpenAIEndpointCapability(t *testing.T) {
 		require.False(t, account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityResponses))
 	})
 
-	t.Run("vision input requires an explicit OpenAI capability", func(t *testing.T) {
+	t.Run("vision input defaults on and honors explicit restrictions", func(t *testing.T) {
 		unconfigured := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 		configured := &Account{
 			Platform: PlatformOpenAI,
@@ -744,9 +744,42 @@ func TestAccountSupportsOpenAIEndpointCapability(t *testing.T) {
 			},
 		}
 
-		require.False(t, unconfigured.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput))
+		require.True(t, unconfigured.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput))
 		require.True(t, configured.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput))
 		require.False(t, nonOpenAI.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput))
+
+		for _, platform := range []string{PlatformGrok, PlatformDeepseek, PlatformOpenCodeGo} {
+			account := &Account{Platform: platform, Type: AccountTypeAPIKey}
+			require.False(t, account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput), platform)
+		}
+		for _, accountType := range []string{AccountTypeOAuth, AccountTypeAPIKey, AccountTypeSetupToken} {
+			for name, capabilities := range map[string]any{
+				"unset": nil, "empty list": []any{}, "empty map": map[string]any{},
+			} {
+				t.Run(accountType+"/"+name, func(t *testing.T) {
+					account := &Account{Platform: PlatformOpenAI, Type: accountType,
+						Credentials: map[string]any{"openai_capabilities": capabilities}}
+					require.True(t, account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput))
+				})
+			}
+		}
+		for name, capabilities := range map[string]any{
+			"chat only": []any{"chat_completions"},
+			"no chat":   []any{"vision_input"},
+			"disabled":  map[string]any{"chat_completions": true, "vision_input": false},
+			"malformed": "vision_input",
+		} {
+			t.Run(name, func(t *testing.T) {
+				account := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+					Credentials: map[string]any{"openai_capabilities": capabilities}}
+				require.False(t, account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput))
+			})
+		}
+		apiKey := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Extra: map[string]any{"openai_responses_supported": false}}
+		require.False(t, apiKey.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput))
+		apiKey.Extra = map[string]any{"openai_responses_mode": "force_chat_completions"}
+		require.False(t, apiKey.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityVisionInput))
 	})
 }
 

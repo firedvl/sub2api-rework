@@ -12,22 +12,15 @@ func TestGatewayAccountFeaturesUnknownWithoutMetadata(t *testing.T) {
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Extra: map[string]any{}}
 	features := gatewayAccountFeatures(account, "dynamic-upstream-slug", "responses")
 	for _, key := range gatewayFeatureKeys {
-		if key == "image_input" {
-			require.Equal(t, gatewayFeatureUnsupported, features.Features[key], key)
-			continue
-		}
 		require.Equal(t, gatewayFeatureUnknown, features.Features[key], key)
 	}
 }
 
-func TestGatewayAccountFeaturesImageRequiresOpenAIVisionGate(t *testing.T) {
+func TestGatewayAccountFeaturesImageHonorsResponsesSupportAndCapabilityRestrictions(t *testing.T) {
 	account := &Account{
 		Platform: PlatformOpenAI,
 		Type:     AccountTypeAPIKey,
-		Credentials: map[string]any{
-			"openai_capabilities": []any{"chat_completions", "vision_input"},
-		},
-		Extra: map[string]any{"openai_responses_supported": false},
+		Extra:    map[string]any{"openai_responses_supported": false},
 	}
 	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{
 		"qualified": {ID: "qualified", InputModalities: []string{"text", "image"}},
@@ -38,6 +31,10 @@ func TestGatewayAccountFeaturesImageRequiresOpenAIVisionGate(t *testing.T) {
 	account.Extra["openai_responses_supported"] = true
 	features = gatewayAccountFeatures(account, "qualified", "responses")
 	require.Equal(t, gatewayFeatureSupported, features.Features["image_input"])
+
+	account.Credentials = map[string]any{"openai_capabilities": []any{"chat_completions"}}
+	features = gatewayAccountFeatures(account, "qualified", "responses")
+	require.Equal(t, gatewayFeatureUnsupported, features.Features["image_input"])
 }
 
 func TestGatewayIntersectFeaturesDoesNotUnionRouteEvidence(t *testing.T) {
@@ -155,7 +152,7 @@ func TestGatewayAccountMetadataUsesStableLatestManifestTieBreak(t *testing.T) {
 	}
 	for range 10 {
 		features := gatewayAccountFeatures(account, "tie", "responses")
-		require.Equal(t, gatewayFeatureUnsupported, features.Features["image_input"])
+		require.Equal(t, gatewayFeatureUnknown, features.Features["image_input"])
 		require.Equal(t, gatewayFeatureSupported, features.Features["text_input"])
 	}
 }

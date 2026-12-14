@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -155,6 +156,78 @@ func TestOpenAIGatewayHandlerResponses_AstraProFirst403SecondSucceeds(t *testing
 	require.Equal(t, "completed", gjson.GetBytes(rec.Body.Bytes(), "status").String())
 	require.Equal(t, "pro", gjson.GetBytes(rec.Body.Bytes(), "reasoning.mode").String(), "client must keep the winning response's mode=pro")
 	require.Equal(t, "max", gjson.GetBytes(rec.Body.Bytes(), "reasoning.effort").String())
+}
+
+const astraVisionImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+const astraVisionBody = `{"model":"gpt-6-astra","stream":false,"reasoning":{"mode":"pro","effort":"max"},
+	"input":[{"role":"user","content":[{"type":"input_text","text":"Describe this image"},
+	{"type":"input_image","image_url":"` + astraVisionImage + `","detail":"high"}]}]}`
+
+func TestOpenAIGatewayHandlerResponses_DefaultOAuthVisionFailover(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := newAstraProCapturedUpstream(astra403(), astra200())
+	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
+	c, rec := newAstraProFailoverContext(t, astraVisionBody)
+	c.Request.URL.Path = "/responses"
+
+	handler.Responses(c)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	urls, accountIDs, bodies := upstream.snapshot()
+	assertAstraProWire(t, urls, bodies)
+	assertAstraProAccountSwitch(t, accountIDs)
+	for _, forwarded := range bodies {
+		image := gjson.GetBytes(forwarded, "input.0.content.1")
+		require.Equal(t, "input_image", image.Get("type").String())
+		require.Equal(t, astraVisionImage, image.Get("image_url").String())
+		require.Equal(t, "high", image.Get("detail").String())
+	}
+}
+
+func TestOpenAIGatewayHandlerResponses_VisionSelectionFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resetAt := time.Now().Add(time.Hour).Truncate(time.Second)
+	for _, tc := range []struct {
+		name      string
+		configure func(*service.Account)
+		status    int
+		errType   string
+	}{
+		{"model excluded", func(a *service.Account) {
+			a.Credentials["model_mapping"] = map[string]any{"other": "other"}
+		}, http.StatusNotFound, "model_not_found"},
+		{"quota exhausted", func(a *service.Account) {
+			a.RateLimitResetAt = &resetAt
+		}, http.StatusTooManyRequests, "usage_limit_reached"},
+		{"explicitly text only", func(a *service.Account) {
+			a.Credentials["openai_capabilities"] = []string{"chat_completions"}
+		}, http.StatusServiceUnavailable, "api_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := service.Account{
+				ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+				Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"access_token": "test"},
+			}
+			tc.configure(&account)
+			upstream := newAstraProCapturedUpstream()
+			handler := newOpenAIResponsesTestHandlerForAccounts(t, upstream, []service.Account{account})
+			c, rec := newAstraProFailoverContext(t, astraVisionBody)
+
+			handler.Responses(c)
+
+			_, ids, _ := upstream.snapshot()
+			require.Empty(t, ids)
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			require.Equal(t, tc.errType, gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
+			if tc.status == http.StatusTooManyRequests {
+				require.NotEmpty(t, rec.Header().Get("Retry-After"))
+				require.Equal(t, resetAt.Unix(), gjson.GetBytes(rec.Body.Bytes(), "error.resets_at").Int())
+			}
+			if tc.status == http.StatusServiceUnavailable {
+				require.Equal(t, "HOSTED_VISION_UNAVAILABLE", gjson.GetBytes(rec.Body.Bytes(), "error.code").String())
+			}
+		})
+	}
 }
 
 // both OAuth accounts 403: exhausted keeps every wire body pro+max/model, is not 200,
