@@ -126,6 +126,11 @@ tests
 CLAUDE.md
 .claude
 scripts
+!/scripts/
+/scripts/*
+!/scripts/upstream-status.sh
+!/scripts/report-upstream.sh
+!/scripts/test-upstream-status.sh
 !backend/scripts/
 !backend/scripts/resolve-version.sh
 .code-review-state
@@ -157,6 +162,7 @@ docs/*
 !docs/UI_REWORK.md
 !docs/UPSTREAM_CONTRIBUTION_NOTES.md
 !docs/UPSTREAM_SYNC.md
+!docs/REWORK_AUDIT.md
 !docs/UPSTREAM_V023_PARITY.md
 !docs/UPSTREAM_V028_PARITY.md
 !docs/upstream-v028-commit-coverage.tsv

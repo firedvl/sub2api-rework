@@ -395,7 +395,15 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			// passthrough error handling sees the same response after recovery fails.
 			probeBody := s.readUpstreamErrorBody(resp)
 			_ = resp.Body.Close()
-			probeBody = sanitizeOpenAIImageRejection(ctx, resp.StatusCode, body, probeBody)
+			if retryBody := retryRejectedOpenAIToolImages(ctx, c, account, rejectedFieldRetryState, resp.StatusCode, body, probeBody); retryBody != nil {
+				body = retryBody
+				continue
+			}
+			safeImageMessage := ""
+			if openAIImageRejectionCode(resp.StatusCode, probeBody) != "" {
+				probeBody = sanitizeOpenAIImageRejection(ctx, resp.StatusCode, body, probeBody)
+				safeImageMessage = extractUpstreamErrorMessage(probeBody)
+			}
 			resp.Body = io.NopCloser(bytes.NewReader(probeBody))
 			if retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, probeBody); retryErr != nil {
 				return nil, fmt.Errorf("normalize passthrough rejected Responses field retry body: %w", retryErr)
@@ -436,7 +444,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			if shouldFailoverOpenAIPassthroughResponse(account, resp.StatusCode, probeBody) {
 				return nil, s.handleFailoverErrorResponsePassthrough(ctx, resp, c, account, body, probeBody)
 			}
-			return nil, s.handleErrorResponsePassthrough(ctx, resp, c, account, body, probeBody)
+			return nil, s.handleErrorResponsePassthrough(ctx, resp, c, account, body, probeBody, safeImageMessage)
 		}
 
 		if mapping, ok := openAIResponsesClientToolMapping(c); ok && isEventStreamResponse(resp.Header) {
@@ -471,7 +479,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 					if shouldFailoverOpenAIPassthroughResponse(account, compactResp.StatusCode, compactBody) {
 						return nil, s.handleFailoverErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody)
 					}
-					return nil, s.handleErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody)
+					return nil, s.handleErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody, "")
 				}
 				_ = resp.Body.Close()
 				return nil, handleErr
@@ -498,7 +506,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 					if shouldFailoverOpenAIPassthroughResponse(account, compactResp.StatusCode, compactBody) {
 						return nil, s.handleFailoverErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody)
 					}
-					return nil, s.handleErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody)
+					return nil, s.handleErrorResponsePassthrough(ctx, compactResp, c, account, body, compactBody, "")
 				}
 				_ = resp.Body.Close()
 				return nil, handleErr
@@ -944,6 +952,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	account *Account,
 	requestBody []byte,
 	responseBody []byte,
+	safeImageMessage string,
 ) error {
 	MarkResponseCommitted(c)
 	body := s.redactAgentIdentitySensitiveBody(ctx, account, responseBody)
@@ -997,7 +1006,9 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	// context-window 超限是确定性请求失败（shouldFailoverOpenAIPassthroughResponse
 	// 已保证不切号），其文案对客户端可操作（如触发自动压缩）；在净化信封内保留
 	// 脱敏后的上游消息，而不是抹成通用文案。
-	if isOpenAIContextWindowError(upstreamMsg, body) && upstreamMsg != "" {
+	if safeImageMessage != "" {
+		writeOpenAIPassthroughErrorEnvelope(c, resp.StatusCode, resp.Header, safeImageMessage)
+	} else if isOpenAIContextWindowError(upstreamMsg, body) && upstreamMsg != "" {
 		writeOpenAIPassthroughErrorEnvelope(c, resp.StatusCode, resp.Header, upstreamMsg)
 	} else {
 		writeSanitizedOpenAIPassthroughError(c, resp.StatusCode, resp.Header)

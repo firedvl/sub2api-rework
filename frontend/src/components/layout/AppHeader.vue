@@ -70,17 +70,6 @@
         <span class="hidden xl:inline">{{ t('nav.docs') }}</span>
       </a>
 
-      <router-link
-        v-if="user && modelPlazaEnabled"
-        :to="{ path: '/model-plaza', query: { embedded: '1' } }"
-        :title="t('nav.modelPlaza')"
-        :aria-label="t('nav.modelPlaza')"
-        class="app-icon-button"
-      >
-        <Icon name="grid" size="sm" />
-        <span class="hidden sm:inline">{{ t('nav.modelPlaza') }}</span>
-      </router-link>
-
       <AnnouncementBell v-if="user" />
       <LocaleSwitcher />
 
@@ -256,7 +245,6 @@ const isFixtureReview = window.__OPERATOR_REVIEW_MODE__ === true
 
 const contactInfo = computed(() => appStore.contactInfo)
 const docUrl = computed(() => sanitizeUrl(appStore.docUrl))
-const modelPlazaEnabled = computed(() => isFeatureFlagEnabled(FeatureFlags.modelPlaza))
 // The subscription badge fetches on mount, so it is not mounted when the feature is off.
 const subscriptionFeatureEnabled = computed(() => isFeatureFlagEnabled(FeatureFlags.subscription))
 // Balance and subscription progress belong to personal pages, not operator routes.

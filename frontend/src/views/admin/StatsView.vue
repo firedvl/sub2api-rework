@@ -1,6 +1,6 @@
 <template>
   <AppLayout>
-    <div class="viz-toolbar" role="toolbar" :aria-label="t('admin.viz.tabs.label')">
+    <div class="viz-toolbar stats-toolbar" role="toolbar" :aria-label="t('admin.viz.tabs.label')">
       <div class="viz-seg" role="group" :aria-label="t('admin.viz.tabs.label')">
         <button type="button" data-testid="stats-tab-usage" :aria-pressed="view === 'usage'" @click="setView('usage')">
           {{ t('admin.viz.tabs.usage') }}
@@ -24,11 +24,15 @@
           </button>
         </div>
         <span class="stats-grow"></span>
+        <div v-if="loaded" class="stats-period" data-testid="stats-period">
+          <span>{{ periodLabel }}</span>
+          <time :datetime="anchor.toISOString()">{{ t('admin.viz.asOf', { time: updatedTime }) }}</time>
+        </div>
         <label class="stats-compare">
-          <Toggle v-model="compare" />
+          <Toggle v-model="compare" :disabled="usageLoading" />
           <span>{{ t('admin.viz.compare') }}</span>
         </label>
-        <button type="button" class="app-icon-button" :aria-label="t('admin.viz.refresh')" :title="t('admin.viz.refresh')" @click="loadUsage">
+        <button type="button" class="app-icon-button" :aria-label="t('admin.viz.refresh')" :title="t('admin.viz.refresh')" :disabled="usageLoading" @click="loadUsage">
           <Icon name="refresh" size="sm" :class="{ 'animate-spin': usageLoading }" />
         </button>
       </template>
@@ -54,27 +58,33 @@
         <span>{{ t('admin.stats.usage.loading') }}</span>
       </div>
 
-      <template v-else-if="loaded">
-        <dl class="viz-kpis ui-stagger" data-testid="stats-kpis">
-          <div v-for="kpi in kpis" :key="kpi.key" class="viz-card viz-kpi">
+      <template v-if="loaded">
+        <div v-if="compare && !comparisonAvailable && !usageLoading" class="stats-note" role="status">
+          {{ t('admin.viz.comparisonUnavailable') }}
+        </div>
+        <dl class="viz-kpis stats-summary" data-testid="stats-kpis" :aria-busy="usageLoading">
+          <div v-for="kpi in kpis" :key="kpi.key" class="viz-kpi">
             <dt class="viz-kpi-label">
               <Icon :name="kpi.icon" size="sm" />
               {{ kpi.label }}
             </dt>
             <dd class="viz-kpi-row">
               <span class="viz-kpi-value"><CountUp :value="kpi.value" :format="kpi.format" /></span>
-              <SparkLine v-if="kpi.spark" :values="kpi.spark" />
+              <span
+                class="viz-delta"
+                :class="kpi.delta ? `is-${kpi.delta.tone}` : ''"
+                :title="kpi.delta ? t('admin.viz.vsPrevious', { range: t(`admin.viz.ranges.${range}`) }) : undefined"
+              >
+                <template v-if="kpi.delta">
+                  <Icon v-if="kpi.delta.tone !== 'flat'" :name="kpi.delta.up ? 'arrowUp' : 'arrowDown'" size="xs" />
+                  {{ kpi.delta.text }}
+                </template>
+              </span>
             </dd>
-            <span
-              class="viz-delta"
-              :class="kpi.delta ? `is-${kpi.delta.tone}` : ''"
-              :title="kpi.delta ? t('admin.viz.vsPrevious', { range: t(`admin.viz.ranges.${range}`) }) : undefined"
-            >
-              <template v-if="kpi.delta">
-                <Icon v-if="kpi.delta.tone !== 'flat'" :name="kpi.delta.up ? 'arrowUp' : 'arrowDown'" size="xs" />
-                {{ kpi.delta.text }}
-              </template>
-            </span>
+            <dd class="stats-detail">
+              <span>{{ kpi.detailLabel }}</span>
+              <b>{{ kpi.detailValue }}</b>
+            </dd>
           </div>
         </dl>
 
@@ -83,7 +93,7 @@
             <header class="viz-card-head">
               <h2 id="stats-traffic" class="viz-card-title">{{ t('admin.viz.traffic') }}</h2>
               <div class="viz-card-tools">
-                <span v-if="compare && !tableView" class="viz-key">
+                <span v-if="showComparison && !tableView" class="viz-key">
                   <i style="background: var(--operator-series-muted)"></i>{{ t('admin.viz.previous') }}
                 </span>
                 <div class="viz-seg" role="group" :aria-label="t('admin.viz.metric')">
@@ -117,14 +127,14 @@
                     <tr>
                       <th>{{ t('admin.viz.columns.period') }}</th>
                       <th class="is-number">{{ t(`admin.viz.${metric}`) }}</th>
-                      <th v-if="compare" class="is-number">{{ t('admin.viz.previous') }}</th>
+                      <th v-if="showComparison" class="is-number">{{ t('admin.viz.previous') }}</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="(tip, index) in traffic.tips" :key="tip">
                       <td>{{ tip }}</td>
                       <td class="is-number">{{ metricFormat(traffic.values[index]) }}</td>
-                      <td v-if="compare" class="is-number is-muted">{{ metricFormat(traffic.previous[index] ?? 0) }}</td>
+                      <td v-if="showComparison" class="is-number is-muted">{{ metricFormat(traffic.previous[index] ?? 0) }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -135,7 +145,7 @@
                 :tips="traffic.tips"
                 :series="trafficSeries"
                 :summary="`${t(`admin.viz.${metric}`)} · ${t(`admin.viz.ranges.${range}`)}`"
-                :height="290"
+                :height="236"
                 :format-value="metricFormat"
                 :format-axis="metric === 'cost' ? formatAxisMoney : formatAxisNumber"
               />
@@ -177,7 +187,7 @@
 
           <section class="viz-card viz-span-4" aria-labelledby="stats-top" data-testid="stats-top">
             <header class="viz-card-head">
-              <h2 id="stats-top" class="viz-card-title">{{ t('admin.viz.top') }}</h2>
+              <h2 id="stats-top" class="viz-card-title">{{ t(topTab === 'keys' ? 'admin.viz.byTokens' : 'admin.viz.byRequests') }}</h2>
               <div class="viz-card-tools">
                 <div class="viz-seg" role="group" :aria-label="t('admin.viz.top')">
                   <button type="button" :aria-pressed="topTab === 'models'" @click="topTab = 'models'">{{ t('admin.viz.models') }}</button>
@@ -186,19 +196,23 @@
               </div>
             </header>
             <div class="viz-card-body">
-              <div v-if="!topRows.length" class="viz-state">
+              <div v-if="topTab === 'keys' && keysError" class="viz-state" role="alert">
+                <span>{{ t('admin.viz.loadFailed') }}</span>
+                <button type="button" class="btn btn-secondary btn-sm" @click="loadKeys">{{ t('admin.viz.retry') }}</button>
+              </div>
+              <div v-else-if="!topRows.length" class="viz-state">
                 <LoadingSpinner v-if="topTab === 'keys' && keysLoading" size="sm" />
                 <span v-else>{{ t('admin.viz.noData') }}</span>
               </div>
               <ul v-else class="viz-hbars">
-                <li v-for="(row, index) in topRows" :key="row.name" class="viz-hbar" :title="row.detail">
+                <li v-for="(row, index) in topRows" :key="row.key" class="viz-hbar" :title="row.detail">
                   <span class="viz-row-name">
                     <ProviderMark :platform="row.platform" :size="22">
                       <Icon :name="topTab === 'keys' ? 'key' : 'cube'" size="xs" />
                     </ProviderMark>
                     <span class="font-mono text-[0.8125rem]">{{ row.name }}</span>
                   </span>
-                  <span class="viz-row-value">{{ formatCompact(row.requests) }}<small>{{ formatPercent(row.fraction) }}</small></span>
+                  <span class="viz-row-value">{{ formatCompact(row.value) }}<small v-if="row.fraction !== null">{{ formatPercent(row.fraction) }}</small></span>
                   <span class="viz-hbar-track">
                     <i :style="{ width: `${row.width}%`, background: row.color, animationDelay: `${index * 40}ms` }"></i>
                   </span>
@@ -290,12 +304,15 @@
           <section class="viz-card viz-span-4" aria-labelledby="stats-busy" data-testid="stats-busy">
             <header class="viz-card-head">
               <h2 id="stats-busy" class="viz-card-title">{{ t('admin.viz.busyHours') }}</h2>
+              <span class="stats-context">{{ t('admin.viz.ranges.d7') }}</span>
               <div class="viz-card-tools stats-heat-scale" aria-hidden="true">
                 <i v-for="step in 5" :key="step" :style="{ background: `var(--operator-heat-${step})` }"></i>
               </div>
             </header>
             <div class="viz-card-body">
+              <div v-if="heatError" class="viz-state" role="status">{{ t('admin.viz.loadFailed') }}</div>
               <HeatGrid
+                v-else
                 :rows="heat.rows"
                 :summary="t('admin.viz.busyHoursLabel', { peak: heat.peak || '–' })"
                 :format-value="formatInt"
@@ -312,7 +329,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -324,7 +341,6 @@ import Icon from '@/components/icons/Icon.vue'
 import StatsCapacitySection from '@/components/admin/StatsCapacitySection.vue'
 import HeatGrid from '@/components/viz/HeatGrid.vue'
 import ProviderMark from '@/components/viz/ProviderMark.vue'
-import SparkLine from '@/components/viz/SparkLine.vue'
 import CountUp from '@/components/ui/CountUp.vue'
 import TrendChart, { type TrendSeries } from '@/components/viz/TrendChart.vue'
 import { useAccountFleet } from '@/composables/useAccountFleet'
@@ -333,7 +349,6 @@ import {
   addDays,
   bucketTrend,
   localDateString,
-  slotStarts,
   startOfDay,
   sumBuckets,
   type TrendBucket,
@@ -390,6 +405,10 @@ const performanceChoice = ref<PerformanceKey | null>(null)
 const usageLoading = ref(false)
 const usageError = ref(false)
 const loaded = ref(false)
+const comparisonAvailable = ref(false)
+const showComparison = computed(() => compare.value && comparisonAvailable.value)
+const heatError = ref(false)
+const keysError = ref(false)
 const anchor = ref(new Date())
 const trend = shallowRef<TrendDataPoint[]>([])
 const previousTrend = shallowRef<TrendDataPoint[]>([])
@@ -423,16 +442,31 @@ const dateParams = (start: Date, days: number) => ({
   end_date: localDateString(addDays(start, days - 1)),
 })
 
+// The server groups by wall-clock labels. A DST change must not shift the
+// following days' midnight and six-hour boundaries.
+function periodSlots(start: Date, days: number, stepHours: number) {
+  const slots: Date[] = []
+  for (let day = 0; day < days; day++) {
+    const midnight = addDays(start, day)
+    for (let hour = 0; hour < 24; hour += stepHours) {
+      const slot = new Date(midnight)
+      slot.setHours(hour)
+      if (slot.getHours() === hour) slots.push(slot)
+    }
+  }
+  return slots
+}
+
 /** Slots up to the current moment; later ones would only draw a false drop to zero. */
 const buckets = computed<TrendBucket[]>(() => {
   const { start, end, days, stepHours } = period.value
-  const starts = slotStarts(start, (days * 24) / stepHours, stepHours).filter((slot) => slot <= anchor.value)
+  const starts = periodSlots(start, days, stepHours).filter((slot) => slot <= anchor.value)
   return bucketTrend(trend.value, starts, end)
 })
 
 const previousBuckets = computed<TrendBucket[]>(() => {
   const { start, previousStart, days, stepHours } = period.value
-  const starts = slotStarts(previousStart, (days * 24) / stepHours, stepHours)
+  const starts = periodSlots(previousStart, days, stepHours)
   // Compare like with like: the same number of slots as the current period so far.
   return bucketTrend(previousTrend.value, starts, start).slice(0, buckets.value.length)
 })
@@ -440,9 +474,18 @@ const previousBuckets = computed<TrendBucket[]>(() => {
 const totals = computed(() => sumBuckets(buckets.value))
 const previousTotals = computed(() => sumBuckets(previousBuckets.value))
 
+const periodLabel = computed(() => {
+  const dates = new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric' })
+  const end = dates.format(anchor.value)
+  return range.value === 'today' ? end : `${dates.format(period.value.start)} – ${end}`
+})
+const updatedTime = computed(() => new Intl.DateTimeFormat(locale.value, {
+  hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+}).format(anchor.value))
+
 // ---------- Tiles ----------
 function delta(current: number, previous: number | null, goodWhenUp: boolean) {
-  if (!compare.value || previous === null) return null
+  if (!showComparison.value || previous === null) return null
   const change = relativeChange(current, previous)
   if (change === null) return null
   const flat = Math.abs(change) < 0.005
@@ -457,13 +500,16 @@ function delta(current: number, previous: number | null, goodWhenUp: boolean) {
 const kpis = computed(() => {
   const current = totals.value
   const previous = previousTotals.value
+  const p95 = ops.value.overview?.duration?.p95_ms
+  const perThousand = current.requests ? current.actual_cost * 1000 / current.requests : null
   const rows: Array<{
     key: string
     icon: IconName
     label: string
     value: number | null
     format: (value: number) => string
-    spark?: number[]
+    detailLabel: string
+    detailValue: string
     delta: ReturnType<typeof delta>
   }> = [
     {
@@ -472,7 +518,8 @@ const kpis = computed(() => {
       label: t('admin.viz.requests'),
       value: current.requests,
       format: formatCompact,
-      spark: buckets.value.map((bucket) => bucket.requests),
+      detailLabel: t('admin.viz.dailyAvg'),
+      detailValue: formatCompact(current.requests / period.value.days),
       delta: delta(current.requests, previous.requests, true),
     },
     {
@@ -481,7 +528,8 @@ const kpis = computed(() => {
       label: t('admin.viz.tokens'),
       value: current.total_tokens,
       format: formatCompact,
-      spark: buckets.value.map((bucket) => bucket.total_tokens),
+      detailLabel: t('admin.viz.perRequest'),
+      detailValue: current.requests ? formatInt(current.total_tokens / current.requests) : '–',
       delta: delta(current.total_tokens, previous.total_tokens, true),
     },
     {
@@ -490,7 +538,8 @@ const kpis = computed(() => {
       label: t('admin.viz.cost'),
       value: current.actual_cost,
       format: formatMoney,
-      spark: buckets.value.map((bucket) => bucket.actual_cost),
+      detailLabel: t('admin.viz.perThousand'),
+      detailValue: perThousand === null ? '–' : perThousand > 0 && perThousand < 0.01 ? '<$0.01' : formatMoney(perThousand),
       delta: delta(current.actual_cost, previous.actual_cost, false),
     },
     {
@@ -499,6 +548,8 @@ const kpis = computed(() => {
       label: t('admin.viz.avgResponse'),
       value: averageDuration.value,
       format: formatDuration,
+      detailLabel: 'p95',
+      detailValue: p95 == null ? '–' : formatDuration(p95),
       delta: averageDuration.value === null ? null : delta(averageDuration.value, previousAverageDuration.value, false),
     },
   ]
@@ -531,7 +582,7 @@ const trafficSeries = computed<TrendSeries[]>(() => {
   const series: TrendSeries[] = [
     { name: t('admin.viz.thisPeriod'), color: 'var(--operator-accent-text)', values: traffic.value.values },
   ]
-  if (compare.value && traffic.value.previous.length === traffic.value.values.length) {
+  if (showComparison.value && traffic.value.previous.length === traffic.value.values.length) {
     series.push({ name: t('admin.viz.previous'), color: 'var(--operator-series-muted)', values: traffic.value.previous, muted: true })
   }
   return series
@@ -577,30 +628,37 @@ const topRows = computed(() => {
     ? models.value.map((model) => {
       const platform = providerOfModel(model.model)
       return {
+        key: model.model,
         name: model.model,
         platform,
         color: platform ? providerColor(platform) : 'var(--operator-accent)',
-        requests: model.requests,
+        value: model.requests,
         detail: `${formatCompact(model.total_tokens)} ${t('admin.viz.tokens').toLowerCase()} · ${formatMoney(model.actual_cost)}`,
       }
     })
     : keyTotals.value.map((key) => ({
-      name: key.name,
+      key: key.id,
+      name: key.name || `#${key.id}`,
       platform: '',
       color: 'var(--operator-accent)',
-      requests: key.requests,
-      detail: `${formatCompact(key.tokens)} ${t('admin.viz.tokens').toLowerCase()}`,
+      value: key.tokens,
+      detail: `${formatInt(key.requests)} ${t('admin.viz.requests').toLowerCase()}`,
     }))
-  const sorted = rows.filter((row) => row.requests > 0).sort((left, right) => right.requests - left.requests)
-  const total = sorted.reduce((sum, row) => sum + row.requests, 0) || 1
-  const max = sorted[0]?.requests || 1
-  return sorted.slice(0, TOP_ROWS).map((row) => ({ ...row, fraction: row.requests / total, width: (row.requests / max) * 100 }))
+  const sorted = rows.filter((row) => row.value > 0).sort((left, right) => right.value - left.value)
+  // The API only returns the largest keys. Shares refer to the whole period.
+  const total = topTab.value === 'keys' ? totals.value.total_tokens : totals.value.requests
+  const max = sorted[0]?.value || 1
+  return sorted.slice(0, TOP_ROWS).map((row) => ({
+    ...row,
+    fraction: total && row.value <= total ? row.value / total : null,
+    width: (row.value / max) * 100,
+  }))
 })
 
 const keyTotals = computed(() => {
-  const byKey = new Map<number, { name: string; requests: number; tokens: number }>()
+  const byKey = new Map<number, { id: number; name: string; requests: number; tokens: number }>()
   for (const point of keyTrend.value) {
-    const entry = byKey.get(point.api_key_id) ?? { name: point.key_name, requests: 0, tokens: 0 }
+    const entry = byKey.get(point.api_key_id) ?? { id: point.api_key_id, name: point.key_name, requests: 0, tokens: 0 }
     entry.requests += point.requests
     entry.tokens += point.tokens
     byKey.set(point.api_key_id, entry)
@@ -661,22 +719,21 @@ const cacheHitRate = computed(() => {
 const heat = computed(() => {
   const today = startOfDay(anchor.value)
   const first = addDays(today, -6)
-  const hours = bucketTrend(heatTrend.value, slotStarts(first, 7 * 24, 1), addDays(today, 1))
+  const hours = bucketTrend(heatTrend.value, periodSlots(first, 7, 1), addDays(today, 1))
   const weekday = new Intl.DateTimeFormat(locale.value, { weekday: 'short' })
   const dayTitle = new Intl.DateTimeFormat(locale.value, { weekday: 'short', month: 'short', day: 'numeric' })
   const peakFormat = new Intl.DateTimeFormat(locale.value, { weekday: 'short', hour: 'numeric' })
   let peak: TrendBucket | null = null
   const rows = Array.from({ length: 7 }, (_, day) => {
-    const slice = hours.slice(day * 24, day * 24 + 24)
-    for (const bucket of slice) {
-      if (bucket.start > anchor.value) continue
+    const date = addDays(first, day)
+    const end = addDays(date, 1)
+    const values = Array<number | null>(24).fill(null)
+    for (const bucket of hours) {
+      if (bucket.start < date || bucket.start >= end || bucket.start > anchor.value) continue
+      values[bucket.start.getHours()] = bucket.requests
       if (bucket.requests > 0 && (!peak || bucket.requests > peak.requests)) peak = bucket
     }
-    return {
-      label: weekday.format(slice[0].start),
-      title: dayTitle.format(slice[0].start),
-      values: slice.map((bucket) => (bucket.start > anchor.value ? null : bucket.requests)),
-    }
+    return { label: weekday.format(date), title: dayTitle.format(date), values }
   })
   const top = peak as TrendBucket | null
   return { rows, peak: top ? peakFormat.format(top.start) : '' }
@@ -706,6 +763,11 @@ async function loadOps(startTime: string, endTime: string) {
 
 async function loadUsage() {
   const sequence = ++usageSequence
+  keysSequence += 1
+  keysLoadedFor = ''
+  keysLoading.value = false
+  keysError.value = false
+  if (!loaded.value) keyTrend.value = []
   usageLoading.value = true
   usageError.value = false
   const now = new Date()
@@ -722,12 +784,16 @@ async function loadUsage() {
     include_users_trend: false,
   } as const
   try {
-    const [snapshot, before, usage, usageBefore, heatSnapshot, opsDetail] = await Promise.all([
+    // Only current usage is essential. The default range already includes
+    // the hourly data used by the heat map.
+    const [snapshot, usage, before, usageBefore, weekly, opsDetail] = await Promise.all([
       adminAPI.dashboard.getSnapshotV2({ ...current, ...trendOnly, include_model_stats: true, include_group_stats: true }),
-      adminAPI.dashboard.getSnapshotV2({ ...previous, ...trendOnly }),
       adminAPI.usage.getStats(current),
-      adminAPI.usage.getStats(previous),
-      adminAPI.dashboard.getSnapshotV2({ ...dateParams(addDays(startOfDay(now), -6), 7), ...trendOnly, granularity: 'hour' }),
+      compare.value ? adminAPI.dashboard.getSnapshotV2({ ...previous, ...trendOnly }).catch(() => null) : null,
+      compare.value ? adminAPI.usage.getStats(previous).catch(() => null) : null,
+      range.value === 'd7' ? null : adminAPI.dashboard.getSnapshotV2({
+        ...dateParams(addDays(startOfDay(now), -6), 7), ...trendOnly, granularity: 'hour',
+      }).catch(() => null),
       loadOps(start.toISOString(), addDays(startOfDay(now), 1).toISOString()),
     ])
     if (sequence !== usageSequence) return
@@ -736,10 +802,14 @@ async function loadUsage() {
     trend.value = snapshot.trend ?? []
     models.value = snapshot.models ?? []
     groups.value = snapshot.groups ?? []
-    previousTrend.value = before.trend ?? []
+    // The Go response omits empty trend arrays; only a failed fetch is unavailable.
+    comparisonAvailable.value = before !== null
+    previousTrend.value = before?.trend ?? []
     averageDuration.value = usage.total_requests ? usage.average_duration_ms : null
-    previousAverageDuration.value = usageBefore.total_requests ? usageBefore.average_duration_ms : null
-    heatTrend.value = heatSnapshot.trend ?? []
+    previousAverageDuration.value = usageBefore?.total_requests ? usageBefore.average_duration_ms : null
+    const hourly = range.value === 'd7' ? snapshot : weekly
+    heatError.value = hourly === null
+    heatTrend.value = hourly?.trend ?? []
     ops.value = opsDetail
     loaded.value = true
     if (topTab.value === 'keys') void loadKeys()
@@ -754,12 +824,13 @@ async function loadUsage() {
 
 /** API-key totals load only when their tab is opened. */
 async function loadKeys() {
-  const config = RANGES[range.value]
-  const params = dateParams(addDays(startOfDay(new Date()), -(config.days - 1)), config.days)
+  if (!loaded.value || keysLoading.value) return
+  const params = dateParams(period.value.start, period.value.days)
   const cacheKey = `${params.start_date}:${params.end_date}`
   if (keysLoadedFor === cacheKey) return
   const sequence = ++keysSequence
   keysLoading.value = true
+  keysError.value = false
   try {
     const response = await adminAPI.dashboard.getApiKeyUsageTrend({ ...params, granularity: 'day', limit: TOP_ROWS })
     if (sequence !== keysSequence) return
@@ -768,6 +839,7 @@ async function loadKeys() {
   } catch (error) {
     if (sequence !== keysSequence) return
     keyTrend.value = []
+    keysError.value = true
     console.error('Failed to load API key usage:', error)
   } finally {
     if (sequence === keysSequence) keysLoading.value = false
@@ -776,6 +848,7 @@ async function loadKeys() {
 
 function setRange(next: RangeKey) {
   if (range.value === next) return
+  loaded.value = false
   range.value = next
   void loadUsage()
 }
@@ -786,15 +859,18 @@ function setView(next: StatsViewKey) {
 }
 
 watch(topTab, (tab) => {
-  if (tab === 'keys') void loadKeys()
+  if (tab === 'keys' && !usageLoading.value) void loadKeys()
 })
 
-// Capacity needs the whole account fleet, so it loads only when its tab is shown.
+watch(compare, (enabled) => {
+  if (enabled && !comparisonAvailable.value && !usageLoading.value) void loadUsage()
+})
+
+// Deep links should only load data for the visible tab.
 watch(view, (current) => {
   if (current === 'capacity' && !fleet.accounts.value.length && !fleet.loading.value) void fleet.load()
+  if (current === 'usage' && !loaded.value && !usageLoading.value) void loadUsage()
 }, { immediate: true })
-
-onMounted(loadUsage)
 
 onBeforeUnmount(() => {
   usageSequence += 1
@@ -803,6 +879,80 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.stats-toolbar {
+  padding: 0 0 0.875rem;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.stats-period,
+.stats-detail,
+.stats-context,
+.stats-note {
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--operator-muted-foreground);
+}
+
+.stats-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.75rem;
+  padding-inline-end: 0.5rem;
+}
+
+.stats-period span,
+.stats-detail b {
+  color: var(--operator-foreground);
+  font-weight: 500;
+}
+
+.stats-note {
+  margin-bottom: 0.75rem;
+  color: var(--operator-warning);
+}
+
+.stats-summary {
+  gap: 0;
+  padding-block: 0.875rem;
+  border-block: 1px solid var(--operator-border);
+}
+
+.stats-summary .viz-kpi {
+  min-width: 0;
+  gap: 0.25rem;
+  padding: 0.125rem 1.125rem;
+  border-inline-start: 1px solid var(--operator-border);
+  transform: none;
+}
+
+.stats-summary .viz-kpi:first-child {
+  padding-inline-start: 0;
+  border: 0;
+}
+
+.stats-summary .viz-kpi-row,
+.stats-detail {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.5rem;
+}
+
+.stats-summary .viz-kpi-row {
+  justify-content: flex-start;
+}
+
+.stats-summary .viz-kpi-value {
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .stats-grow {
   flex: 1 1 auto;
 }
@@ -833,7 +983,7 @@ onBeforeUnmount(() => {
 }
 
 .stats-table-wrap {
-  max-height: 290px;
+  max-height: 236px;
   overflow-y: auto;
 }
 
@@ -870,10 +1020,51 @@ onBeforeUnmount(() => {
   color: var(--operator-subtle-foreground);
 }
 
-/* Narrow tiles keep the figure and drop the decorative trend line. */
+@media (max-width: 1100px) {
+  .stats-summary {
+    row-gap: 1rem;
+  }
+
+  .stats-summary .viz-kpi:nth-child(odd) {
+    padding-inline-start: 0;
+    border: 0;
+  }
+}
+
+@media (max-width: 860px) {
+  .stats-period {
+    order: 1;
+    width: 100%;
+    justify-content: space-between;
+    padding: 0;
+  }
+}
+
 @media (max-width: 640px) {
-  .viz-kpi :deep(.spark-line) {
-    display: none;
+  .stats-toolbar {
+    gap: 0.5rem;
+  }
+
+  .stats-toolbar .viz-seg:nth-child(2) {
+    order: 1;
+    width: 100%;
+  }
+
+  .stats-toolbar .viz-seg:nth-child(2) button {
+    flex: 1;
+    padding-inline: 0.25rem;
+  }
+
+  .stats-summary .viz-kpi {
+    padding-inline: 0.75rem 0;
+  }
+
+  .stats-summary .viz-kpi:nth-child(odd) {
+    padding-inline-end: 0.5rem;
+  }
+
+  .stats-summary .viz-kpi-row {
+    min-height: 1.625rem;
   }
 }
 </style>

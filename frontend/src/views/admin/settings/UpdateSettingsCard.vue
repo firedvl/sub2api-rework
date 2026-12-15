@@ -38,7 +38,7 @@
           <Icon v-if="hasNewerRelease" name="arrowRight" size="sm" class="update-version-arrow" />
           <div class="update-version">
             <span class="update-version-label">{{ t('admin.settings.updates.latestRework') }}</span>
-            <span class="update-version-value" :class="{ 'update-version-new': hasNewerRelease }">{{ status.latest_rework_version || status.current_version }}</span>
+            <span class="update-version-value" :class="{ 'update-version-new': hasNewerRelease }">{{ latestReworkLabel }}</span>
           </div>
           <div class="update-meta">
             <span class="update-chip">{{ t('admin.settings.updates.channel') }} · {{ status.update_channel }}</span>
@@ -82,8 +82,8 @@
             <div><dt>{{ t('admin.settings.updates.runningRevision') }}</dt><dd class="update-mono">{{ status.current_git_commit || t('common.unknown') }}</dd></div>
             <div><dt>{{ t('admin.settings.updates.embeddedUpstream') }}</dt><dd>{{ status.upstream_baseline }}</dd></div>
             <div><dt>{{ t('admin.settings.updates.embeddedUpstreamRevision') }}</dt><dd class="update-mono">{{ status.upstream_baseline_sha || t('common.unknown') }}</dd></div>
-            <div><dt>{{ t('admin.settings.updates.latestRework') }}</dt><dd>{{ status.latest_rework_version || status.current_version }}</dd></div>
-            <div><dt>{{ t('admin.settings.updates.latestUpstream') }}</dt><dd>{{ status.latest_upstream }}</dd></div>
+            <div><dt>{{ t('admin.settings.updates.latestRework') }}</dt><dd>{{ latestReworkLabel }}</dd></div>
+            <div><dt>{{ t('admin.settings.updates.latestUpstream') }}</dt><dd>{{ status.latest_upstream || t('common.unknown') }}</dd></div>
             <div><dt>{{ t('admin.settings.updates.upstreamSyncStatus') }}</dt><dd>{{ upstreamSyncLabel }}</dd></div>
             <div><dt>{{ t('admin.settings.updates.channel') }}</dt><dd>{{ status.update_channel }}</dd></div>
             <div><dt>{{ t('admin.settings.updates.checkedAt') }}</dt><dd>{{ formatDate(status.checked_at) }}</dd></div>
@@ -160,6 +160,8 @@ const stateBadgeClass = computed(() => {
     default: return 'badge-warning'
   }
 })
+const latestReworkLabel = computed(() => status.value?.latest_rework_version ||
+  (status.value?.state === 'update_failed' ? t('common.unknown') : status.value?.current_version))
 const hasNewerRelease = computed(() => !!status.value?.latest_rework_version && status.value.latest_rework_version !== status.value.current_version)
 const updaterUnhealthy = computed(() => !!status.value && (!status.value.updater.healthy || ['failed', 'critical', 'unavailable'].includes(status.value.updater.state)))
 const upstreamSyncLabel = computed(() => {

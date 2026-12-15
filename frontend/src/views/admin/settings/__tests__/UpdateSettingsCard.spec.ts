@@ -68,6 +68,16 @@ describe('UpdateSettingsCard', () => {
     expect(prepareButton!.attributes('disabled')).toBeDefined()
   })
 
+  it('keeps both latest versions unknown when discovery failed without a cache', async () => {
+    checkUpdates.mockResolvedValue({ ...updateStatus('update_failed'), latest_upstream: '', latest_rework_version: '' })
+    const wrapper = mountCard()
+    await flushPromises()
+    expect(wrapper.findAll('.update-version-value').map(node => node.text())).toEqual(['1.2.3-rework.1', 'common.unknown'])
+    expect(wrapper.text()).toContain('v1.2.2')
+    expect(wrapper.text()).not.toContain('admin.settings.updates.upstreamSyncCurrent')
+    expect(wrapper.text()).not.toContain('admin.settings.updates.upstreamSyncAvailable')
+  })
+
   it('prepares an approved release through the step-up wrapper', async () => {
     checkUpdates.mockResolvedValue(updateStatus('update_ready', 'idle'))
     prepareUpdate.mockResolvedValue({ operation_id: 'prepare-1' })

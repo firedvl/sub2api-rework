@@ -2,39 +2,53 @@
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
-metadata_file="$repo_dir/backend/internal/releaseinfo/metadata.json"
-upstream_ref=refs/remotes/upstream/main
+cd "$script_dir/.."
+metadata=backend/internal/releaseinfo/metadata.json
+main=refs/remotes/upstream/main
+releases=refs/remotes/upstream/releases
 
-baseline_tag=$(sed -n 's/^[[:space:]]*"upstream_baseline":[[:space:]]*"\([^"]*\)",[[:space:]]*$/\1/p' "$metadata_file")
-baseline_sha=$(sed -n 's/^[[:space:]]*"upstream_baseline_sha":[[:space:]]*"\([^"]*\)",[[:space:]]*$/\1/p' "$metadata_file")
-
-if [ -z "$baseline_tag" ] || [ -z "$baseline_sha" ]; then
-	printf '%s\n' "unable to read the canonical upstream baseline" >&2
+fail() {
+	printf '%s\n' "$1" >&2
 	exit 1
-fi
-if ! git -C "$repo_dir" show-ref --verify --quiet "$upstream_ref"; then
-	printf '%s\n' "missing upstream/main; run: git fetch upstream --tags" >&2
-	exit 1
-fi
+}
 
-resolved_sha=$(git -C "$repo_dir" rev-parse "refs/tags/$baseline_tag^{commit}")
-latest_tag=$(git -C "$repo_dir" tag --merged "$upstream_ref" --list 'v[0-9]*' --sort=-v:refname | sed -n '1p')
-commits_ahead=$(git -C "$repo_dir" rev-list --count "refs/tags/$baseline_tag..$upstream_ref")
+# Parse the same metadata as the server, regardless of JSON layout.
+baseline=$(jq -er '.upstream_baseline | select(type == "string")' "$metadata")
+pin=$(jq -er '.upstream_baseline_sha | select(type == "string")' "$metadata")
+stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+printf '%s\n' "$baseline" | grep -Eq "$stable" || fail "invalid upstream baseline"
+git show-ref --verify --quiet "$main" || fail "missing upstream/main; see docs/UPSTREAM_SYNC.md"
 
-baseline_matches=false
-[ "$resolved_sha" = "$baseline_sha" ] && baseline_matches=true
-newer_release=false
-if [ -n "$latest_tag" ] && [ "$latest_tag" != "$baseline_tag" ] &&
-	git -C "$repo_dir" merge-base --is-ancestor "refs/tags/$baseline_tag" "refs/tags/$latest_tag"; then
-	newer_release=true
+# Prefer upstream's own release refs. A fork tag must not shadow a fetched release.
+if [ -z "$(git for-each-ref --count=1 --format='%(refname)' "$releases/")" ]; then
+	releases=refs/tags
 fi
+resolved=$(git rev-parse --verify "$releases/$baseline^{commit}") || fail "missing upstream baseline tag $baseline"
+[ "$resolved" = "$pin" ] || fail "baseline_matches=false: $baseline resolves to $resolved, expected $pin"
+git merge-base --is-ancestor "$pin" "$main" || fail "pinned baseline is not an ancestor of upstream/main"
+
+tags=$(git for-each-ref --merged="$main" --sort=-version:refname --format='%(refname)' "$releases/v*")
+latest=$(printf '%s\n' "$tags" | sed "s|^$releases/||" | grep -E "$stable" | head -1)
+[ -n "$latest" ] || fail "no stable upstream release found"
+target=$(git rev-parse --verify "$releases/$latest^{commit}")
+git merge-base --is-ancestor "$pin" "$target" || fail "latest release does not descend from the pinned baseline"
+newer=false
+[ "$latest" = "$baseline" ] || newer=true
+commits=$(git rev-list --count "$pin..$main")
+released=$(git rev-list --count "$pin..$target")
+unreleased=$(git rev-list --count "$target..$main")
+migrations=$(git diff --name-only "$pin" "$target" -- 'backend/migrations/*.sql')
+migration_count=$(printf '%s\n' "$migrations" | awk 'NF {n++} END {print n+0}')
 
 printf '%s\n' \
-	"documented_baseline=$baseline_tag" \
-	"canonical_baseline_sha=$baseline_sha" \
-	"resolved_baseline_sha=$resolved_sha" \
-	"baseline_matches=$baseline_matches" \
-	"latest_fetched_upstream_tag=$latest_tag" \
-	"commits_ahead=$commits_ahead" \
-	"newer_upstream_release=$newer_release"
+	"documented_baseline=$baseline" \
+	"canonical_baseline_sha=$pin" \
+	"resolved_baseline_sha=$resolved" \
+	"baseline_matches=true" \
+	"latest_fetched_upstream_tag=$latest" \
+	"latest_fetched_upstream_sha=$target" \
+	"commits_ahead=$commits" \
+	"released_commits_ahead=$released" \
+	"unreleased_commits=$unreleased" \
+	"changed_sql_migrations=$migration_count" \
+	"newer_upstream_release=$newer"

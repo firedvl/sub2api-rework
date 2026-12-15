@@ -27,7 +27,9 @@ disabled defaults, native identity binding and explicit billing acknowledgement.
 | Standalone Codex web search | Experimental | Uses a separate, configurable `alpha_search` Composite route |
 | Operator console | In review | One sidebar shell and token-based design system for operator and personal pages, adapted from codex-lb's neutral style |
 
-No stable rework release exists yet.
+Rework builds use their own version sequence. See the
+[December 2026 audit](docs/REWORK_AUDIT.md) for the upstream gap, checks and
+release boundaries.
 
 ## Direction
 

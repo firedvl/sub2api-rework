@@ -139,8 +139,8 @@ func (s *UpdateService) baseInfo() *UpdateInfo {
 		SchemaVersion: 1, CurrentVersion: s.currentVersion, CurrentGitCommit: s.commit,
 		BuildDate: s.buildDate, BuildType: s.buildType, UpdateChannel: s.metadata.UpdateChannel,
 		UpdatePolicy: s.metadata.DefaultPolicy, UpstreamBaseline: s.metadata.UpstreamBaseline,
-		UpstreamBaselineSHA: s.metadata.UpstreamBaselineSHA, LatestUpstream: s.metadata.UpstreamBaseline,
-		State: ReleaseStateUpToDate, CheckedAt: s.now().UTC(),
+		UpstreamBaselineSHA: s.metadata.UpstreamBaselineSHA,
+		State:               ReleaseStateUpToDate, CheckedAt: s.now().UTC(),
 	}
 }
 
@@ -245,7 +245,7 @@ func manifestAssetURL(assets []GitHubAsset) string {
 }
 
 func validUpstreamVersion(version string) bool {
-	return strings.HasPrefix(version, "v") && semver.IsValid(version) && semver.Canonical(version) == version
+	return strings.HasPrefix(version, "v") && semver.IsValid(version) && semver.Canonical(version) == version && semver.Prerelease(version) == ""
 }
 
 func safeWatcherWarning(err error) string {
@@ -268,7 +268,8 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 	if err := json.Unmarshal([]byte(data), &info); err != nil {
 		return nil, err
 	}
-	if info.SchemaVersion != 1 || info.CurrentVersion != s.currentVersion {
+	if info.SchemaVersion != 1 || info.CurrentVersion != s.currentVersion || info.CurrentGitCommit != s.commit ||
+		info.UpstreamBaseline != s.metadata.UpstreamBaseline || info.UpstreamBaselineSHA != s.metadata.UpstreamBaselineSHA {
 		return nil, fmt.Errorf("cached release status is stale")
 	}
 	return &info, nil

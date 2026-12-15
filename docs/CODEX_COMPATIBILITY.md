@@ -29,13 +29,32 @@ each broken image part with a "Tool image unavailable" text part so the
 model knows the image is missing. It keeps the tool call, text and other
 images. It does not fetch remote URLs or file IDs.
 
-Look for `openai.tool_image_invalid` in system logs. The event gives the
-count, first affected input and part indexes (zero-based), reason and an
-allowlisted tool label. For a provider HTTP 400 about invalid image data,
-`openai.input_image_rejected` reports tool and message image counts and
-the first image tool label. Those counts describe the request, not which
-image the provider rejected. Neither event records images, URLs, prompts,
-file IDs, call IDs or arbitrary tool names.
+If an OpenAI HTTP 400 identifies an invalid image, both normal forwarding
+and passthrough can retry once against the same account. The retry uses the
+existing request-wide compatibility budget. Only the final structured tool
+output is eligible. The gateway checks PNG chunk lengths and checksums
+without inflating pixels. It repairs a wrong data-URL type or missing base64
+padding when possible. It replaces a broken PNG or an image the provider
+explicitly identified by output-part index with an unavailability notice.
+It never drops all images to force a response. Unrelated errors, ambiguous
+paths, canceled requests and already committed responses do not trigger this
+retry. This is not a WebSocket or live-provider qualification.
+
+The number in an error such as "56 tool images and 0 message images" is a
+count of candidates in that request, not a provider limit or proof that 56
+images failed. A client may resend earlier screenshots on a text-only turn.
+If no repair is possible, regenerate the affected tool result or continue in
+a new conversation without the old screenshots.
+
+- `openai.tool_image_invalid`: invalid before forwarding.
+- `openai.tool_image_recovery`: submitted a changed request. Includes count,
+  first zero-based input and part indexes, and reason. This is not proof the
+  retry succeeded.
+- `openai.input_image_rejected`: final rejection, with a sanitized reason,
+  counts, first allowlisted tool label, and structured indexes when supplied.
+
+These events do not include images, URLs, prompts, file IDs, call IDs, or
+arbitrary tool names.
 
 ## Responses Client-Tool Bug
 

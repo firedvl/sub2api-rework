@@ -33,7 +33,11 @@ func TestClientRejectsTrailingAndOversizedResponses(t *testing.T) {
 
 func startUnixUpdater(t *testing.T, handler http.Handler) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "updater.sock")
+	// The test name in t.TempDir can exceed the Unix socket path limit on macOS.
+	dir, err := os.MkdirTemp("", "updater-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "updater.sock")
 	listener, err := net.Listen("unix", path)
 	require.NoError(t, err)
 	server := &http.Server{Handler: handler}

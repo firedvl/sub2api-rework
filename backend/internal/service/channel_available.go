@@ -119,7 +119,6 @@ func (s *ChannelService) ListAvailable(ctx context.Context) ([]AvailableChannel,
 //  2. Pricing 非 nil 但所有价格字段为空（admin UI 建了条目但没填价格）
 //
 // 当 pricingService 为 nil（测试场景），跳过价格回落。
-// 可用渠道与模型广场共用。
 func fillGlobalPricingFallback(pricingService *PricingService, models []SupportedModel) {
 	for i := range models {
 		if pricingService != nil && pricingNeedsFallback(models[i].Pricing) {
@@ -129,6 +128,21 @@ func fillGlobalPricingFallback(pricingService *PricingService, models []Supporte
 		}
 		models[i].Pricing = withDefaultReasoningEffortMultiplier(models[i].Pricing, models[i].Name)
 	}
+}
+
+func withDefaultReasoningEffortMultiplier(pricing *ChannelModelPricing, model string) *ChannelModelPricing {
+	if pricing == nil || !isClaudeFable51Model(model) {
+		return pricing
+	}
+	if _, configured := pricing.ReasoningEffortMultipliers["max"]; configured {
+		return pricing
+	}
+	cloned := pricing.Clone()
+	if cloned.ReasoningEffortMultipliers == nil {
+		cloned.ReasoningEffortMultipliers = make(map[string]float64)
+	}
+	cloned.ReasoningEffortMultipliers["max"] = 3
+	return &cloned
 }
 
 // pricingNeedsFallback 判定一个 ChannelModelPricing 是否需要走全局回落。

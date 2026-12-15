@@ -1412,7 +1412,8 @@ const syncManagedUsageState = () => {
   usageInfo.value = props.batchedUsage ? mergeUsage(props.batchedUsage) : null
   if (usageInfo.value) _usageCache.set(props.account.id, { data: usageInfo.value, ts: Date.now() })
   error.value = props.batchedUsageError ?? null
-  loading.value = props.batchedUsageLoading === true
+  // Keep the last observation mounted while a passive refresh is in flight.
+  loading.value = props.batchedUsageLoading === true && !usageInfo.value
 }
 
 const loadUsage = async (options?: { source?: 'passive' | 'active'; bypassCache?: boolean }) => {

@@ -1118,6 +1118,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if resp.StatusCode >= 400 {
 			respBody := s.readUpstreamErrorBody(resp)
 			_ = resp.Body.Close()
+			if retryBody := retryRejectedOpenAIToolImages(ctx, c, account, rejectedFieldRetryState, resp.StatusCode, body, respBody); retryBody != nil {
+				body = retryBody
+				requestView = newOpenAIRequestView(body)
+				reqBody = nil
+				continue
+			}
 			respBody = sanitizeOpenAIImageRejection(ctx, resp.StatusCode, body, respBody)
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 

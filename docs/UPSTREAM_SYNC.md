@@ -21,20 +21,55 @@ This document explains the baseline; scripts and builds consume the JSON record.
 Gateway compatibility changes must remain traceable to that commit until an
 upstream update is reviewed and qualified.
 
-The scheduled upstream watcher opens or updates a tracking issue when a newer
-tag appears. That issue means compatibility review is pending. It does not make
-the upstream tag installable, create an approved manifest, merge changes, or
-deploy anything.
+The daily watcher compares stable Git tags on upstream/main with that pin.
+It posts the commit, migration count and compare link to the Actions run
+summary. It also opens or updates a bot-owned tracking issue on **this fork**
+when Issues is enabled. A report does not change the baseline, approve a build,
+merge code or deploy anything. The workflow must be on the default branch to
+run on schedule. Check [the run history](https://github.com/firedvl/sub2api-rework/actions/workflows/upstream-watch.yml)
+even when no issue appears.
+
+Upstream tag discovery, provider catalog refresh and application installation
+are separate. Settings checks published GitHub releases, not untagged commits.
+The application only offers an approved Rework manifest compatible with the
+installed schema; the host updater performs its own checks. The suffix in
+`0.2.3-rework.29` is not an upstream version. Hourly model discovery updates
+provider inventories, not gateway code or billing rules.
 
 ## Inspect an Upstream Update
 
+Use a complete checkout, Git and jq. Confirm the upstream URL above before
+fetching. Fetch tags into a private namespace to keep fork tags separate:
+
 ```bash
-git fetch upstream --tags
-git log --oneline --decorate main..upstream/main
-git diff --stat main...upstream/main
-git range-diff v0.2.14..main v0.2.14..upstream/main
+git fetch --no-tags upstream \
+  '+refs/heads/main:refs/remotes/upstream/main' \
+  '+refs/tags/v*:refs/remotes/upstream/releases/v*'
 ./scripts/upstream-status.sh
+sh scripts/test-upstream-status.sh
 ```
+
+The script uses fetched refs only. It prefers the namespace above and supports
+legacy plain tags only when that namespace is absent. A missing or moved pin,
+or a target outside the baseline's history, fails the check. Verify an
+unexpected change with upstream before proceeding. Do not edit metadata to
+silence a failure. `commits_ahead` covers upstream/main;
+`released_commits_ahead` stops at the stable tag. Verify publication and
+release notes separately before adopting a tag.
+
+```bash
+base=$(jq -er .upstream_baseline_sha backend/internal/releaseinfo/metadata.json)
+target=$(./scripts/upstream-status.sh | sed -n 's/^latest_fetched_upstream_sha=//p')
+git log --oneline "$base..$target"
+git diff --stat "$base" "$target"
+git diff --name-status "$base" "$target" -- backend/migrations
+git diff --stat "$base" HEAD
+```
+
+Compare trees against the recorded pin, not a merge base inferred from fork
+history. The fork ports changes without necessarily merging the upstream tag.
+The [December review](REWORK_AUDIT.md) lists the release-by-release scope and
+the schema collisions to resolve before another qualification.
 
 Review changes to gateway routes, authentication, account scheduling, protocol
 compatibility, migrations, deployment files, and generated frontend assets
@@ -56,6 +91,11 @@ Do not mix an upstream sync with unrelated rework features. Do not force-push a
 shared branch to make the history look linear.
 
 ## Feature-Parity Qualification
+
+The public Model Plaza, its standalone pricing API, and its settings are
+`INTENTIONALLY_EXCLUDED`. The console retains authenticated Available
+Channels, model discovery, pricing rules and model routing. Keep the exclusion
+when reviewing future upstream changes, including those to shared pricing code.
 
 Custom UI divergence must never silently cause loss of applicable upstream
 Sub2API functionality. Every upstream-version sync must inventory backend and

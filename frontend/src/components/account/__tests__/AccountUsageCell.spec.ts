@@ -112,7 +112,10 @@ describe('AccountUsageCell', () => {
       batchedUsage: { five_hour: { utilization: 10, resets_at: null, remaining_seconds: null } },
     })
     expect(wrapper.getComponent(ClaudeResetCreditsCell).vm.$.uid).toBe(cell)
-    await wrapper.setProps({ batchedUsage: null })
+    const progress = wrapper.getComponent({ name: 'UsageProgressBar' }).vm.$.uid
+    await wrapper.setProps({ batchedUsageLoading: true })
+    expect(wrapper.getComponent({ name: 'UsageProgressBar' }).vm.$.uid).toBe(progress)
+    await wrapper.setProps({ batchedUsage: null, batchedUsageLoading: false })
     expect(wrapper.getComponent(ClaudeResetCreditsCell).vm.$.uid).toBe(cell)
     wrapper.unmount()
   })

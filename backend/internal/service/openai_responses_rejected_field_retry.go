@@ -36,8 +36,9 @@ type openAIResponsesRejectedFieldRetryState struct {
 }
 
 type openAIResponsesRejectedFieldRetryBudget struct {
-	mu       sync.Mutex
-	attempts int
+	mu           sync.Mutex
+	attempts     int
+	imageRetried bool
 }
 
 const openAIResponsesRejectedFieldRetryBudgetContextKey = "openai_responses_rejected_field_retry_budget"
@@ -76,6 +77,10 @@ func newOpenAIResponsesRejectedFieldRetryStateWithBudget(initialBody []byte, bud
 }
 
 func (s *openAIResponsesRejectedFieldRetryState) Allow(nextBody []byte) bool {
+	return s.allow(nextBody, false)
+}
+
+func (s *openAIResponsesRejectedFieldRetryState) allow(nextBody []byte, imageRetry bool) bool {
 	if s == nil || s.budget == nil || len(nextBody) == 0 {
 		return false
 	}
@@ -87,11 +92,14 @@ func (s *openAIResponsesRejectedFieldRetryState) Allow(nextBody []byte) bool {
 	}
 	s.budget.mu.Lock()
 	defer s.budget.mu.Unlock()
-	if s.budget.attempts >= maxOpenAIResponsesRejectedFieldRetries {
+	if s.budget.attempts >= maxOpenAIResponsesRejectedFieldRetries || (imageRetry && s.budget.imageRetried) {
 		return false
 	}
 	s.seenBodyHashes[bodyHash] = struct{}{}
 	s.budget.attempts++
+	if imageRetry {
+		s.budget.imageRetried = true
+	}
 	return true
 }
 

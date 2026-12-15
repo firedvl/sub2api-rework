@@ -7295,52 +7295,6 @@
 
         <div class="card">
           <div class="settings-card-head">
-            <h2 class="settings-card-title">{{ t('admin.settings.features.modelPlaza.title') }}</h2>
-            <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t('admin.settings.features.modelPlaza.description') }}</HelpTooltip>
-          </div>
-          <div class="space-y-5 p-6">
-            <div class="flex items-center justify-between">
-              <div>
-                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {{ t('admin.settings.features.modelPlaza.enabled') }}
-                </label>
-                <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('admin.settings.features.modelPlaza.enabledHint') }}
-                </p>
-              </div>
-              <Toggle v-model="form.model_plaza_enabled" />
-            </div>
-
-            <div v-if="form.model_plaza_enabled" class="flex items-center justify-between">
-              <div>
-                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {{ t('admin.settings.features.modelPlaza.requireAuth') }}
-                </label>
-                <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('admin.settings.features.modelPlaza.requireAuthHint') }}
-                </p>
-              </div>
-              <Toggle v-model="form.model_plaza_require_auth" />
-            </div>
-
-            <div v-if="form.model_plaza_enabled">
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                {{ t('admin.settings.features.modelPlaza.priceDescription') }}
-              </label>
-              <p class="mb-2 mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                {{ t('admin.settings.features.modelPlaza.priceDescriptionHint') }}
-              </p>
-              <textarea
-                v-model="form.model_plaza_description"
-                rows="6"
-                class="input font-mono text-sm"
-              ></textarea>
-            </div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="settings-card-head">
             <h2 class="settings-card-title">{{ t('admin.settings.features.pluginManagement.title') }}</h2>
             <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t('admin.settings.features.pluginManagement.description') }}</HelpTooltip>
           </div>
@@ -10266,10 +10220,6 @@ const form = reactive<SettingsForm>({
   // Available Channels feature switch
   available_channels_enabled: false,
   subscription_enabled: true,
-  // Model Plaza feature switches + description
-  model_plaza_enabled: false,
-  model_plaza_require_auth: false,
-  model_plaza_description: '',
   // Plugin management menu visibility; plugin runtime is unaffected.
   plugin_management_enabled: false,
   // Affiliate (邀请返利) feature switch
@@ -12189,10 +12139,6 @@ async function saveSettings() {
       // Available Channels feature switch
       available_channels_enabled: form.available_channels_enabled,
       subscription_enabled: form.subscription_enabled,
-      // Model Plaza feature switches + description
-      model_plaza_enabled: form.model_plaza_enabled,
-      model_plaza_require_auth: form.model_plaza_require_auth,
-      model_plaza_description: form.model_plaza_description,
       plugin_management_enabled: form.plugin_management_enabled,
       // Affiliate (邀请返利) feature switch
       affiliate_enabled: form.affiliate_enabled,

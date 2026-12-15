@@ -1126,7 +1126,7 @@ func (s *GatewayService) calculateImageCost(
 }
 
 // calculateTokenCost 计算 Token 计费：路径选择（分组/渠道定价 → 内置定价）
-// 统一交给 BillingService.CalculateTokenCostForRequest，与模型广场的阶梯表查询同源。
+// Use the same request-level pricing rules as BillingService.
 func (s *GatewayService) calculateTokenCost(
 	ctx context.Context,
 	result *ForwardResult,

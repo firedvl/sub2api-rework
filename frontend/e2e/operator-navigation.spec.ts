@@ -753,6 +753,112 @@ test.describe('operator console navigation', () => {
     expect(await page.evaluate(() => (window as any).__accountsRefreshRouteMarker)).toBe('mounted')
   })
 
+  test('keeps account scroll positions through automatic list and usage updates', async ({ page }) => {
+    test.setTimeout(60_000)
+    const { accounts, usage } = await installManyAccountMock(page)
+    await page.setViewportSize({ width: 1152, height: 720 })
+    await page.addInitScript(() => {
+      localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+    })
+    await page.goto('/admin/accounts')
+    const main = page.locator('main.app-main')
+    const capacity = page.getByTestId('account-capacity-row')
+    await expect(capacity).toHaveCount(accounts.length)
+    const scroll = (target: Locator) => target.evaluate((el) => {
+      el.scrollTop = Math.floor((el.scrollHeight - el.clientHeight) * 0.65)
+      el.scrollLeft = Math.floor((el.scrollWidth - el.clientWidth) / 2)
+      return [el.scrollTop, el.scrollLeft]
+    })
+    const position = (target: Locator) => target.evaluate((el) => [el.scrollTop, el.scrollLeft])
+    const mainPosition = await scroll(main)
+    const fleet = page.locator('.fleet-wrap')
+    const fleetPosition = await scroll(fleet)
+    expect(fleetPosition[0]).toBeGreaterThan(200)
+    // Resort quota rows while the reader is below the fold.
+    const first = accounts[0]
+    first.name = 'Updated account row'
+    const key = String(first.id)
+    usage[key] = usage[String(accounts[35].id)]
+    for (const account of accounts.slice(1, 18)) {
+      const snapshot = usage[String(account.id)]
+      usage[String(account.id)] = { ...snapshot, updated_at: '2026-08-01T00:00:00Z' }
+    }
+    await page.clock.runFor(5_000)
+    await expect(capacity.filter({ hasText: first.name })).toHaveCount(1)
+    await expect.poll(() => position(main)).toEqual(mainPosition)
+    await expect.poll(() => position(fleet)).toEqual(fleetPosition)
+
+    await page.getByRole('tab', { name: 'Technical' }).click()
+    const table = page.locator('.operator-account-table .table-wrapper')
+    await expect(table).toBeVisible()
+    const tablePosition = await scroll(table)
+    expect(tablePosition[0]).toBeGreaterThan(100)
+    expect(tablePosition[1]).toBeGreaterThan(0)
+    first.name = 'Updated technical row'
+    first.updated_at = '2026-09-02T00:02:00Z'
+    await page.clock.runFor(5_000)
+    await expect(table).toContainText(first.name)
+    await expect.poll(() => position(table)).toEqual(tablePosition)
+
+    // Keep an in-flight usage request open for a render. A skeleton must not
+    // shrink the scrollable table and clamp the reader's position near the end.
+    await table.evaluate(el => { el.scrollTop = el.scrollHeight })
+    const bottom = await position(table)
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const batch = page.waitForRequest('**/api/v1/admin/accounts/usage/batch')
+    await page.route('**/api/v1/admin/accounts/usage/batch', async route => {
+      await pending
+      await route.fallback()
+    }, { times: 1 })
+    await page.clock.runFor(5_000)
+    await batch
+    await page.clock.runFor(100)
+    const during = await position(table)
+    finish()
+    await expect(page.getByTitle('Auto Refresh')).toHaveAccessibleName('Auto refresh: 5s')
+    expect(during).toEqual(bottom)
+    await expect.poll(() => position(table)).toEqual(bottom)
+
+    // A same-page refresh must not collapse the scroller while fetching.
+    const refresh = page.getByRole('toolbar', { name: 'Account controls' }).getByRole('button', { name: 'Refresh', exact: true })
+    first.name = 'Updated manually'
+    await refresh.click()
+    await expect(table).toContainText(first.name)
+    await expect.poll(() => position(table)).toEqual(bottom)
+  })
+
+  test('lets a phone reader scroll while an automatic account refresh is pending', async ({ page }) => {
+    const { accounts } = await installManyAccountMock(page)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.addInitScript(() => {
+      localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+    })
+    await page.goto('/admin/accounts')
+    const rows = page.getByTestId('account-capacity-row')
+    await expect(rows).toHaveCount(accounts.length)
+    const main = page.locator('main.app-main')
+    await main.evaluate(el => { el.scrollTop = 600 })
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const batch = page.waitForRequest('**/api/v1/admin/accounts/usage/batch')
+    await page.route('**/api/v1/admin/accounts/usage/batch', async route => {
+      await pending
+      await route.fallback()
+    }, { times: 1 })
+    accounts[0].name = 'Refreshed phone account'
+    await page.clock.runFor(5_000)
+    await batch
+    const position = await main.evaluate(el => {
+      el.scrollTop += 730
+      return el.scrollTop
+    })
+    finish()
+    expect(position).toBeGreaterThan(1000)
+    await expect(rows.filter({ hasText: accounts[0].name })).toHaveCount(1)
+    await expect.poll(() => main.evaluate(el => el.scrollTop)).toBe(position)
+  })
+
   test('keeps technical sticky columns aligned at every review width', async ({ page }) => {
     test.setTimeout(60_000)
 
@@ -1327,6 +1433,30 @@ test.describe('operator console navigation', () => {
 
   // Overview and Stats bucket the fixture trend by local hours and days, so these
   // checks pin the zone. The fixture traffic runs 20:00 to 01:00 UTC across 29-30 August.
+  test.describe('Stats across the local clock change', () => {
+    test.use({ timezoneId: 'America/Los_Angeles' })
+
+    for (const [transition, next] of [['2026-03-08', '2026-03-09'], ['2026-11-01', '2026-11-02']]) {
+      test(`keeps midnight and the 8 AM activity in their columns after ${transition}`, async ({ page }) => {
+        const now = `${next}T20:00:00Z`
+        await page.clock.setFixedTime(new Date(now))
+        await page.route('**/api/v1/admin/dashboard/snapshot-v2**', route => fulfillApiData(route, {
+          generated_at: now,
+          trend: [
+            { date: `${transition} 01:00`, requests: 3 },
+            { date: `${next} 08:00`, requests: 23 },
+          ],
+        }))
+        await page.goto('/admin/stats')
+        const cells = page.getByTestId('stats-busy').locator('.heat-cell')
+        await expect(cells).toHaveCount(7 * 24)
+        await expect(cells.nth(6 * 24 + 8)).toHaveAttribute('title', /8 AM · 23$/)
+        await expect(page.getByTestId('stats-traffic').locator('.viz-card-foot')).toContainText(/Peak 23 .*6\sAM/)
+        if (transition === '2026-03-08') await expect(cells.nth(5 * 24 + 2)).toHaveClass(/is-empty/)
+      })
+    }
+  })
+
   test.describe('charts on a UTC calendar', () => {
     test.use({ timezoneId: 'UTC' })
 
@@ -1430,6 +1560,8 @@ test.describe('operator console navigation', () => {
       await expect(kpi('Tokens').locator('.viz-kpi-value')).toHaveText('6.4M')
       await expect(kpi('Cost').locator('.viz-kpi-value')).toHaveText('$19.43')
       await expect(kpi('Avg response').locator('.viz-kpi-value')).toHaveText('1.28s')
+      await expect(page.getByTestId('stats-kpis').locator('.stats-detail b'))
+        .toHaveText(['612.3', '1,492', '$4.53', '2.49s'])
       // The previous week has no traffic, so there is no baseline to compare against.
       await expect(kpi('Requests').locator('.viz-delta')).toHaveText('')
 
@@ -1496,7 +1628,7 @@ test.describe('operator console navigation', () => {
       await expect(share.locator('.viz-row')).toHaveText(['OpenAI50%1,426', 'Anthropic33%924', 'Antigravity17%488'])
 
       const top = page.getByTestId('stats-top')
-      await expect(top.locator('.viz-hbar')).toHaveText(['gpt-5.2-codex1,84248%', 'claude-sonnet-4-51,31634%', 'gemini-2.5-pro71418%'])
+      await expect(top.locator('.viz-hbar')).toHaveText(['gpt-5.2-codex1,84243%', 'claude-sonnet-4-51,31631%', 'gemini-2.5-pro71417%'])
       // API-key totals load only when their tab opens.
       expect(keyTrendRequests).toEqual([])
       await Promise.all([
@@ -1504,7 +1636,7 @@ test.describe('operator console navigation', () => {
         page.getByTestId('stats-top-keys').click(),
       ])
       await expect(page.getByTestId('stats-top-keys')).toHaveAttribute('aria-pressed', 'true')
-      await expect(top.locator('.viz-hbar')).toHaveText(['review-console2,10649%', 'coding-agents1,38432%', 'ci-pipeline79619%'])
+      await expect(top.locator('.viz-hbar')).toHaveText(['review-console2.7M42%', 'coding-agents1.87M29%', 'ci-pipeline905K14%'])
 
       const performanceCard = page.getByTestId('stats-performance')
       const percentile = (label: string) => performanceCard.locator('.viz-percentiles > div').filter({ hasText: label }).locator('b')

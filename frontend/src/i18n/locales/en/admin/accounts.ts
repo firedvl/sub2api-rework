@@ -8,6 +8,7 @@ export default {
       technicalDetails: 'Technical account details and actions',
       technicalDetailsHint: 'IDs, usage diagnostics, routing metrics, proxies, and advanced actions',
       createAccount: 'Create Account',
+      editorLoadFailed: 'Could not load the account editor. Try again.',
       autoRefresh: 'Auto Refresh',
       enableAutoRefresh: 'Enable auto refresh',
       refreshInterval5s: '5 seconds',

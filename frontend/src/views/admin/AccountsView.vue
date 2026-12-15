@@ -287,7 +287,8 @@
           ref="dataTableRef"
           :columns="cols"
           :data="accounts"
-          :loading="loading"
+          :loading="loading && (!refreshing || !accounts.length)"
+          :aria-busy="loading || autoRefreshFetching"
           row-key="id"
           :server-side-sort="true"
           @sort="handleSort"
@@ -615,8 +616,8 @@
       @toggle-schedulable="drawerActions.toggleSchedulable"
       @revert-fallback="drawerActions.revertFallback"
     />
-    <CreateAccountModal :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="reload" />
-    <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" :global-auto-warmup-enabled="globalAutoWarmupEnabled" @close="showEdit = false" @updated="handleAccountUpdated" />
+    <CreateAccountModal v-if="showCreate" :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="reload" />
+    <EditAccountModal v-if="showEdit" :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" :global-auto-warmup-enabled="globalAutoWarmupEnabled" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
@@ -631,6 +632,7 @@
       @imported="handleDataImported"
     />
     <BulkEditAccountModal
+      v-if="showBulkEdit"
       :show="showBulkEdit"
       :account-ids="selIds"
       :selected-platforms="selPlatforms"
@@ -658,7 +660,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, inject, nextTick, onMounted, onUnmounted, toRaw, watch } from 'vue'
+import { ref, reactive, computed, defineAsyncComponent, inject, nextTick, onMounted, onUnmounted, toRaw, watch, type AsyncComponentLoader, type Component, type Ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { routeLocationKey, routerKey } from 'vue-router'
@@ -676,7 +678,8 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import { CreateAccountModal, EditAccountModal, BulkEditAccountModal, SyncFromCrsModal, TempUnschedStatusModal } from '@/components/account'
+import SyncFromCrsModal from '@/components/account/SyncFromCrsModal.vue'
+import TempUnschedStatusModal from '@/components/account/TempUnschedStatusModal.vue'
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
@@ -824,6 +827,23 @@ const showImportData = ref(false)
 const showExportDataDialog = ref(false)
 const includeProxyOnExport = ref(true)
 const showBulkEdit = ref(false)
+
+// Keep the large account editors off the list's initial request path.
+function accountEditor<T extends Component>(open: Ref<boolean>, loader: AsyncComponentLoader<T>) {
+  return defineAsyncComponent({
+    loader,
+    onError(error, _retry, fail) {
+      open.value = false
+      appStore.showError(t('admin.accounts.editorLoadFailed'))
+      console.error('Failed to load account editor:', error)
+      fail()
+    },
+  })
+}
+const CreateAccountModal = accountEditor(showCreate, () => import('@/components/account/CreateAccountModal.vue'))
+const EditAccountModal = accountEditor(showEdit, () => import('@/components/account/EditAccountModal.vue'))
+const BulkEditAccountModal = accountEditor(showBulkEdit, () => import('@/components/account/BulkEditAccountModal.vue'))
+
 const bulkEditTarget = ref<AccountBulkEditTarget | null>(null)
 const showTempUnsched = ref(false)
 const showDeleteDialog = ref(false)
@@ -931,6 +951,8 @@ const autoRefreshIntervalSeconds = ref<(typeof autoRefreshIntervals)[number]>(30
 const autoRefreshCountdown = ref(0)
 const autoRefreshETag = ref<string | null>(null)
 const autoRefreshFetching = ref(false)
+let autoRefreshController: AbortController | null = null
+let disposed = false
 const autoRefreshLastAttemptAt = ref(Date.now())
 const refreshing = ref(false)
 const AUTO_REFRESH_SILENT_WINDOW_MS = 15000
@@ -1492,6 +1514,7 @@ useSwipeSelect(accountTableRef, {
 }, swipeVirtualContext)
 
 const resetAutoRefreshCache = () => {
+  autoRefreshController?.abort()
   autoRefreshETag.value = null
   upstreamBillingRateETag.value = null
 }
@@ -1823,6 +1846,8 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
   return (
     current.updated_at !== next.updated_at ||
     current.current_concurrency !== next.current_concurrency ||
+    current.current_rpm !== next.current_rpm ||
+    current.last_used_at !== next.last_used_at ||
     current.current_window_cost !== next.current_window_cost ||
     current.active_sessions !== next.active_sessions ||
     current.schedulable !== next.schedulable ||
@@ -1876,29 +1901,20 @@ const mergeAccountsIncrementally = (nextRows: Account[]) => {
 const refreshAccountsIncrementally = async () => {
   if (autoRefreshFetching.value) return
   syncAccountListDerivedParams()
+  const controller = new AbortController()
+  autoRefreshController = controller
   autoRefreshFetching.value = true
   try {
     const result = await adminAPI.accounts.listWithEtag(
       pagination.page,
       pagination.page_size,
-      toRaw(params) as {
-        platform?: string
-        type?: string
-        status?: string
-        privacy_mode?: string
-        auto_warmup?: string
-        group?: string
-        search?: string
-        sort_by?: string
-        sort_order?: AccountSortOrder
-
-      },
-      { etag: autoRefreshETag.value }
+      { ...toRaw(params) },
+      { etag: autoRefreshETag.value, signal: controller.signal }
     )
 
-    if (result.etag) {
-      autoRefreshETag.value = result.etag
-    }
+    // Filters, sorting or paging may have changed while the request was pending.
+    if (controller.signal.aborted) return
+    if (!result.notModified || result.etag) autoRefreshETag.value = result.etag
     if (!result.notModified && result.data) {
       pagination.total = result.data.total || 0
       pagination.pages = result.data.pages || 0
@@ -1909,8 +1925,9 @@ const refreshAccountsIncrementally = async () => {
 
     await Promise.all([loadFleetCapacity(), refreshTodayStatsBatch()])
   } catch (error) {
-    console.error('Auto refresh failed:', error)
+    if (!controller.signal.aborted) console.error('Auto refresh failed:', error)
   } finally {
+    autoRefreshController = null
     autoRefreshFetching.value = false
   }
 }
@@ -3263,6 +3280,7 @@ onMounted(async () => {
     adminAPI.groups.getAll(),
     settingsRequest
   ])
+  if (disposed) return
   if (proxiesResult.status === 'fulfilled') {
     proxies.value = proxiesResult.value
   } else {
@@ -3295,6 +3313,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
+  autoRefreshController?.abort()
   pauseAutoRefresh()
   fleetLoadSeq += 1
   upstreamBillingRateAbortController?.abort()
@@ -3315,6 +3335,8 @@ onUnmounted(() => {
 <style scoped>
 .operator-accounts-layout {
   min-width: 0;
+  /* A live sort can move the browser's anchor row to the top of the list. */
+  overflow-anchor: none;
 }
 
 .acct-toolbar {
@@ -3457,6 +3479,11 @@ onUnmounted(() => {
   border-radius: var(--operator-radius-lg);
   background: var(--operator-card);
   box-shadow: var(--operator-shadow-xs);
+}
+
+.acct-card :deep(.fleet-wrap),
+.operator-account-technical-shell :deep(.table-wrapper) {
+  overflow-anchor: none;
 }
 
 .operator-account-technical-shell :deep(.table-wrapper) {

@@ -103,6 +103,40 @@ func TestUpdateWatcherPrereleaseUpstreamIsIgnored(t *testing.T) {
 	require.False(t, info.Installable)
 }
 
+func TestUpdateWatcherDoesNotTrustAnUnmarkedPrerelease(t *testing.T) {
+	info, err := newWatcher(&updateServiceGitHubStub{upstream: upstreamRelease("v0.2.1-rc.1")}).CheckUpdate(context.Background(), true)
+	require.NoError(t, err)
+	require.Equal(t, ReleaseStateUpdateFailed, info.State)
+	require.False(t, info.Installable)
+}
+
+func TestUpdateWatcherCacheIsBoundToBuildAndBaseline(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		change func(*UpdateService)
+	}{
+		{"commit", func(s *UpdateService) { s.commit = "def" }},
+		{"baseline", func(s *UpdateService) { s.metadata.UpstreamBaseline = "v0.2.1" }},
+		{"pin", func(s *UpdateService) { s.metadata.UpstreamBaselineSHA = strings.Repeat("b", 40) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &updateServiceGitHubStub{upstream: upstreamRelease("v0.2.0")}
+			svc := newWatcher(client)
+			_, err := svc.CheckUpdate(ctx, true)
+			require.NoError(t, err)
+			tc.change(svc)
+			client.upstream = upstreamRelease("v0.2.2")
+			info, err := svc.CheckUpdate(ctx, false)
+			require.NoError(t, err)
+			require.False(t, info.Cached)
+			require.Equal(t, svc.commit, info.CurrentGitCommit)
+			require.Equal(t, svc.metadata.UpstreamBaselineSHA, info.UpstreamBaselineSHA)
+			require.Equal(t, "v0.2.2", info.LatestUpstream)
+		})
+	}
+}
+
 func TestUpdateWatcherApprovedManifestIsReady(t *testing.T) {
 	info, err := newWatcher(&updateServiceGitHubStub{
 		upstream: upstreamRelease("v0.2.0"), rework: []*GitHubRelease{reworkRelease("v0.2.0-rework.1")},
@@ -210,6 +244,16 @@ func TestNewestReworkReleaseFiltersAndOrdersCandidates(t *testing.T) {
 			require.Equal(t, test.want, candidate.TagName)
 		})
 	}
+}
+
+func TestUpdateWatcherDoesNotInventLatestVersionOnFailure(t *testing.T) {
+	svc := newWatcher(&updateServiceGitHubStub{latestErr: errors.New("unavailable")})
+	info, err := svc.CheckUpdate(context.Background(), false)
+	require.NoError(t, err)
+	require.Equal(t, ReleaseStateUpdateFailed, info.State)
+	require.Equal(t, "v0.2.0", info.UpstreamBaseline)
+	require.Empty(t, info.LatestUpstream)
+	require.False(t, info.Installable)
 }
 
 func TestUpdateWatcherUsesCachedStatusWhenGitHubFails(t *testing.T) {

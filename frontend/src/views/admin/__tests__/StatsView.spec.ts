@@ -89,7 +89,6 @@ const mountView = () => mount(StatsView, {
       LoadingSpinner: true,
       Icon: true,
       ProviderMark: true,
-      SparkLine: true,
       Toggle: ToggleStub,
       TrendChart: TrendChartStub,
       HeatGrid: HeatGridStub,
@@ -191,7 +190,7 @@ describe('admin StatsView', () => {
       include_group_stats: false,
       include_users_trend: false,
     }
-    expect(api.getSnapshotV2).toHaveBeenCalledTimes(3)
+    expect(api.getSnapshotV2).toHaveBeenCalledTimes(2)
     expect(api.getSnapshotV2).toHaveBeenCalledWith({
       ...trendOnly,
       start_date: '2026-08-24',
@@ -222,6 +221,8 @@ describe('admin StatsView', () => {
     expect(cost).toContain('$3.00')
     expect(latency).toContain('1.20s')
     expect(latency).toContain('−20.0%')
+    expect(wrapper.findAll('.stats-detail b').map((row) => row.text())).toEqual(['42.9', '43', '$10.00', '2.50s'])
+    expect(wrapper.get('[data-testid="stats-period"]').text()).toContain('Aug 24 – Aug 30')
 
     // More requests is good; a higher bill and slower responses are not.
     const tones = wrapper.findAll('.viz-delta').map((delta) => delta.classes().find((name) => name.startsWith('is-')))
@@ -319,7 +320,59 @@ describe('admin StatsView', () => {
 
     expect(api.getApiKeyUsageTrend).toHaveBeenCalledTimes(1)
     expect(api.getApiKeyUsageTrend).toHaveBeenCalledWith({ start_date: '2026-08-24', end_date: '2026-08-30', granularity: 'day', limit: 6 })
-    expect(top.findAll('.viz-hbar').map((row) => row.text())).toEqual(['ci-pipeline10083%', 'notebooks2017%'])
+    expect(top.findAll('.viz-hbar').map((row) => row.text())).toEqual(['ci-pipeline1,0008%', 'notebooks1001%'])
+  })
+
+  it('never divides by zero or invents a latency when no usage is observed', async () => {
+    mockSnapshots({})
+    api.getUsageStats.mockResolvedValue({ total_requests: 0 })
+    api.settings.opsMonitoringEnabled = false
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.findAll('.stats-detail b').map((row) => row.text())).toEqual(['0', '–', '–', '–'])
+    expect(wrapper.text()).not.toMatch(/NaN|Infinity/)
+  })
+
+  it('accepts the omitted trend field in an empty dashboard snapshot', async () => {
+    api.getSnapshotV2.mockResolvedValue({ generated_at: NOW.toISOString() })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('admin.viz.comparisonUnavailable')
+    expect(wrapper.get('[data-testid="stats-busy"]').findComponent(HeatGridStub).exists()).toBe(true)
+    expect(trafficChart(wrapper).props('series')).toHaveLength(2)
+  })
+
+  it('keeps current totals when comparison data fails and does not plot false zeroes', async () => {
+    api.getSnapshotV2.mockResolvedValueOnce(snapshot([point('2026-08-30 09:00', 100)]))
+      .mockRejectedValueOnce(new Error('previous unavailable'))
+    const wrapper = mountView()
+    await flushPromises()
+    expect(kpiText(wrapper)[0]).toContain('100')
+    expect(wrapper.text()).toContain('admin.viz.comparisonUnavailable')
+    expect(trafficChart(wrapper).props('series')).toHaveLength(1)
+    expect(wrapper.find('.viz-delta.is-good').exists()).toBe(false)
+  })
+
+  it('discards old key results, retries failures, and refreshes the same range', async () => {
+    let finish!: (data: unknown) => void
+    api.getApiKeyUsageTrend.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('keys unavailable'))
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="stats-top-keys"]').trigger('click')
+    await wrapper.get('[data-testid="stats-range-today"]').trigger('click')
+    await flushPromises()
+    const top = wrapper.get('[data-testid="stats-top"]')
+    expect(top.get('[role="alert"]').text()).toContain('admin.viz.loadFailed')
+    finish({ trend: [{ api_key_id: 10, key_name: 'late', requests: 900, tokens: 1 }] })
+    await flushPromises()
+    expect(top.text()).not.toContain('late')
+    await top.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(top.text()).toContain('ci-pipeline')
+    await wrapper.get('button[aria-label="admin.viz.refresh"]').trigger('click')
+    await flushPromises()
+    expect(api.getApiKeyUsageTrend).toHaveBeenCalledTimes(4)
   })
 
   it('marks the busiest hour and leaves later hours of today empty', async () => {
@@ -369,6 +422,8 @@ describe('admin StatsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
+    expect(api.getSnapshotV2).not.toHaveBeenCalled()
+    expect(api.getUsageStats).not.toHaveBeenCalled()
     expect(api.listAccounts).toHaveBeenCalledWith(1, 1000, { include_scheduler_score: '0' })
     expect(wrapper.getComponent(CapacityStub).props('accounts')).toEqual([expect.objectContaining({ name: 'Codex' })])
     expect(wrapper.find('[data-testid="stats-kpis"]').exists()).toBe(false)

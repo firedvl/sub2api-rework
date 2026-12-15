@@ -26,6 +26,15 @@ type UserSpendingRankingResponse = usagestats.UserSpendingRankingResponse
 // APIKeyUsageTrendPoint represents API key usage trend data point
 type APIKeyUsageTrendPoint = usagestats.APIKeyUsageTrendPoint
 
+// Match the validated calendar range rather than the database session's zone.
+func usageTrendZone(start time.Time) string {
+	zone := start.Location().String()
+	if zone == "Local" || zone == "" {
+		return resolveUsageStatsTimezone()
+	}
+	return zone
+}
+
 // GetAPIKeyUsageTrend returns usage trend data grouped by API key and date
 func (r *usageLogRepository) GetAPIKeyUsageTrend(ctx context.Context, startTime, endTime time.Time, granularity string, limit int) (results []APIKeyUsageTrendPoint, err error) {
 	dateFormat := safeDateFormat(granularity)
@@ -40,7 +49,7 @@ func (r *usageLogRepository) GetAPIKeyUsageTrend(ctx context.Context, startTime,
 			LIMIT $3
 		)
 		SELECT
-			TO_CHAR(u.created_at, '%s') as date,
+			TO_CHAR(u.created_at AT TIME ZONE $6, '%s') as date,
 			u.api_key_id,
 			COALESCE(k.name, '') as key_name,
 			COUNT(*) as requests,
@@ -53,7 +62,7 @@ func (r *usageLogRepository) GetAPIKeyUsageTrend(ctx context.Context, startTime,
 		ORDER BY date ASC, tokens DESC
 	`, dateFormat)
 
-	rows, err := r.sql.QueryContext(ctx, query, startTime, endTime, limit, startTime, endTime)
+	rows, err := r.sql.QueryContext(ctx, query, startTime, endTime, limit, startTime, endTime, usageTrendZone(startTime))
 	if err != nil {
 		return nil, err
 	}
@@ -84,11 +93,7 @@ func (r *usageLogRepository) GetAPIKeyUsageTrend(ctx context.Context, startTime,
 // GetUserUsageTrend returns usage trend data grouped by user and date
 func (r *usageLogRepository) GetUserUsageTrend(ctx context.Context, startTime, endTime time.Time, granularity string, limit int, metric string) (results []UserUsageTrendPoint, err error) {
 	dateFormat := safeDateFormat(granularity)
-	// The validated range location must also define the displayed date buckets.
-	tzName := startTime.Location().String()
-	if tzName == "Local" {
-		tzName = resolveUsageStatsTimezone()
-	}
+	tzName := usageTrendZone(startTime)
 	rankExpr := "SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens)"
 	if metric == "actual_cost" {
 		rankExpr = "SUM(actual_cost)"
@@ -287,7 +292,10 @@ func (r *usageLogRepository) GetUsageTrendWithUsageFilters(ctx context.Context, 
 }
 
 func (r *usageLogRepository) getUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, accountID, groupID int64, model string, modelSource string, requestType *int16, stream *bool, billingType *int8, billingMode string, upstreamModelMismatch *bool, nativeCompactionV2 *bool) (results []TrendDataPoint, err error) {
-	if shouldUsePreaggregatedTrend(granularity, userID, apiKeyID, accountID, groupID, model, requestType, stream, billingType, billingMode, upstreamModelMismatch, nativeCompactionV2) {
+	zone := usageTrendZone(startTime)
+	// Server-day totals cannot be shifted into another zone. Fall back to raw
+	// records when the user's calendar and the aggregate boundaries differ.
+	if zone == resolveUsageStatsTimezone() && shouldUsePreaggregatedTrend(granularity, userID, apiKeyID, accountID, groupID, model, requestType, stream, billingType, billingMode, upstreamModelMismatch, nativeCompactionV2) {
 		aggregated, aggregatedErr := r.getUsageTrendFromAggregates(ctx, startTime, endTime, granularity)
 		if aggregatedErr == nil && len(aggregated) > 0 {
 			return aggregated, nil
@@ -298,7 +306,7 @@ func (r *usageLogRepository) getUsageTrendWithFilters(ctx context.Context, start
 
 	query := fmt.Sprintf(`
 		SELECT
-			TO_CHAR(created_at, '%s') as date,
+			TO_CHAR(created_at AT TIME ZONE $3, '%s') as date,
 			COUNT(*) as requests,
 			COALESCE(SUM(input_tokens), 0) as input_tokens,
 			COALESCE(SUM(output_tokens), 0) as output_tokens,
@@ -311,7 +319,7 @@ func (r *usageLogRepository) getUsageTrendWithFilters(ctx context.Context, start
 		WHERE created_at >= $1 AND created_at < $2
 	`, dateFormat)
 
-	args := []any{startTime, endTime}
+	args := []any{startTime, endTime, zone}
 	if userID > 0 {
 		query += fmt.Sprintf(" AND user_id = $%d", len(args)+1)
 		args = append(args, userID)
@@ -385,9 +393,10 @@ func (r *usageLogRepository) getUsageTrendFromAggregates(ctx context.Context, st
 
 	switch granularity {
 	case "hour":
+		args = append(args, usageTrendZone(startTime))
 		query = fmt.Sprintf(`
 			SELECT
-				TO_CHAR(bucket_start, '%s') as date,
+				TO_CHAR(bucket_start AT TIME ZONE $3, '%s') as date,
 				total_requests as requests,
 				input_tokens,
 				output_tokens,
@@ -401,6 +410,7 @@ func (r *usageLogRepository) getUsageTrendFromAggregates(ctx context.Context, st
 			ORDER BY bucket_start ASC
 		`, dateFormat)
 	case "day":
+		args = []any{startTime.Format(time.DateOnly), endTime.Format(time.DateOnly)}
 		query = fmt.Sprintf(`
 			SELECT
 				TO_CHAR(bucket_date::timestamp, '%s') as date,

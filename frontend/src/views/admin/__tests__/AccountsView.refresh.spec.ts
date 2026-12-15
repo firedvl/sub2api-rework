@@ -531,6 +531,32 @@ describe('admin AccountsView refresh behavior', () => {
     expect(wrapper.text()).toContain('65%')
   })
 
+  it('ignores a delayed timer response and its ETag after filters change', async () => {
+    localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+    let finish!: (data: unknown) => void
+    listWithEtag.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(5_000)
+    const options = listWithEtag.mock.calls[0][3]
+    const oldAccount = makeAccount({ name: 'Obsolete result', updated_at: '2026-08-25T00:01:00Z' })
+    serverAccount = makeAccount({ name: 'Filtered account' })
+    const filters = wrapper.getComponent({ name: 'AccountTableFilters' })
+    filters.vm.$emit('update:filters', { search: 'Filtered' })
+    filters.vm.$emit('change')
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(options.signal.aborted).toBe(true)
+    finish({
+      notModified: false, etag: 'old-tag',
+      data: { items: [oldAccount], total: 1, page: 1, page_size: 20, pages: 1 },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-test="technical-rows"]').text()).toContain('Filtered account')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(listWithEtag.mock.calls[1][3].etag).toBeNull()
+  })
+
   it('pauses while hidden and catches up immediately when stale data becomes visible', async () => {
     localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
     const wrapper = mountView()

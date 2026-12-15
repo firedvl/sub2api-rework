@@ -13,6 +13,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUsageLog_ViewerCalendarAcrossMidnight(t *testing.T) {
+	ctx := context.Background()
+	tx := testEntTx(t)
+	client := tx.Client()
+	repo := newUsageLogRepositoryWithSQL(client, tx)
+	user := mustCreateUser(t, client, &service.User{Email: "trend-zone@example.test"})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID, Key: "sk-trend-zone", Name: "trend-zone"})
+	account := mustCreateAccount(t, client, &service.Account{Name: "trend-zone"})
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	midnight := time.Date(2026, 11, 2, 0, 0, 0, 0, loc)
+	for _, at := range []time.Time{midnight.Add(-time.Minute), midnight.Add(time.Minute)} {
+		_, err := repo.Create(ctx, &service.UsageLog{
+			UserID: user.ID, APIKeyID: key.ID, AccountID: account.ID, Model: "test",
+			InputTokens: 50, OutputTokens: 5, CreatedAt: at,
+		})
+		require.NoError(t, err)
+	}
+	start, end := midnight.AddDate(0, 0, -1), midnight.AddDate(0, 0, 1)
+	points, err := repo.GetUsageTrendWithUsageFilters(ctx, start, end, "day", usagestats.UsageLogFilters{UserID: user.ID})
+	require.NoError(t, err)
+	require.Len(t, points, 2)
+	require.Equal(t, "2026-11-01", points[0].Date)
+	require.Equal(t, "2026-11-02", points[1].Date)
+	keys, err := repo.GetAPIKeyUsageTrend(ctx, start, end, "day", 100)
+	require.NoError(t, err)
+	var dates []string
+	for _, point := range keys {
+		if point.APIKeyID == key.ID {
+			dates = append(dates, point.Date)
+		}
+	}
+	require.Equal(t, []string{"2026-11-01", "2026-11-02"}, dates)
+}
+
 func TestUsageLog_UpstreamModelMismatchFilterAndPartialIndex(t *testing.T) {
 	ctx := context.Background()
 	tx := testEntTx(t)

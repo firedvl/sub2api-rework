@@ -8,6 +8,7 @@ export default {
       technicalDetails: '账号技术详情与操作',
       technicalDetailsHint: '账号 ID、用量诊断、路由指标、代理与高级操作',
       createAccount: '添加账号',
+      editorLoadFailed: '无法加载账号编辑器，请重试。',
       autoRefresh: '自动刷新',
       enableAutoRefresh: '启用自动刷新',
       refreshInterval5s: '5 秒',

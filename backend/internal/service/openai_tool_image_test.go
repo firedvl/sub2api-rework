@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -160,6 +161,211 @@ func TestOpenAIToolImageFraming(test *testing.T) {
 	_, err = jpeg.Decode(bytes.NewReader(split))
 	require.NoError(test, err)
 	require.Empty(test, checkOpenAIToolImageBytes(bytes.NewReader(split)))
+}
+
+func TestOpenAIToolImageRejectionRecovery(t *testing.T) {
+	good := toolImageFixture(t)
+	corrupt, err := base64.StdEncoding.DecodeString(strings.SplitN(good, ",", 2)[1])
+	require.NoError(t, err)
+	data := bytes.Index(corrupt, []byte("IDAT"))
+	require.Positive(t, data)
+	corrupt[data+4] ^= 0xff // Broken compressed data, valid PNG signature and IEND.
+	broken := "data:image/png;base64," + base64.StdEncoding.EncodeToString(corrupt)
+	for _, tc := range []struct {
+		name, image, param, reason string
+	}{
+		{"corrupt", broken, "input", "invalid_png"},
+		{"indexed", good, "input[1].output[33].image_url", "provider_index"},
+		{"wrong_mime", strings.Replace(good, "image/png", "image/jpeg", 1), "input", "data_url"},
+	} {
+		for _, mode := range []string{"normal", "passthrough"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				parts := make([]string, 56)
+				for i := range parts {
+					url := good
+					if i == 33 {
+						url = tc.image
+					}
+					parts[i] = `{"type":"input_image","image_url":"` + url + `","detail":"original"}`
+				}
+				body := []byte(`{"model":"gpt-6.3-astra","stream":true,"store":false,"instructions":"preserve","input":[
+					{"type":"function_call","name":"view_image","arguments":"{}","call_id":"call_fixture"},
+					{"type":"function_call_output","call_id":"call_fixture","output":[` + strings.Join(parts, ",") + `,{"type":"input_text","text":"keep this text"}]},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}]}`)
+				response := `{"error":{"code":"invalid_value","message":"The image data you provided does not represent a valid image. private-value","param":"` + tc.param + `"}}`
+				upstream := &httpUpstreamRecorder{responses: []*http.Response{
+					newOpenAIRejectedFieldTestResponse(http.StatusBadRequest, response),
+					{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}},
+						Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}}\n\ndata: [DONE]\n\n"))},
+				}}
+				account := newOpenAIOAuthNamespaceTestAccount()
+				account.Extra = map[string]any{"openai_passthrough": mode == "passthrough"}
+				svc := newOpenAIRejectedFieldTestService(upstream)
+				svc.cfg.Gateway.ForceCodexCLI = true
+				web := newOpenAIRejectedFieldTestContext(body)
+				web.Set("api_key", &APIKey{Group: &Group{AllowImageGeneration: false}})
+				SetOpenAIClientTransport(web, OpenAIClientTransportHTTP)
+				core, entries := observer.New(zap.WarnLevel)
+				result, err := svc.Forward(logger.IntoContext(context.Background(), zap.New(core)), web, account, body)
+				require.NoError(t, err)
+				require.NotNil(t, result)
+				require.Len(t, upstream.bodies, 2)
+				before, after := upstream.bodies[0], upstream.bodies[1]
+				require.True(t, gjson.ValidBytes(after))
+				require.Equal(t, int64(57), gjson.GetBytes(after, "input.1.output.#").Int())
+				require.Equal(t, gjson.GetBytes(before, "input.1.call_id").String(), gjson.GetBytes(after, "input.1.call_id").String())
+				require.Equal(t, "keep this text", gjson.GetBytes(after, "input.1.output.56.text").String())
+				require.Equal(t, "continue", gjson.GetBytes(after, "input.2.content.0.text").String())
+				original := gjson.GetBytes(before, "input.1.output").Array()
+				for i, part := range gjson.GetBytes(after, "input.1.output").Array() {
+					if i != 33 {
+						require.Equal(t, original[i].Raw, part.Raw)
+					} else if tc.reason == "data_url" {
+						require.Equal(t, good, part.Get("image_url").String())
+						require.Equal(t, "original", part.Get("detail").String())
+					} else {
+						require.Equal(t, "input_text", part.Get("type").String())
+						require.Contains(t, part.Get("text").String(), "Tool image unavailable")
+					}
+				}
+				retries := entries.FilterMessage("openai.tool_image_recovery").All()
+				require.Len(t, retries, 1)
+				fields := retries[0].ContextMap()
+				require.EqualValues(t, 1, fields["changed"])
+				require.EqualValues(t, 33, fields["part_index"])
+				require.Equal(t, tc.reason, fields["reason"])
+				encoded, err := json.Marshal(fields)
+				require.NoError(t, err)
+				require.NotContains(t, string(encoded), "private-value")
+				require.NotContains(t, string(encoded), "data:image")
+				require.NotContains(t, string(encoded), "call_fixture")
+			})
+		}
+	}
+}
+
+func TestOpenAIToolImageReplayedHistory(t *testing.T) {
+	good := toolImageFixture(t)
+	pixels, err := base64.StdEncoding.DecodeString(strings.SplitN(good, ",", 2)[1])
+	require.NoError(t, err)
+	i := bytes.Index(pixels, []byte("IDAT"))
+	require.Positive(t, i)
+	pixels[i+5] ^= 1
+	bad := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pixels)
+	var history []string
+	for idx := 0; idx < 56; idx++ {
+		id := strconv.Itoa(idx)
+		url := good
+		if idx == 27 {
+			url = bad
+		}
+		history = append(history,
+			`{"type":"function_call","call_id":"call_`+id+`","name":"view_image","arguments":"{}"}`,
+			`{"type":"function_call_output","call_id":"call_`+id+`","output":[{"type":"input_text","text":"result `+id+`"},{"type":"input_image","image_url":"`+url+`"}]}`)
+	}
+	body := []byte(`{"input":[` + strings.Join(history, ",") + `,{"type":"message","role":"user","content":"continue"}]}`)
+	web := newOpenAIRejectedFieldTestContext(body)
+	state := openAIResponsesRejectedFieldRetryStateForRequest(web, body)
+	generic := []byte(`{"error":{"code":"invalid_value","message":"The image data you provided does not represent a valid image.","param":"input"}}`)
+	require.Equal(t, body, normalizeOpenAIToolImages(context.Background(), body))
+	recovered := retryRejectedOpenAIToolImages(context.Background(), web, newOpenAIRejectedFieldTestAccount(), state, 400, body, generic)
+	require.NotNil(t, recovered)
+	brokenPart := []byte(`{"type":"input_image","image_url":"` + bad + `"}`)
+	require.Equal(t, bytes.Replace(body, brokenPart, []byte(unavailableToolImage), 1), recovered)
+	require.Equal(t, 55, bytes.Count(recovered, []byte(good)))
+}
+
+func TestOpenAIToolImageRetryBoundaries(t *testing.T) {
+	good := toolImageFixture(t)
+	body := []byte(`{"input":[
+		{"type":"message","role":"user","content":[{"type":"input_image","image_url":"` + good + `"}]},
+		{"type":"function_call_output","call_id":"call_1","output":[
+			{"type":"input_text","text":"before"},
+			{"type":"input_image","image_url":"` + good + `"},
+			{"type":"input_image","image_url":"https://private.example/path"},
+			{"type":"input_image","file_id":"file_private"}]}]}`)
+	account := newOpenAIRejectedFieldTestAccount()
+	other := *account
+	other.Platform = PlatformAnthropic
+	targeted := []byte(`{"error":{"code":"invalid_image","param":"input.1.output.1.image_url"}}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name     string
+		status   int
+		response string
+	}{
+		{"generic", 400, `{"error":{"code":"invalid_image","param":"input"}}`},
+		{"unrelated", 400, `{"error":{"code":"invalid_value","param":"input[1].output[1].image_url","message":"bad field"}}`},
+		{"user_attachment", 400, `{"error":{"code":"invalid_image","param":"input[0].content[0].image_url"}}`},
+		{"wrong_item", 400, `{"error":{"code":"invalid_image","param":"input[0].output[0]"}}`},
+		{"text", 400, `{"error":{"code":"invalid_image_url","param":"input[1].output[0]"}}`},
+		{"out_of_range", 400, `{"error":{"code":"image_parse_error","param":"input[1].output[99]"}}`},
+		{"oversized", 400, `{"error":{"code":"image_too_large","param":"input[1].output[1].image_url"}}`},
+		{"unrelated_field", 400, `{"error":{"code":"invalid_image","param":"input[1].output[1].detail"}}`},
+		{"bad_index", 400, `{"error":{"code":"invalid_image","param":"input[9999999999999999999999999].output[1]"}}`},
+		{"rate_limit", 429, string(targeted)},
+		{"server_error", 500, string(targeted)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			web := newOpenAIRejectedFieldTestContext(body)
+			state := openAIResponsesRejectedFieldRetryStateForRequest(web, body)
+			require.Nil(t, retryRejectedOpenAIToolImages(context.Background(), web, account, state, tc.status, body, []byte(tc.response)))
+			require.Zero(t, state.budget.attempts)
+		})
+	}
+
+	web := newOpenAIRejectedFieldTestContext(body)
+	state := openAIResponsesRejectedFieldRetryStateForRequest(web, body)
+	require.Nil(t, retryRejectedOpenAIToolImages(ctx, web, account, state, 400, body, targeted))
+	require.Nil(t, retryRejectedOpenAIToolImages(context.Background(), web, &other, state, 400, body, targeted))
+	require.Zero(t, state.budget.attempts)
+	recovered := retryRejectedOpenAIToolImages(context.Background(), web, account, state, 400, body, targeted)
+	require.NotEmpty(t, recovered)
+	for _, path := range []string{"input.0", "input.1.call_id", "input.1.output.0", "input.1.output.2", "input.1.output.3"} {
+		require.Equal(t, gjson.GetBytes(body, path).Raw, gjson.GetBytes(recovered, path).Raw, path)
+	}
+	require.Equal(t, "input_text", gjson.GetBytes(recovered, "input.1.output.1.type").String())
+	second := openAIResponsesRejectedFieldRetryStateForRequest(web, body)
+	require.Nil(t, retryRejectedOpenAIToolImages(context.Background(), web, account, second, 400, body, targeted))
+	require.Equal(t, 1, second.budget.attempts)
+	require.True(t, second.Allow([]byte(`{"input":[]}`)), "other request repairs still use the shared budget")
+
+	web = newOpenAIRejectedFieldTestContext(body)
+	state = openAIResponsesRejectedFieldRetryStateForRequest(web, body)
+	MarkResponseCommitted(web)
+	require.Nil(t, retryRejectedOpenAIToolImages(context.Background(), web, account, state, 400, body, targeted))
+	web = newOpenAIRejectedFieldTestContext(body)
+	web.Writer.WriteHeaderNow()
+	require.Nil(t, retryRejectedOpenAIToolImages(context.Background(), web, account, state, 400, body, targeted))
+}
+
+func TestOpenAIToolImageRecoveryStopsOnSecondRejection(t *testing.T) {
+	for _, passthrough := range []bool{false, true} {
+		good := toolImageFixture(t)
+		body := []byte(`{"model":"gpt-6.3-astra","stream":false,"input":[
+			{"type":"function_call","name":"view_image","call_id":"call_1","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_image","image_url":"` + good + `"},{"type":"input_image","image_url":"` + good + `"}]}]}`)
+		upstream := &httpUpstreamRecorder{responses: []*http.Response{
+			newOpenAIRejectedFieldTestResponse(400, `{"error":{"code":"invalid_image","param":"input[1].output[0]"}}`),
+			newOpenAIRejectedFieldTestResponse(400, `{"error":{"code":"invalid_image","param":"input[1].output[1]","message":"private body"}}`),
+		}}
+		account := newOpenAIRejectedFieldTestAccount()
+		account.Extra["openai_passthrough"] = passthrough
+		writer := httptest.NewRecorder()
+		web, _ := gin.CreateTestContext(writer)
+		web.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+		web.Request.Header.Set("Content-Type", "application/json")
+		SetOpenAIClientTransport(web, OpenAIClientTransportHTTP)
+		_, err := newOpenAIRejectedFieldTestService(upstream).Forward(context.Background(), web, account, body)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "private body")
+		require.Len(t, upstream.bodies, 2)
+		require.Equal(t, 400, web.Writer.Status())
+		require.Contains(t, writer.Body.String(), "input[1].output[1]")
+		require.NotContains(t, writer.Body.String(), "private body")
+		require.NotContains(t, writer.Body.String(), "data:image")
+	}
 }
 
 func TestOpenAIToolImageOnlyResult(test *testing.T) {

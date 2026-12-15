@@ -15,6 +15,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDashboardRangeEndsAtLocalMidnight(t *testing.T) {
+	for _, tc := range []struct {
+		date string
+		want time.Duration
+	}{
+		{"2026-03-08", 23 * time.Hour},
+		{"2026-11-01", 25 * time.Hour},
+		{"2026-12-14", 24 * time.Hour},
+	} {
+		t.Run(tc.date, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet,
+				"/?timezone=America%2FLos_Angeles&start_date="+tc.date+"&end_date="+tc.date, nil)
+			start, end := parseTimeRange(c)
+			require.Equal(t, tc.want, end.Sub(start))
+			require.Equal(t, start.AddDate(0, 0, 1), end)
+		})
+	}
+}
+
 type dashboardUsageRepoCacheProbe struct {
 	service.UsageLogRepository
 	trendCalls         atomic.Int32
@@ -153,6 +173,9 @@ func TestDashboardHandler_UserTrendCacheSeparatesBucketTimezones(t *testing.T) {
 	}{
 		{time.UTC, false}, {la, false}, {la, true}, {time.UTC, true},
 	} {
+		_, trendHit, err := handler.getUsageTrendCached(context.Background(), start.In(tc.location), end.In(tc.location), "day", 0, 0, 0, 0, "", nil, nil, nil, nil, nil)
+		require.NoError(t, err)
+		require.Equal(t, tc.hit, trendHit)
 		_, hit, err := handler.getUserUsageTrendCached(context.Background(), start.In(tc.location), end.In(tc.location), "day", 12, "tokens")
 		require.NoError(t, err)
 		require.Equal(t, tc.hit, hit)
