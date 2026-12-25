@@ -58,18 +58,29 @@ func serveClaude(t *testing.T, path, body string, upstream *cannedUpstream, pass
 
 // serveClaudeHandler sends a request to a group with this one account, on the routes
 // that Claude, Bedrock, Vertex, Gemini and Antigravity accounts use.
-func serveClaudeHandler(t *testing.T, path, body string, upstream *cannedUpstream, account service.Account, userSlot ...func(context.Context, int64, int, string) (bool, error)) *httptest.ResponseRecorder {
+func serveClaudeHandler(t *testing.T, path, body string, upstream service.HTTPUpstream, account service.Account, userSlot ...func(context.Context, int64, int, string) (bool, error)) *httptest.ResponseRecorder {
+	t.Helper()
+	return testGroup{platform: account.Platform}.serve(t, path, body, upstream, account, userSlot...)
+}
+
+// testGroup has one account, which may be of another provider than the group.
+type testGroup struct {
+	platform string
+	usage    service.UsageLogRepository
+}
+
+func (g testGroup) serve(t *testing.T, path, body string, upstream service.HTTPUpstream, account service.Account, userSlot ...func(context.Context, int64, int, string) (bool, error)) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	groupID := int64(70)
-	group := &service.Group{ID: groupID, Hydrated: true, Platform: account.Platform, Status: service.StatusActive, RateMultiplier: 1}
+	group := &service.Group{ID: groupID, Hydrated: true, Platform: g.platform, Status: service.StatusActive, RateMultiplier: 1}
 	account.ID, account.Name, account.Status, account.Schedulable, account.Concurrency = 81, "account", service.StatusActive, true, 1
 	account.AccountGroups = []service.AccountGroup{{AccountID: 81, GroupID: groupID}}
 	accounts := []*service.Account{&account}
 	repo := waitTestAccounts{&claudeOAuthPoolRepo{&anthropicAPIHandlerAccountRepo{accounts: accounts}}}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
-	gateway := service.NewGatewayService(repo, &fakeGroupRepo{group: group}, nil, nil, nil, nil, nil, nil, cfg,
+	gateway := service.NewGatewayService(repo, &fakeGroupRepo{group: group}, g.usage, nil, nil, nil, nil, nil, cfg,
 		service.NewSchedulerSnapshotService(&fakeSchedulerCache{accounts: accounts}, nil, nil, nil, nil), nil, service.NewBillingService(cfg, nil), service.NewRateLimitService(repo, nil, cfg, nil, nil), nil, nil, upstream, &service.DeferredService{}, nil, nil, nil, nil, service.NewSettingService(&oauthCaptchaSettingRepo{}, cfg), nil, nil, nil, nil, nil, nil)
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billingCache.Stop)
@@ -81,7 +92,7 @@ func serveClaudeHandler(t *testing.T, path, body string, upstream *cannedUpstrea
 	h := NewGatewayHandler(gateway, nil, nil, nil, nil, slots, billingCache, nil, nil, newUsageRecordTestPool(t), nil, nil, nil, cfg, nil)
 	limits := service.NewRateLimitService(repo, nil, cfg, nil, nil)
 	h.geminiCompatService = service.NewGeminiMessagesCompatService(repo, nil, nil, nil, nil, limits, upstream, nil, cfg)
-	h.antigravityGatewayService = service.NewAntigravityGatewayService(repo, nil, nil, nil, limits, upstream, nil, nil)
+	h.antigravityGatewayService = service.NewAntigravityGatewayService(repo, nil, nil, service.NewAntigravityTokenProvider(repo, nil, nil), limits, upstream, service.NewSettingService(&oauthCaptchaSettingRepo{}, cfg), nil)
 	h.maxAccountSwitches = 0
 	h.concurrencyHelper.pingInterval = 30 * time.Millisecond
 

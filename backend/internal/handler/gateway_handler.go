@@ -518,28 +518,33 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
-			if account.Platform == service.PlatformAntigravity {
-				result, err = h.antigravityGatewayService.ForwardGemini(
-					requestCtx,
-					c,
-					account,
-					reqModel,
-					"generateContent",
-					reqStream,
-					body,
-					hasBoundSession,
-					service.WithForwardGeminiSession(derefGroupID(apiKey.GroupID), sessionKey),
-					service.WithForwardGeminiFallbackAllowed(func(model string) bool {
-						return !h.gatewayService.IsUpstreamFallbackRestricted(requestCtx, derefGroupID(apiKey.GroupID), model)
-					}),
-				)
-			} else {
+			// The body is in Claude's format, so Antigravity accounts (mixed scheduling)
+			// take the same way as in a group of another provider below.
+			if account.Platform != service.PlatformAntigravity {
 				result, err = h.geminiCompatService.Forward(requestCtx, c, account, body)
+			} else if account.Type != service.AccountTypeAPIKey {
+				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, body, hasBoundSession)
+			} else {
+				var attemptParsedReq *service.ParsedRequest
+				if attemptParsedReq, err = parsedReq.CloneForBody(body); err == nil {
+					result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
+				}
 			}
 			if accountReleaseFunc != nil {
 				accountReleaseFunc()
 			}
 			if err != nil {
+				var betaBlockedErr *service.BetaBlockedError
+				if errors.As(err, &betaBlockedErr) {
+					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+					h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", betaBlockedErr.Message)
+					return
+				}
+				var promptTooLongErr *service.PromptTooLongError
+				if errors.As(err, &promptTooLongErr) {
+					_ = h.antigravityGatewayService.WriteMappedClaudeError(c, account, promptTooLongErr.StatusCode, promptTooLongErr.RequestID, promptTooLongErr.Body)
+					return
+				}
 				var failoverErr *service.UpstreamFailoverError
 				if errors.As(err, &failoverErr) {
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
@@ -583,7 +588,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					forwardFailedFields = append(forwardFailedFields, zap.Int64p("proxy_id", account.ProxyID))
 				}
 				reqLog.Error("gateway.forward_failed", forwardFailedFields...)
-				return
+				if result == nil {
+					return
+				}
+				// The answer broke off, but the provider had counted its tokens (#5148).
 			}
 
 			// RPM 计数递增（Forward 成功后）
