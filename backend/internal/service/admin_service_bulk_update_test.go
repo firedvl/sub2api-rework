@@ -773,3 +773,18 @@ func TestAdminServiceBulkUpdateAccounts_ValidatesFilterResolvedOpenAITargets(t *
 	require.Equal(t, []int64{7}, repo.getByIDsIDs)
 	require.Zero(t, repo.bulkUpdateCalls)
 }
+
+// The bulk edit form sends 0 for an empty load factor, and the repository then writes NULL.
+func TestAdminService_BulkUpdateAccounts_EmptyLoadFactorReachesTheRepository(t *testing.T) {
+	repo := &accountRepoStubForBulkUpdate{}
+	cleared, tooHigh := 0, 10001
+
+	_, err := (&adminServiceImpl{accountRepo: repo}).BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{AccountIDs: []int64{1, 2}, LoadFactor: &cleared})
+	require.NoError(t, err)
+	require.Equal(t, []int64{1, 2}, repo.bulkUpdateIDs)
+	require.Equal(t, &cleared, repo.lastBulkUpdate.LoadFactor)
+
+	_, err = (&adminServiceImpl{accountRepo: repo}).BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{AccountIDs: []int64{1}, LoadFactor: &tooHigh})
+	require.ErrorContains(t, err, "load_factor")
+	require.Equal(t, 1, repo.bulkUpdateCalls)
+}
