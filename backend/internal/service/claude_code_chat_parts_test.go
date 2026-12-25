@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -47,11 +48,19 @@ type partsUpstream struct{ body []byte }
 func (u *partsUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
 	body, err := io.ReadAll(req.Body)
 	u.body = body
-	if strings.Contains(req.URL.Path, "/responses") {
+	header, answer := "application/json", ""
+	switch {
+	case strings.Contains(req.URL.Path, "/chat/completions"):
+		answer = `{"id":"1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
+	case strings.Contains(req.URL.Path, "/responses"):
 		return openAICompatSSECompletedResponse("resp_1", "gpt-5.6"), err
+	default:
+		answer = `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`
+		if strings.Contains(req.URL.Path, "v1internal") {
+			header, answer = "text/event-stream", `data: {"response":`+answer+"}\n\n"
+		}
 	}
-	answer := `{"id":"1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
-	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(answer))}, err
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {header}}, Body: io.NopCloser(strings.NewReader(answer))}, err
 }
 
 func (u *partsUpstream) DoWithTLS(req *http.Request, proxy string, accountID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
@@ -61,6 +70,9 @@ func (u *partsUpstream) DoWithTLS(req *http.Request, proxy string, accountID int
 // chatAsSeen writes a request in any provider's format as one line per part.
 func chatAsSeen(body []byte) (lines, tools []string) {
 	add := func(role, text string) { lines = append(lines, role+": "+text) }
+	if request := gjson.GetBytes(body, "request"); request.Exists() {
+		body = []byte(request.Raw) // Antigravity
+	}
 	gjson.GetBytes(body, "input").ForEach(func(_, item gjson.Result) bool { // Responses
 		switch item.Get("type").Str {
 		case "function_call":
@@ -94,8 +106,26 @@ func chatAsSeen(body []byte) (lines, tools []string) {
 		})
 		return true
 	})
-	for _, path := range []string{"tools.#.name", "tools.#.function.name"} {
-		gjson.GetBytes(body, path).ForEach(func(_, name gjson.Result) bool {
+	contents := gjson.GetBytes(body, "contents")
+	contents.ForEach(func(_, content gjson.Result) bool { // Gemini
+		add(content.Get("role").Str, "")
+		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+			data := func(p gjson.Result) string { return p.Get("inlineData.mimeType").Str + p.Get("inlineData.data").Str }
+			if call := part.Get("functionCall.name"); call.Exists() {
+				add("call", call.Str)
+			} else if result := part.Get("functionResponse"); result.Exists() {
+				text := result.Get("response.content").Str + result.Get("response.result").Str
+				result.Get("parts").ForEach(func(_, p gjson.Result) bool { text += data(p); return true })
+				add("result", text)
+			} else {
+				add("part", part.Get("text").Str+data(part))
+			}
+			return true
+		})
+		return true
+	})
+	for _, path := range []string{"tools.#.name", "tools.#.function.name", "tools.#.functionDeclarations.#.name"} {
+		gjson.GetBytes(body, path+"|@flatten").ForEach(func(_, name gjson.Result) bool {
 			tools = append(tools, name.Str)
 			return true
 		})
@@ -148,6 +178,24 @@ func TestEveryPartOfAClaudeCodeChatReachesTheModel(t *testing.T) {
 				"user: Tool loaded.", "user: " + png, "user: " + remind},
 			effort: "reasoning_effort",
 		},
+		"Gemini 3": {
+			account: openAIAccount(PlatformGemini, AccountTypeAPIKey, map[string]any{"api_key": "k"}, nil), model: "gemini-3.5-flash",
+			seen: []string{"user: ", "part: Check the design", "model: ", "call: Read", "call: Read", "call: ToolSearch",
+				"user: ", "result: (see attachment)image/pngUE5H", "result: PDF file read: /work/spec.pdf", "result: " + found,
+				"part: Tool loaded.", "part: application/pdfUERG", "user: ", "part: " + remind},
+		},
+		"Gemini 2.5": {
+			account: openAIAccount(PlatformGemini, AccountTypeAPIKey, map[string]any{"api_key": "k"}, nil), model: "gemini-2.5-pro",
+			seen: []string{"user: ", "part: Check the design", "model: ", "call: Read", "call: Read", "call: ToolSearch",
+				"user: ", "result: (see attachment)", "result: PDF file read: /work/spec.pdf", "result: " + found,
+				"part: Tool loaded.", "part: application/pdfUERG", "part: image/pngUE5H", "user: ", "part: " + remind},
+		},
+		"Antigravity": {
+			account: newAntigravityCompatAccount(AccountTypeOAuth), model: "gemini-3.1-pro-high",
+			seen: []string{"user: ", "part: Check the design", "model: ", "part: SECRET THOUGHT", "call: Read", "call: Read", "call: ToolSearch",
+				"user: ", "result: PDF file read: /work/spec.pdf", "result: (see attachment)", "result: " + found,
+				"part: Tool loaded.", "part: application/pdfUERG", "part: image/pngUE5H", "user: ", "part: " + remind},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			upstream := &partsUpstream{}
@@ -155,13 +203,23 @@ func TestEveryPartOfAClaudeCodeChatReachesTheModel(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 
-			_, err := (&OpenAIGatewayService{httpUpstream: upstream, cfg: rawChatCompletionsTestConfig()}).ForwardAsAnthropic(context.Background(), c, test.account, body, "", "")
+			var err error
+			switch test.account.Platform {
+			case PlatformGemini:
+				_, err = (&GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}).Forward(context.Background(), c, test.account, body)
+			case PlatformAntigravity:
+				_, err = newAntigravityCompatService(config.GatewayConfig{}, upstream).Forward(context.Background(), c, test.account, body, false)
+			default:
+				_, err = (&OpenAIGatewayService{httpUpstream: upstream, cfg: rawChatCompletionsTestConfig()}).ForwardAsAnthropic(context.Background(), c, test.account, body, "", "")
+			}
 			require.NoError(t, err)
 
 			seen, tools := chatAsSeen(upstream.body)
 			require.Equal(t, test.seen, seen)
 			require.Equal(t, []string{"Read", "ToolSearch", "mcp__git__log", "mcp__new__run"}, tools)
-			require.Equal(t, "low", gjson.GetBytes(upstream.body, test.effort).String())
+			if test.effort != "" {
+				require.Equal(t, "low", gjson.GetBytes(upstream.body, test.effort).String())
+			}
 		})
 	}
 }

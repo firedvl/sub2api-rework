@@ -16,11 +16,14 @@ import (
 	mathrand "math/rand"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/googleapi"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -612,7 +615,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		mappedModel = account.GetMappedModel(req.Model)
 	}
 
-	geminiReq, err := convertClaudeMessagesToGeminiGenerateContent(body)
+	geminiReq, err := convertClaudeMessagesToGeminiGenerateContent(body, mappedModel)
 	if err != nil {
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}
@@ -847,7 +850,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 					stageName = "thinking+tools"
 					signatureRetryStage = 2
 				}
-				retryGeminiReq, txErr := convertClaudeMessagesToGeminiGenerateContent(strippedClaudeBody)
+				retryGeminiReq, txErr := convertClaudeMessagesToGeminiGenerateContent(strippedClaudeBody, mappedModel)
 				if txErr == nil {
 					logger.LegacyPrintf("service.gemini_messages_compat", "Gemini account %d: detected signature-related 400, retrying with downgraded Claude blocks (%s)", account.ID, stageName)
 					geminiReq = retryGeminiReq
@@ -3182,7 +3185,8 @@ func mapGeminiFinishReasonToClaudeStopReason(finishReason string) string {
 	}
 }
 
-func convertClaudeMessagesToGeminiGenerateContent(body []byte) ([]byte, error) {
+func convertClaudeMessagesToGeminiGenerateContent(body []byte, model string) ([]byte, error) {
+	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{PDF: true})
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
@@ -3191,7 +3195,7 @@ func convertClaudeMessagesToGeminiGenerateContent(body []byte) ([]byte, error) {
 	toolUseIDToName := make(map[string]string)
 
 	systemText := extractClaudeSystemText(req["system"])
-	contents, err := convertClaudeMessagesToGeminiContents(req["messages"], toolUseIDToName)
+	contents, err := convertClaudeMessagesToGeminiContents(req["messages"], toolUseIDToName, gemini.SupportsMultimodalFunctionResponses(model))
 	if err != nil {
 		return nil, err
 	}
@@ -3271,13 +3275,15 @@ func extractClaudeSystemText(system any) string {
 	}
 }
 
-func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[string]string) ([]any, error) {
+func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[string]string, multimodalToolResults bool) ([]any, error) {
 	arr, ok := messages.([]any)
 	if !ok {
 		return nil, errors.New("messages must be an array")
 	}
 
 	out := make([]any, 0, len(arr))
+	// The ids of the tool calls in the last assistant message, in call order.
+	var prevCallIDs []string
 	for _, m := range arr {
 		mm, ok := m.(map[string]any)
 		if !ok {
@@ -3291,6 +3297,7 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 		}
 
 		parts := make([]any, 0)
+		var callIDs []string
 		switch content := mm["content"].(type) {
 		case string:
 			// 字符串形式的 content，保留所有内容（包括空白）
@@ -3298,6 +3305,9 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 		case []any:
 			// 如果只有一个 block，不过滤空白（让上游 API 报错）
 			singleBlock := len(content) == 1
+			var toolMediaParts []any
+			var resultPositions []int
+			var resultIDs []string
 
 			for _, block := range content {
 				bm, ok := block.(map[string]any)
@@ -3320,6 +3330,7 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 					if strings.TrimSpace(id) != "" && strings.TrimSpace(name) != "" {
 						toolUseIDToName[id] = name
 					}
+					callIDs = append(callIDs, id)
 					signature, _ := bm["signature"].(string)
 					signature = strings.TrimSpace(signature)
 					if signature == "" {
@@ -3338,29 +3349,37 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 					if name == "" {
 						name = "tool"
 					}
-					parts = append(parts, map[string]any{
-						"functionResponse": map[string]any{
-							"name": name,
-							"response": map[string]any{
-								"content": extractClaudeContentText(bm["content"]),
-							},
-						},
-					})
-				case "image":
-					if src, ok := bm["source"].(map[string]any); ok {
-						if srcType, _ := src["type"].(string); srcType == "base64" {
-							mediaType, _ := src["media_type"].(string)
-							data, _ := src["data"].(string)
-							if mediaType != "" && data != "" {
-								parts = append(parts, map[string]any{
-									"inlineData": map[string]any{
-										"mimeType": mediaType,
-										"data":     data,
-									},
-								})
-							}
+					var responseParts []any
+					for _, media := range extractClaudeToolResultMediaParts(bm["content"]) {
+						// functionResponse.parts takes pictures only. Google answers 400 for
+						// a PDF there, so files follow the results as parts of their own.
+						if multimodalToolResults && isGeminiFunctionResponseInlineMediaPart(media) {
+							responseParts = append(responseParts, media)
+						} else {
+							toolMediaParts = append(toolMediaParts, media)
 						}
 					}
+					resultKey := "content"
+					if isError, _ := bm["is_error"].(bool); isError {
+						resultKey = "error"
+					}
+					response := map[string]any{
+						"name":     name,
+						"response": map[string]any{resultKey: extractClaudeContentText(bm["content"])},
+					}
+					if len(responseParts) > 0 {
+						response["parts"] = responseParts
+					}
+					resultPositions = append(resultPositions, len(parts))
+					resultIDs = append(resultIDs, toolUseID)
+					parts = append(parts, map[string]any{"functionResponse": response})
+				case "image", "document":
+					if part := claudeMediaToGeminiPart(bm); part != nil {
+						parts = append(parts, part)
+					}
+				case "thinking", "redacted_thinking":
+					// Gemini continues its reasoning with thought signatures. It must not
+					// read earlier thoughts as text of its answers.
 				default:
 					// best-effort: preserve unknown blocks as text
 					if b, err := json.Marshal(bm); err == nil {
@@ -3368,8 +3387,16 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 					}
 				}
 			}
+			orderGeminiFunctionResponsesByCalls(parts, resultPositions, resultIDs, prevCallIDs)
+			parts = append(parts, toolMediaParts...)
 		default:
 			// ignore
+		}
+		if gRole == "model" {
+			prevCallIDs = callIDs
+		}
+		if len(parts) == 0 {
+			continue // Gemini refuses a turn without parts
 		}
 
 		out = append(out, map[string]any{
@@ -3377,7 +3404,95 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 			"parts": parts,
 		})
 	}
-	return out, nil
+	return splitPartsAfterFinalToolResults(out), nil
+}
+
+// splitPartsAfterFinalToolResults moves what follows the tool results of the last turn
+// into a user turn of its own. Otherwise Google answers 400 with a misleading "Requests
+// ending with a model turn are not supported." Claude Code ends such turns with reminders.
+func splitPartsAfterFinalToolResults(contents []any) []any {
+	if len(contents) == 0 {
+		return contents
+	}
+	last, _ := contents[len(contents)-1].(map[string]any)
+	parts, _ := last["parts"].([]any)
+	end := 0
+	for i, part := range parts {
+		if pm, ok := part.(map[string]any); ok && pm["functionResponse"] != nil {
+			end = i + 1
+		}
+	}
+	if end == 0 || end == len(parts) {
+		return contents
+	}
+	last["parts"] = parts[:end:end]
+	return append(contents, map[string]any{"role": "user", "parts": parts[end:]})
+}
+
+// orderGeminiFunctionResponsesByCalls puts the tool results of a message in the order of
+// the calls that they answer. Results without a known call go last, other parts stay.
+// Calls and results are sent without ids, so Gemini matches calls of the same tool by order.
+func orderGeminiFunctionResponsesByCalls(parts []any, positions []int, resultIDs []string, callIDs []string) {
+	if len(positions) < 2 || len(callIDs) == 0 {
+		return
+	}
+	callOrder := make(map[string]int, len(callIDs))
+	for i, id := range callIDs {
+		if _, seen := callOrder[id]; !seen && id != "" {
+			callOrder[id] = i
+		}
+	}
+	rank := func(result int) int {
+		if order, known := callOrder[resultIDs[result]]; known {
+			return order
+		}
+		return len(callIDs)
+	}
+	order := make([]int, len(positions))
+	results := make([]any, len(positions))
+	for i, pos := range positions {
+		order[i], results[i] = i, parts[pos]
+	}
+	sort.SliceStable(order, func(a, b int) bool { return rank(order[a]) < rank(order[b]) })
+	for i, pos := range positions {
+		parts[pos] = results[order[i]]
+	}
+}
+
+// claudeMediaToGeminiPart converts an image or a PDF. Other sources never get here,
+// because PlainClaudeRequest replaced them.
+func claudeMediaToGeminiPart(block map[string]any) map[string]any {
+	source, _ := block["source"].(map[string]any)
+	if source["type"] != "base64" {
+		return nil
+	}
+	mediaType, _ := source["media_type"].(string)
+	data, _ := source["data"].(string)
+	if mediaType == "" || data == "" {
+		return nil
+	}
+	return map[string]any{"inlineData": map[string]any{"mimeType": mediaType, "data": data}}
+}
+
+// extractClaudeToolResultMediaParts returns the images and PDFs of a tool result.
+func extractClaudeToolResultMediaParts(content any) []any {
+	blocks, _ := content.([]any)
+	var parts []any
+	for _, block := range blocks {
+		if bm, ok := block.(map[string]any); ok && (bm["type"] == "image" || bm["type"] == "document") {
+			if part := claudeMediaToGeminiPart(bm); part != nil {
+				parts = append(parts, part)
+			}
+		}
+	}
+	return parts
+}
+
+func isGeminiFunctionResponseInlineMediaPart(part any) bool {
+	pm, _ := part.(map[string]any)
+	inlineData, _ := pm["inlineData"].(map[string]any)
+	mimeType, _ := inlineData["mimeType"].(string)
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(mimeType)), "image/")
 }
 
 func extractClaudeContentText(v any) string {
@@ -3391,10 +3506,11 @@ func extractClaudeContentText(v any) string {
 			if !ok {
 				continue
 			}
-			if pm["type"] == "text" {
-				if text, ok := pm["text"].(string); ok {
-					_, _ = sb.WriteString(text)
+			if text, ok := pm["text"].(string); ok && pm["type"] == "text" && text != "" {
+				if sb.Len() > 0 {
+					_ = sb.WriteByte('\n')
 				}
+				_, _ = sb.WriteString(text)
 			}
 		}
 		return sb.String()

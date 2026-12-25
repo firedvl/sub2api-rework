@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
@@ -40,6 +41,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	prefix := logPrefix(sessionID, account.Name)
 
 	// 解析 Claude 请求
+	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{PDF: true})
 	var claudeReq antigravity.ClaudeRequest
 	if err := json.Unmarshal(body, &claudeReq); err != nil {
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request body")
