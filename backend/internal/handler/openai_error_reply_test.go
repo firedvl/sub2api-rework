@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -33,6 +34,10 @@ func (u *cannedUpstream) Do(*http.Request, string, int64, int) (*http.Response, 
 		Header:     http.Header{"Content-Type": []string{u.contentType}},
 		Body:       io.NopCloser(u.body),
 	}, nil
+}
+
+func (u *cannedUpstream) DoWithTLS(req *http.Request, proxyURL string, accountID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return u.Do(req, proxyURL, accountID, concurrency)
 }
 
 func apiKeyAccount(platform string, credentials, extra map[string]any) service.Account {

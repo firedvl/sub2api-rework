@@ -2067,6 +2067,11 @@ func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *se
 			h.handleStreamingAwareError(c, status, "invalid_request_error", message, streamStarted)
 			return
 		}
+		// As for a plain 400 reply, only the reason helps, for example a content filter.
+		if statusCode == http.StatusBadRequest && upstreamMsg != "" {
+			h.handleStreamingAwareError(c, statusCode, "invalid_request_error", upstreamMsg, streamStarted)
+			return
+		}
 	}
 
 	// 使用默认的错误映射
@@ -2126,7 +2131,8 @@ func (h *GatewayHandler) handleStreamingAwareErrorWithCode(c *gin.Context, statu
 			if code != "" {
 				errorCode = `,"code":` + strconv.Quote(code)
 			}
-			errorEvent := `data: {"type":"error","error":{"type":` + strconv.Quote(errType) + errorCode + `,"message":` + strconv.Quote(message) + `}}` + "\n\n"
+			// The name is required: Anthropic's SDKs skip events without one.
+			errorEvent := "event: error\n" + `data: {"type":"error","error":{"type":` + strconv.Quote(errType) + errorCode + `,"message":` + strconv.Quote(message) + `}}` + "\n\n"
 			if _, err := fmt.Fprint(c.Writer, errorEvent); err != nil {
 				_ = c.Error(err)
 			}

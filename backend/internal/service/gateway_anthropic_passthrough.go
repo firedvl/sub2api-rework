@@ -588,6 +588,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 						sawMessageStop = sawFinalUsage
 					case "error":
 						invalidObservationSequence = true
+						MarkResponseCommitted(c) // the client gets this one, not a second error
 					}
 				} else if trimmed != "" {
 					invalidObservationSequence = true
