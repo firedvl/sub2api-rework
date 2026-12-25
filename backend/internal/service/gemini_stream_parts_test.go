@@ -3,6 +3,7 @@
 package service
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -51,21 +52,10 @@ func TestGeminiStreamKeepsParallelToolCallsApart(t *testing.T) {
 		for _, parts := range tt.chunks {
 			body.WriteString(`data: {"candidates":[{"content":{"parts":[` + parts + `]}}]}` + "\n\n")
 		}
-		run := func(t *testing.T, handle func(*gin.Context, *http.Response) error) string {
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-			require.NoError(t, handle(c, &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-				Body:       io.NopCloser(strings.NewReader(body.String())),
-			}))
-			return rec.Body.String()
-		}
 		svc := &GeminiMessagesCompatService{}
 
 		t.Run("messages/"+name, func(t *testing.T) {
-			stream := run(t, func(c *gin.Context, resp *http.Response) error {
+			stream := runGeminiStream(t, body.String(), func(c *gin.Context, resp *http.Response) error {
 				_, err := svc.handleStreamingResponse(c, resp, time.Now(), "claude-opus-5-6")
 				return err
 			})
@@ -85,7 +75,7 @@ func TestGeminiStreamKeepsParallelToolCallsApart(t *testing.T) {
 			requireToolCalls(t, tt.want, names, arguments, ids)
 		})
 		t.Run("chat/"+name, func(t *testing.T) {
-			stream := run(t, func(c *gin.Context, resp *http.Response) error {
+			stream := runGeminiStream(t, body.String(), func(c *gin.Context, resp *http.Response) error {
 				_, err := svc.handleChatCompletionsStreamingResponseFromGemini(c, resp, time.Now(), "gemini-3.7-flash", false, false)
 				return err
 			})
@@ -104,6 +94,65 @@ func TestGeminiStreamKeepsParallelToolCallsApart(t *testing.T) {
 			requireToolCalls(t, tt.want, names, arguments, ids)
 		})
 	}
+}
+
+func TestGeminiStreamKeepsEveryPieceOfText(t *testing.T) {
+	tests := map[string]struct {
+		chunks []string
+		want   string
+	}{
+		"a later chunk equals the start of the answer": {
+			[]string{"```", "sh\nls\n", "```", "\nThen:\n", "```", "sh\npwd\n", "```"},
+			"```sh\nls\n```\nThen:\n```sh\npwd\n```",
+		},
+		"every chunk repeats the answer":          {[]string{"He", "Hello", "Hello", "Hello world"}, "Hello world"},
+		"one repeat is shorter than the last":     {[]string{"Hello", "Hello world", "Hello", "Hello world!"}, "Hello world!"},
+		"empty chunks between repeated answers":   {[]string{"Hello", "", "Hello world"}, "Hello world"},
+		"a trailing null character is not text":   {[]string{"Hello", " world\u0000"}, "Hello world"},
+		"new text only, with a repeated sentence": {[]string{"Yes. ", "No. ", "Yes. ", "No. "}, "Yes. No. Yes. No. "},
+	}
+	for name, tt := range tests {
+		var body strings.Builder
+		for _, chunk := range tt.chunks {
+			encoded, err := json.Marshal(chunk)
+			require.NoError(t, err)
+			body.WriteString(`data: {"candidates":[{"content":{"parts":[{"text":` + string(encoded) + `}]}}]}` + "\n\n")
+		}
+		svc := &GeminiMessagesCompatService{}
+		t.Run("messages/"+name, func(t *testing.T) {
+			var got strings.Builder
+			for _, event := range sseTestData(runGeminiStream(t, body.String(), func(c *gin.Context, resp *http.Response) error {
+				_, err := svc.handleStreamingResponse(c, resp, time.Now(), "claude-opus-5-6")
+				return err
+			})) {
+				got.WriteString(event.Get("delta.text").String())
+			}
+			require.Equal(t, tt.want, got.String())
+		})
+		t.Run("chat/"+name, func(t *testing.T) {
+			var got strings.Builder
+			for _, chunk := range sseTestData(runGeminiStream(t, body.String(), func(c *gin.Context, resp *http.Response) error {
+				_, err := svc.handleChatCompletionsStreamingResponseFromGemini(c, resp, time.Now(), "gemini-3.7-flash", false, false)
+				return err
+			})) {
+				got.WriteString(chunk.Get("choices.0.delta.content").String())
+			}
+			require.Equal(t, tt.want, got.String())
+		})
+	}
+}
+
+func runGeminiStream(t *testing.T, body string, handle func(*gin.Context, *http.Response) error) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	require.NoError(t, handle(c, &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}))
+	return rec.Body.String()
 }
 
 func sseTestData(stream string) []gjson.Result {

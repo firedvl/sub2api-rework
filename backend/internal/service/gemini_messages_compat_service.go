@@ -2128,10 +2128,10 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	nextBlockIndex := 0
 	openBlockIndex := -1
 	openBlockType := ""
-	seenText := ""
+	var answerText geminiStreamText
 	openToolIndex := -1
 	openToolName := ""
-	seenToolJSON := ""
+	var toolArguments geminiStreamText
 	var sentToolCalls []geminiStreamToolCall
 
 	reader := bufio.NewReader(resp.Body)
@@ -2192,11 +2192,10 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					})
 					openToolIndex = -1
 					openToolName = ""
-					seenToolJSON = ""
+					toolArguments = geminiStreamText{}
 				}
 
-				delta, newSeen := computeGeminiTextDelta(seenText, text)
-				seenText = newSeen
+				delta := answerText.next(text)
 				if delta == "" {
 					continue
 				}
@@ -2262,7 +2261,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					})
 					openToolIndex = -1
 					openToolName = ""
-					seenToolJSON = ""
+					toolArguments = geminiStreamText{}
 				}
 
 				if openToolIndex < 0 {
@@ -2287,9 +2286,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					sentToolCalls = append(sentToolCalls, call)
 				}
 
-				delta, newSeen := computeGeminiTextDelta(seenToolJSON, call.argsJSON)
-				seenToolJSON = newSeen
-				if delta != "" {
+				if delta := toolArguments.next(call.argsJSON); delta != "" {
 					writeSSE(c.Writer, "content_block_delta", map[string]any{
 						"type":  "content_block_delta",
 						"index": openToolIndex,
@@ -3257,24 +3254,6 @@ func extractGeminiParts(geminiResp map[string]any) []map[string]any {
 		}
 	}
 	return nil
-}
-
-func computeGeminiTextDelta(seen, incoming string) (delta, newSeen string) {
-	incoming = strings.TrimSuffix(incoming, "\u0000")
-	if incoming == "" {
-		return "", seen
-	}
-
-	// Cumulative mode: incoming contains full text so far.
-	if strings.HasPrefix(incoming, seen) {
-		return strings.TrimPrefix(incoming, seen), incoming
-	}
-	// Duplicate/rewind: ignore.
-	if strings.HasPrefix(seen, incoming) {
-		return "", seen
-	}
-	// Delta mode: treat incoming as incremental chunk.
-	return incoming, seen + incoming
 }
 
 func mapGeminiFinishReasonToClaudeStopReason(finishReason string) string {

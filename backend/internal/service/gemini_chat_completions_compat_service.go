@@ -570,10 +570,10 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 	nextBlockIndex := 0
 	openBlockIndex := -1
 	openBlockType := ""
-	seenText := ""
+	var answerText geminiStreamText
 	openToolIndex := -1
 	openToolName := ""
-	seenToolJSON := ""
+	var toolArguments geminiStreamText
 	var sentToolCalls []geminiStreamToolCall
 
 	closeOpenBlock := func() bool {
@@ -592,7 +592,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 		disconnected := emitAnthropicEvent(&apicompat.AnthropicStreamEvent{Type: "content_block_stop"})
 		openToolIndex = -1
 		openToolName = ""
-		seenToolJSON = ""
+		toolArguments = geminiStreamText{}
 		return disconnected
 	}
 
@@ -634,8 +634,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 										return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 									}
 								}
-								delta, newSeen := computeGeminiTextDelta(seenText, text)
-								seenText = newSeen
+								delta := answerText.next(text)
 								if delta == "" {
 									continue
 								}
@@ -708,9 +707,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 								if !call.partial {
 									sentToolCalls = append(sentToolCalls, call)
 								}
-								delta, newSeen := computeGeminiTextDelta(seenToolJSON, call.argsJSON)
-								seenToolJSON = newSeen
-								if delta != "" {
+								if delta := toolArguments.next(call.argsJSON); delta != "" {
 									if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
 										Type: "content_block_delta",
 										Delta: &apicompat.AnthropicDelta{
