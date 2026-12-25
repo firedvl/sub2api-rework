@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 )
 
 // CleanJSONSchema 清理 JSON Schema，移除 Antigravity/Gemini 不支持的字段
@@ -13,9 +15,8 @@ func CleanJSONSchema(schema map[string]any) map[string]any {
 	if schema == nil {
 		return nil
 	}
-	// 0. 预处理：展开 $ref (Schema Flattening)
-	// (Go map 是引用的，直接修改 schema)
-	flattenRefs(schema, extractDefs(schema))
+	// 0. 预处理：展开 $ref (Schema Flattening)，返回副本
+	schema = gemini.ResolveSchemaRefs(schema)
 
 	// 递归清理
 	cleaned := cleanJSONSchemaRecursive(schema)
@@ -25,65 +26,6 @@ func CleanJSONSchema(schema map[string]any) map[string]any {
 	}
 
 	return result
-}
-
-// extractDefs 提取并移除定义的 helper
-func extractDefs(schema map[string]any) map[string]any {
-	defs := make(map[string]any)
-	if d, ok := schema["$defs"].(map[string]any); ok {
-		for k, v := range d {
-			defs[k] = v
-		}
-		delete(schema, "$defs")
-	}
-	if d, ok := schema["definitions"].(map[string]any); ok {
-		for k, v := range d {
-			defs[k] = v
-		}
-		delete(schema, "definitions")
-	}
-	return defs
-}
-
-// flattenRefs 递归展开 $ref
-func flattenRefs(schema map[string]any, defs map[string]any) {
-	if len(defs) == 0 {
-		return // 无需展开
-	}
-
-	// 检查并替换 $ref
-	if ref, ok := schema["$ref"].(string); ok {
-		delete(schema, "$ref")
-		// 解析引用名 (例如 #/$defs/MyType -> MyType)
-		parts := strings.Split(ref, "/")
-		refName := parts[len(parts)-1]
-
-		if defSchema, exists := defs[refName]; exists {
-			if defMap, ok := defSchema.(map[string]any); ok {
-				// 合并定义内容 (不覆盖现有 key)
-				for k, v := range defMap {
-					if _, has := schema[k]; !has {
-						schema[k] = deepCopy(v) // 需深拷贝避免共享引用
-					}
-				}
-				// 递归处理刚刚合并进来的内容
-				flattenRefs(schema, defs)
-			}
-		}
-	}
-
-	// 遍历子节点
-	for _, v := range schema {
-		if subMap, ok := v.(map[string]any); ok {
-			flattenRefs(subMap, defs)
-		} else if subArr, ok := v.([]any); ok {
-			for _, item := range subArr {
-				if itemMap, ok := item.(map[string]any); ok {
-					flattenRefs(itemMap, defs)
-				}
-			}
-		}
-	}
 }
 
 // deepCopy 深拷贝 (简单实现，仅针对 JSON 类型)

@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,4 +46,19 @@ func TestCleanJSONSchemaConstAndMissingArrayItems(t *testing.T) {
 	require.Equal(t, `["ping"]`, gjson.GetBytes(cleaned, "properties.action.enum").Raw)
 	require.False(t, gjson.GetBytes(cleaned, "properties.action.const").Exists())
 	require.Equal(t, "string", gjson.GetBytes(cleaned, "properties.list.items.type").String())
+}
+
+// A type that contains itself used to overflow the stack, which ends the whole process.
+func TestCleanJSONSchemaReferences(t *testing.T) {
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"object","properties":{
+		"tree":{"$ref":"#/$defs/Node"},
+		"from":{"type":"object","properties":{"day":{"type":"string"}}},
+		"to":{"$ref":"#/properties/from"}},
+		"$defs":{"Node":{"type":"object","properties":{"name":{"type":"string"},"children":{"type":"array","items":{"$ref":"#/$defs/Node"}}}}}}`), &schema))
+	cleaned, err := json.Marshal(CleanJSONSchema(schema))
+	require.NoError(t, err)
+	require.NotContains(t, string(cleaned), "$ref")
+	require.Equal(t, 3, strings.Count(string(cleaned), `"name"`))
+	require.Equal(t, `{"day":{"type":"string"}}`, gjson.GetBytes(cleaned, "properties.to.properties").Raw)
 }
