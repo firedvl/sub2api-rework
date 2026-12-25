@@ -47,7 +47,7 @@ The existing backend performs the decision and retains its credit availability, 
 
 ## Deployment and rollback
 
-Review the PR and local validation results before deployment. Build the backend and frontend from the same revision so the UI can display the new observation metadata. No schema migration or production configuration change is required. Claude warm-up remains unavailable. Existing OpenAI opt-in settings are not changed during rollout.
+Review the PR and local validation results before deployment. Build the backend and frontend from the same revision so the UI can display the new observation metadata. No schema migration or production configuration change is required. Claude warm-up is off by default for each account. Existing OpenAI opt-in settings are not changed during rollout.
 
 Before rollout, retain the prior application image/revision and the existing backup procedure. Validate in a staging environment using synthetic accounts and provider stubs; confirm missing values stay unavailable, cache timestamps do not advance, and weekly-only ignores 5-hour exhaustion. Any real-account read or inference canary needs separate explicit authorization.
 

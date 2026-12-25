@@ -16,12 +16,13 @@ boundary, and **Planned** means no compatibility claim is made.
 
 ## Milestone 2: Operator UI
 
-- Planned: Overview
-- Planned: Accounts
-- Planned: Models & Routing
-- Planned: Activity
-- Planned: Settings
-- Planned: English-first operator workflows
+- Experimental: Overview
+- Experimental: Stats
+- Experimental: Accounts
+- Experimental: Models & Routing
+- Experimental: Activity
+- Experimental: Settings
+- Experimental: English-first operator workflows
 
 ## Milestone 3: Integration Hardening
 

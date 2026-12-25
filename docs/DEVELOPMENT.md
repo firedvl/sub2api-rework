@@ -73,8 +73,9 @@ use `operator@example.test` and `review-only`.
 make build
 ```
 
-The frontend build is written to the backend's embedded web assets. Check the
-working tree after a build and commit generated output only when the repository
+This builds the frontend into the backend's embedded web assets, then the server
+with the console inside: `backend/bin/server`. `make -C backend build` alone builds
+a server without the console. Check the working tree after a build and commit generated output only when the repository
 already tracks it and the source change requires it.
 
 ## Change Checks

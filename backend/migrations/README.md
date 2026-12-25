@@ -71,12 +71,10 @@ Why?
    - If rollback is needed, create a new migration file to revert
 
 3. **Test locally**
+   Migrations run when the server starts. To apply them and exit, run this from
+   `backend/` with the database settings of a disposable database:
    ```bash
-   # Apply migration
-   make migrate-up
-
-   # Test rollback
-   make migrate-down
+   go run ./cmd/server --migrate
    ```
 
 4. **Commit and deploy**
@@ -124,9 +122,9 @@ touch migrations/018_your_new_change.sql
    - One logical change per migration
    - Easier to review and rollback
 
-2. **Write reversible migrations**
-   - Always provide a working Down migration
-   - Test rollback before committing
+2. **Plan how to undo it**
+   - There is no Down step: undo a change with a new migration
+   - Otherwise restore a backup from before the migration
 
 3. **Use transactions**
    - Wrap DDL statements in transactions when possible
