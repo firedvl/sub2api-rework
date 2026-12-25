@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -228,6 +229,78 @@ func transformBedrockInvocationMetrics(data []byte) []byte {
 	return data
 }
 
+// readBedrockResponseAsSSE lets code written for Anthropic read a Bedrock response:
+// the request ID gets the usual header, and an event stream reads as SSE.
+func readBedrockResponseAsSSE(resp *http.Response) {
+	if id := resp.Header.Get("x-amzn-requestid"); id != "" && resp.Header.Get("x-request-id") == "" {
+		resp.Header.Set("x-request-id", id)
+	}
+	if resp.StatusCode < 400 {
+		resp.Header.Set("Content-Type", "text/event-stream")
+		resp.Body = &bedrockSSEBody{Closer: resp.Body, decoder: newBedrockEventStreamDecoder(resp.Body)}
+	}
+}
+
+type bedrockSSEBody struct {
+	io.Closer
+	decoder *bedrockEventStreamDecoder
+	pending []byte
+	ended   bool
+}
+
+func (b *bedrockSSEBody) Read(p []byte) (int, error) {
+	for len(b.pending) == 0 {
+		if b.ended {
+			return 0, io.EOF
+		}
+		payload, err := b.decoder.Decode()
+		var event []byte
+		var exception *bedrockStreamException
+		if errors.As(err, &exception) {
+			event, b.ended = exception.anthropicEvent(), true
+		} else if err != nil {
+			return 0, err
+		} else {
+			event = transformBedrockInvocationMetrics(extractBedrockChunkData(payload))
+		}
+		if len(event) > 0 {
+			b.pending = fmt.Appendf(nil, "event: %s\ndata: %s\n\n", gjson.GetBytes(event, "type").String(), event)
+		}
+	}
+	n := copy(p, b.pending)
+	b.pending = b.pending[n:]
+	return n, nil
+}
+
+// bedrockStreamException is an error that Bedrock reports inside a stream. It ends
+// the stream.
+type bedrockStreamException struct {
+	kind    string // for example throttlingException
+	message string
+}
+
+func (e *bedrockStreamException) Error() string {
+	return "bedrock exception: " + e.kind + ": " + e.message
+}
+
+// anthropicEvent says the same the way Anthropic does.
+func (e *bedrockStreamException) anthropicEvent() []byte {
+	errorType := "api_error"
+	switch e.kind {
+	case "throttlingException":
+		errorType = "rate_limit_error"
+	case "serviceUnavailableException":
+		errorType = "overloaded_error"
+	case "validationException":
+		errorType = "invalid_request_error"
+	}
+	event, _ := json.Marshal(map[string]any{
+		"type":  "error",
+		"error": map[string]string{"type": errorType, "message": firstNonEmpty(e.message, e.kind)},
+	})
+	return event
+}
+
 // bedrockEventStreamDecoder 解码 AWS EventStream 二进制帧
 // EventStream 帧格式：
 //
@@ -265,8 +338,8 @@ func (d *bedrockEventStreamDecoder) Decode() ([]byte, error) {
 		totalLength := bedrockReadUint32(prelude[0:4])
 		headersLength := bedrockReadUint32(prelude[4:8])
 
-		if totalLength < 16 { // minimum: 12 prelude + 4 message_crc
-			return nil, fmt.Errorf("invalid eventstream frame: total_length=%d", totalLength)
+		if totalLength < 16 || headersLength > totalLength-16 { // 12 prelude + 4 message_crc
+			return nil, fmt.Errorf("invalid eventstream frame: total_length=%d headers_length=%d", totalLength, headersLength)
 		}
 
 		// 读取 headers + payload + message_crc
@@ -303,13 +376,12 @@ func (d *bedrockEventStreamDecoder) Decode() ([]byte, error) {
 
 		// 检查异常事件
 		exceptionType := extractEventStreamHeaderValue(headers, ":exception-type")
-		if exceptionType != "" {
-			return nil, fmt.Errorf("bedrock exception: %s: %s", exceptionType, string(payload))
-		}
-
 		messageType := extractEventStreamHeaderValue(headers, ":message-type")
-		if messageType == "exception" || messageType == "error" {
-			return nil, fmt.Errorf("bedrock error: %s", string(payload))
+		if exceptionType != "" || messageType == "exception" || messageType == "error" {
+			return nil, &bedrockStreamException{
+				kind:    firstNonEmpty(exceptionType, extractEventStreamHeaderValue(headers, ":error-code"), messageType),
+				message: firstNonEmpty(extractUpstreamErrorMessage(payload), extractEventStreamHeaderValue(headers, ":error-message"), string(payload)),
+			}
 		}
 
 		// 跳过其他事件类型（如 initial-response）

@@ -115,49 +115,35 @@ func TestExtractEventStreamHeaderValue(t *testing.T) {
 	})
 }
 
+// eventStreamFrame builds one frame of an AWS event stream. Headers are pairs of
+// name and value.
+func eventStreamFrame(payload []byte, headers ...string) []byte {
+	var head bytes.Buffer
+	for i := 0; i < len(headers); i += 2 {
+		name, value := headers[i], headers[i+1]
+		_ = head.WriteByte(byte(len(name)))
+		_, _ = head.WriteString(name)
+		_ = head.WriteByte(7) // string
+		_ = binary.Write(&head, binary.BigEndian, uint16(len(value)))
+		_, _ = head.WriteString(value)
+	}
+	return eventStreamFrameWithLength(payload, head.Bytes(), uint32(head.Len()))
+}
+
+func eventStreamFrameWithLength(payload, headers []byte, headersLength uint32) []byte {
+	var frame bytes.Buffer
+	_ = binary.Write(&frame, binary.BigEndian, uint32(12+len(headers)+len(payload)+4))
+	_ = binary.Write(&frame, binary.BigEndian, headersLength)
+	_ = binary.Write(&frame, binary.BigEndian, crc32.ChecksumIEEE(frame.Bytes()))
+	_, _ = frame.Write(headers)
+	_, _ = frame.Write(payload)
+	_ = binary.Write(&frame, binary.BigEndian, crc32.ChecksumIEEE(frame.Bytes()))
+	return frame.Bytes()
+}
+
 func TestBedrockEventStreamDecoder(t *testing.T) {
-	crc32IeeeTab := crc32.MakeTable(crc32.IEEE)
-
-	// Build a valid EventStream frame with correct CRC32/IEEE checksums.
 	buildFrame := func(eventType string, payload []byte) []byte {
-		// Build headers
-		var headersBuf bytes.Buffer
-		// :event-type header
-		_ = headersBuf.WriteByte(byte(len(":event-type")))
-		_, _ = headersBuf.WriteString(":event-type")
-		_ = headersBuf.WriteByte(7) // string type
-		_ = binary.Write(&headersBuf, binary.BigEndian, uint16(len(eventType)))
-		_, _ = headersBuf.WriteString(eventType)
-		// :message-type header
-		_ = headersBuf.WriteByte(byte(len(":message-type")))
-		_, _ = headersBuf.WriteString(":message-type")
-		_ = headersBuf.WriteByte(7)
-		_ = binary.Write(&headersBuf, binary.BigEndian, uint16(len("event")))
-		_, _ = headersBuf.WriteString("event")
-
-		headers := headersBuf.Bytes()
-		headersLen := uint32(len(headers))
-		// total = 12 (prelude) + headers + payload + 4 (message_crc)
-		totalLen := uint32(12 + len(headers) + len(payload) + 4)
-
-		// Prelude: total_length(4) + headers_length(4)
-		var preludeBuf bytes.Buffer
-		_ = binary.Write(&preludeBuf, binary.BigEndian, totalLen)
-		_ = binary.Write(&preludeBuf, binary.BigEndian, headersLen)
-		preludeBytes := preludeBuf.Bytes()
-		preludeCRC := crc32.Checksum(preludeBytes, crc32IeeeTab)
-
-		// Build frame: prelude + prelude_crc + headers + payload
-		var frame bytes.Buffer
-		_, _ = frame.Write(preludeBytes)
-		_ = binary.Write(&frame, binary.BigEndian, preludeCRC)
-		_, _ = frame.Write(headers)
-		_, _ = frame.Write(payload)
-
-		// Message CRC covers everything before itself
-		messageCRC := crc32.Checksum(frame.Bytes(), crc32IeeeTab)
-		_ = binary.Write(&frame, binary.BigEndian, messageCRC)
-		return frame.Bytes()
+		return eventStreamFrame(payload, ":event-type", eventType, ":message-type", "event")
 	}
 
 	t.Run("decode chunk event", func(t *testing.T) {
@@ -207,6 +193,12 @@ func TestBedrockEventStreamDecoder(t *testing.T) {
 		_, err := decoder.Decode()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "message CRC mismatch")
+	})
+
+	t.Run("headers longer than the frame", func(t *testing.T) {
+		frame := eventStreamFrameWithLength([]byte(`{}`), nil, 100)
+		_, err := newBedrockEventStreamDecoder(bytes.NewReader(frame)).Decode()
+		require.ErrorContains(t, err, "invalid eventstream frame")
 	})
 
 	t.Run("castagnoli encoded frame is rejected", func(t *testing.T) {

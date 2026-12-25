@@ -23,15 +23,13 @@ import (
 const ForeignAccountReason GatewayFailureReason = "foreign_account"
 
 // claudePathMayUse reports whether the Claude path may use an account. The path
-// calls Anthropic, or the address saved on an API-key account. The sign-in token,
-// key or prompt of any other account must not go there: it would reach a company
-// the operator did not choose, and the 401 that comes back would take a healthy
-// account out of rotation.
+// calls the provider of a Claude account, or the address saved on an API-key
+// account. For any other account it would call Anthropic, and the sign-in token,
+// key or prompt must not go there: it would reach a company the operator did not
+// choose, and the 401 that comes back would take a healthy account out of rotation.
 func claudePathMayUse(account *Account) bool {
-	if account.Platform == PlatformAnthropic {
-		return account.Type != AccountTypeBedrock
-	}
-	return account.Type == AccountTypeAPIKey && strings.TrimSpace(account.GetCredential("base_url")) != ""
+	return account.Platform == PlatformAnthropic ||
+		(account.Type == AccountTypeAPIKey && strings.TrimSpace(account.GetCredential("base_url")) != "")
 }
 
 // skipForeignAccount lets the next account take over when the Claude path may not
@@ -69,6 +67,9 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		return nil, nil, err
 	}
 	body = stripDeferredToolCacheControl(body)
+	if account.IsBedrock() {
+		return s.buildBedrockMessagesRequest(ctx, c, account, body, modelID, reqStream)
+	}
 	if account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
 		req, err := s.buildUpstreamRequestAnthropicVertex(ctx, c, account, body, token, modelID, reqStream)
 		return req, body, err

@@ -70,32 +70,19 @@ func (s *GatewayService) ForwardAsResponses(
 
 	// 3. Convert Responses → Anthropic
 	// Resolve the final upstream model before model-specific conversion.
-	mappedModel := originalModel
-	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-		mappedModel = account.GetMappedModel(originalModel)
-	}
-	if mappedModel == originalModel && account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
-		normalized := normalizeVertexAnthropicModelID(claude.NormalizeModelID(originalModel))
-		if normalized != originalModel {
-			mappedModel = normalized
-		}
-	} else if mappedModel == originalModel && account.Platform == PlatformAnthropic && account.Type != AccountTypeAPIKey {
-		normalized := claude.NormalizeModelID(originalModel)
-		if normalized != originalModel {
-			mappedModel = normalized
-		}
-	}
-	if err := validateClaude55Request(body, mappedModel); err != nil {
+	mappedModel := resolveAnthropicResponsesModel(account, originalModel)
+	rulesModel := bedrockModelForRules(mappedModel, originalModel)
+	if err := validateClaude55Request(body, rulesModel); err != nil {
 		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	responsesReq.Model = mappedModel
+	responsesReq.Model = rulesModel
 	anthropicReq, err := apicompat.ResponsesToAnthropicRequest(&responsesReq)
 	if err != nil {
 		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, fmt.Errorf("convert responses to anthropic: %w", err)
 	}
-	anthropicReq.Model = mappedModel
+	anthropicReq.Model = rulesModel
 
 	// 3. Force upstream streaming (Anthropic works best with streaming)
 	anthropicReq.Stream = true
@@ -164,6 +151,9 @@ func (s *GatewayService) ForwardAsResponses(
 		})
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if account.IsBedrock() {
+		readBedrockResponseAsSSE(resp)
+	}
 
 	// 12. Handle error response with failover
 	if resp.StatusCode >= 400 {
@@ -212,6 +202,33 @@ func (s *GatewayService) ForwardAsResponses(
 	}
 
 	return result, handleErr
+}
+
+// resolveAnthropicResponsesModel returns the upstream model that a Responses or
+// Chat Completions request for requestedModel is sent to on this account.
+func resolveAnthropicResponsesModel(account *Account, requestedModel string) string {
+	if account.IsBedrock() {
+		if modelID, ok := ResolveBedrockModelID(account, requestedModel); ok {
+			return modelID
+		}
+		return requestedModel
+	}
+	mappedModel := requestedModel
+	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
+		mappedModel = account.GetMappedModel(requestedModel)
+	}
+	if mappedModel == requestedModel && account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
+		normalized := normalizeVertexAnthropicModelID(claude.NormalizeModelID(requestedModel))
+		if normalized != requestedModel {
+			mappedModel = normalized
+		}
+	} else if mappedModel == requestedModel && account.Platform == PlatformAnthropic && account.Type != AccountTypeAPIKey {
+		normalized := claude.NormalizeModelID(requestedModel)
+		if normalized != requestedModel {
+			mappedModel = normalized
+		}
+	}
+	return mappedModel
 }
 
 func adaptResponsesClientToolsForAnthropic(body []byte) ([]byte, apicompat.ResponsesClientToolMapping, error) {
@@ -505,8 +522,8 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 	}
 
 	// Convert to Responses format
-	if isClaude55SignedThinkingModel(mappedModel) {
-		finalResp.Model = mappedModel
+	if rulesModel := bedrockModelForRules(mappedModel, originalModel); isClaude55SignedThinkingModel(rulesModel) {
+		finalResp.Model = rulesModel
 	}
 	responsesResp := apicompat.AnthropicToResponsesResponse(finalResp)
 	responsesResp.Model = originalModel // Use original model name
@@ -558,7 +575,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 
 	state := apicompat.NewAnthropicEventToResponsesState()
 	state.Model = originalModel
-	state.PreserveThinkingSignatures = isClaude55SignedThinkingModel(mappedModel)
+	state.PreserveThinkingSignatures = isClaude55SignedThinkingModel(bedrockModelForRules(mappedModel, originalModel))
 	clientToolRestorer := apicompat.NewResponsesClientToolStreamRestorer(clientToolMapping)
 	var usage ClaudeUsage
 	var firstTokenMs *int

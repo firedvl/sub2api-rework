@@ -91,6 +91,11 @@ func (a *Account) modelRateLimitKeysForRequest(ctx context.Context, requestedMod
 			keys = append(keys, openAIImageGenerationRateLimitKey)
 		}
 	case PlatformAnthropic:
+		if a.IsBedrock() {
+			if modelID, ok := ResolveBedrockModelID(a, requestedModel); ok && modelID != modelKey {
+				keys = append(keys, modelID)
+			}
+		}
 		if canonical := anthropicModelRateLimitKey(modelKey); canonical != modelKey {
 			keys = append(keys, canonical)
 		}

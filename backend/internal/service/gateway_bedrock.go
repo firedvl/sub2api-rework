@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 // ApplyBedrockCCCompat 应用 Bedrock CC 兼容转换（渠道级模型映射后调用）
@@ -327,6 +328,49 @@ func (s *GatewayService) handleBedrockUpstreamErrors(
 
 	// other errors
 	return s.handleErrorResponse(ctx, resp, c, account)
+}
+
+// buildBedrockMessagesRequest turns a Messages request into a Bedrock one, for
+// clients that speak another format. It also returns the body that is sent.
+func (s *GatewayService) buildBedrockMessagesRequest(
+	ctx context.Context,
+	c *gin.Context,
+	account *Account,
+	body []byte,
+	modelID string,
+	stream bool,
+) (*http.Request, []byte, error) {
+	betaHeader := ""
+	if c != nil && c.Request != nil {
+		betaHeader = c.GetHeader("anthropic-beta")
+	}
+	rulesModel := gjson.GetBytes(body, "model").String()
+	body = dropBedrockWebSearch(body)
+	betaTokens, err := s.resolveBedrockBetaTokensForRequest(ctx, account, betaHeader, body, rulesModel)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err = PrepareBedrockRequestBodyWithTokens(body, rulesModel, betaTokens, false)
+	if err != nil {
+		return nil, nil, fmt.Errorf("prepare bedrock request body: %w", err)
+	}
+
+	region := bedrockRuntimeRegion(account)
+	var req *http.Request
+	if account.IsBedrockAPIKey() {
+		apiKey := account.GetCredential("api_key")
+		if apiKey == "" {
+			return nil, nil, errors.New("api_key not found in bedrock credentials")
+		}
+		req, err = s.buildUpstreamRequestBedrockAPIKey(ctx, body, modelID, region, stream, apiKey)
+	} else {
+		signer, signerErr := NewBedrockSignerFromAccount(account)
+		if signerErr != nil {
+			return nil, nil, fmt.Errorf("create bedrock signer: %w", signerErr)
+		}
+		req, err = s.buildUpstreamRequestBedrock(ctx, body, modelID, region, stream, signer)
+	}
+	return req, body, err
 }
 
 // buildUpstreamRequestBedrock 构建 Bedrock 上游请求

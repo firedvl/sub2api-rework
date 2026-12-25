@@ -385,6 +385,22 @@ func convertOutputFormatToInlineSchema(body []byte) []byte {
 	return body
 }
 
+// dropBedrockWebSearch removes the web search tool. Codex offers it in every
+// request, but Bedrock does not have it and would refuse the whole request.
+func dropBedrockWebSearch(body []byte) []byte {
+	tools := gjson.GetBytes(body, "tools").Array()
+	for i := len(tools) - 1; i >= 0; i-- {
+		if strings.HasPrefix(tools[i].Get("type").String(), toolTypeWebSearchPrefix) {
+			body, _ = sjson.DeleteBytes(body, fmt.Sprintf("tools.%d", i))
+		}
+	}
+	if gjson.GetBytes(body, "tools.#").Int() == 0 {
+		body, _ = sjson.DeleteBytes(body, "tools")
+		body, _ = sjson.DeleteBytes(body, "tool_choice")
+	}
+	return body
+}
+
 // removeCustomFieldFromTools 移除 tools 数组中每个工具定义的 custom 字段
 func removeCustomFieldFromTools(body []byte) []byte {
 	tools := gjson.GetBytes(body, "tools")
