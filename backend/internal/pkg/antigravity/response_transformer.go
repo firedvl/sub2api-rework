@@ -110,6 +110,10 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 
 	// 1. FunctionCall 处理
 	if part.FunctionCall != nil {
+		if gemini.IsCallSignature(signature) {
+			p.flushText()
+			p.thinkingSignature, signature = signature, ""
+		}
 		p.flushThinking()
 		p.flushText()
 

@@ -620,12 +620,12 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		mappedModel = account.GetMappedModel(req.Model)
 	}
 
-	geminiReq, err := convertClaudeMessagesToGeminiGenerateContent(body, mappedModel)
+	carryGeminiCallSignatures(c, account, true)
+	geminiReq, err := convertClaudeMessagesToGeminiGenerateContent(gemini.RestoreCallSignatures(body, account.ID), mappedModel)
 	if err != nil {
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}
 	geminiReq = ensureGeminiFunctionCallThoughtSignatures(geminiReq)
-	originalClaudeBody := body
 
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
@@ -784,7 +784,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	}
 
 	var resp *http.Response
-	signatureRetryStage := 0
+	signaturesReplaced := false
 	for attempt := 1; attempt <= geminiMaxRetries; attempt++ {
 		upstreamReq, idHeader, err := buildReq(ctx)
 		if err != nil {
@@ -804,74 +804,11 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err)
 		}
 
-		// Special-case: signature/thought_signature validation errors are not transient, but may be fixed by
-		// downgrading Claude thinking/tool history to plain text (conservative two-stage retry).
-		if resp.StatusCode == http.StatusBadRequest && signatureRetryStage < 2 {
-			respBody := s.readUpstreamErrorBody(resp)
-			_ = resp.Body.Close()
-
-			if isGeminiSignatureRelatedError(respBody) {
-				upstreamReqID := resp.Header.Get(requestIDHeader)
-				if upstreamReqID == "" {
-					upstreamReqID = resp.Header.Get("x-goog-request-id")
-				}
-				upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
-				upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
-				upstreamDetail := ""
-				if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
-					maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
-					if maxBytes <= 0 {
-						maxBytes = 2048
-					}
-					upstreamDetail = truncateString(string(respBody), maxBytes)
-				}
-				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
-					ProxyID:            opsUpstreamProxyID(account),
-					ProxyName:          opsUpstreamProxyName(account),
-					Platform:           account.Platform,
-					AccountID:          account.ID,
-					AccountName:        account.Name,
-					UpstreamStatusCode: resp.StatusCode,
-					UpstreamRequestID:  upstreamReqID,
-					Kind:               "signature_error",
-					Message:            upstreamMsg,
-					Detail:             upstreamDetail,
-				})
-
-				var strippedClaudeBody []byte
-				stageName := ""
-				// 路径说明：本处上游是 Gemini，但被剥离的 body 是 Anthropic 格式。传 originalModel
-				// （客户端原 Anthropic model）而非 mappedModel（上游 Gemini model），让剥离逻辑按
-				// 客户端请求的 Anthropic 子协议族判定（详见 ResolveThinkingProtocol 文档）。
-				switch signatureRetryStage {
-				case 0:
-					// Stage 1: disable thinking + thinking->text
-					strippedClaudeBody = FilterThinkingBlocksForRetry(originalClaudeBody, originalModel)
-					stageName = "thinking-only"
-					signatureRetryStage = 1
-				default:
-					// Stage 2: additionally downgrade tool_use/tool_result blocks to text
-					strippedClaudeBody = FilterSignatureSensitiveBlocksForRetry(originalClaudeBody, originalModel)
-					stageName = "thinking+tools"
-					signatureRetryStage = 2
-				}
-				retryGeminiReq, txErr := convertClaudeMessagesToGeminiGenerateContent(strippedClaudeBody, mappedModel)
-				if txErr == nil {
-					logger.LegacyPrintf("service.gemini_messages_compat", "Gemini account %d: detected signature-related 400, retrying with downgraded Claude blocks (%s)", account.ID, stageName)
-					geminiReq = retryGeminiReq
-					// Consume one retry budget attempt and continue with the updated request payload.
-					sleepGeminiBackoff(1)
-					continue
-				}
-			}
-
-			// Restore body for downstream error handling.
-			resp = &http.Response{
-				StatusCode: http.StatusBadRequest,
-				Header:     resp.Header.Clone(),
-				Body:       io.NopCloser(bytes.NewReader(respBody)),
-			}
-			break
+		if !signaturesReplaced && s.signatureRefused(c, account, resp) {
+			signaturesReplaced = true
+			geminiReq = CleanGeminiNativeThoughtSignatures(geminiReq)
+			attempt-- // The provider works, so this does not count as a retry.
+			continue
 		}
 
 		// 错误策略优先：匹配则跳过重试直接处理。
@@ -1095,6 +1032,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			collectedBytes, _ := json.Marshal(collected)
 			upstreamResponseModelObserverFromContext(c).ObserveGemini(collectedBytes)
 			observeGeminiImageOutputs(c, collectedBytes)
+			wrapGeminiCallSignatures(c, extractGeminiParts(collected))
 			claudeResp, usageObj2, err := convertGeminiToClaudeMessage(collected, originalModel, collectedBytes, false, false)
 			if err != nil {
 				return nil, err
@@ -2133,6 +2071,7 @@ func (s *GeminiMessagesCompatService) handleNonStreamingResponse(c *gin.Context,
 		return nil, s.writeClaudeError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
 	}
 
+	wrapGeminiCallSignatures(c, extractGeminiParts(geminiResp))
 	claudeResp, usage, err := convertGeminiToClaudeMessage(geminiResp, originalModel, unwrappedBody, false, true)
 	if err != nil {
 		return nil, err
@@ -2228,6 +2167,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 
 		end.Read(unwrappedBytes)
 		parts := extractGeminiParts(geminiResp)
+		wrapGeminiCallSignatures(c, parts)
 		repeatedToolCalls := repeatedGeminiToolCalls(sentToolCalls, parts)
 		for _, part := range parts {
 			if text, ok := part["text"].(string); ok && text != "" {
@@ -2296,16 +2236,6 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					continue
 				}
 
-				// Close any open text block before tool_use.
-				if openBlockIndex >= 0 {
-					writeSSE(c.Writer, "content_block_stop", map[string]any{
-						"type":  "content_block_stop",
-						"index": openBlockIndex,
-					})
-					openBlockIndex = -1
-					openBlockType = ""
-				}
-
 				// Only arguments sent as text continue an open tool block. Any other part
 				// is a call of its own, even for the same function.
 				if openToolIndex >= 0 && (openToolName != call.name || !call.partial) {
@@ -2316,6 +2246,40 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					openToolIndex = -1
 					openToolName = ""
 					toolArguments = geminiStreamText{}
+				}
+
+				// The thought before a call carries its signature. There may be none.
+				if signature, _ := part["thoughtSignature"].(string); openToolIndex < 0 && gemini.IsCallSignature(signature) {
+					if openBlockType != "thinking" {
+						if openBlockIndex >= 0 {
+							writeSSE(c.Writer, "content_block_stop", map[string]any{
+								"type":  "content_block_stop",
+								"index": openBlockIndex,
+							})
+						}
+						openBlockIndex = nextBlockIndex
+						nextBlockIndex++
+						writeSSE(c.Writer, "content_block_start", map[string]any{
+							"type":          "content_block_start",
+							"index":         openBlockIndex,
+							"content_block": map[string]any{"type": "thinking", "thinking": "", "signature": ""},
+						})
+					}
+					writeSSE(c.Writer, "content_block_delta", map[string]any{
+						"type":  "content_block_delta",
+						"index": openBlockIndex,
+						"delta": map[string]any{"type": "signature_delta", "signature": signature},
+					})
+				}
+
+				// Close any open text block before tool_use.
+				if openBlockIndex >= 0 {
+					writeSSE(c.Writer, "content_block_stop", map[string]any{
+						"type":  "content_block_stop",
+						"index": openBlockIndex,
+					})
+					openBlockIndex = -1
+					openBlockType = ""
 				}
 
 				if openToolIndex < 0 {
@@ -2881,7 +2845,7 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 						}
 						if pm["thought"] == true {
 							text, _ := pm["text"].(string)
-							contentBlocks = appendGeminiThought(contentBlocks, text)
+							contentBlocks = appendGeminiThought(contentBlocks, text, "")
 							continue
 						}
 						if text, ok := pm["text"].(string); ok && text != "" {
@@ -2903,6 +2867,9 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 							}
 						}
 						if fc, ok := pm["functionCall"].(map[string]any); ok {
+							if signature, _ := pm["thoughtSignature"].(string); gemini.IsCallSignature(signature) {
+								contentBlocks = appendGeminiThought(contentBlocks, "", signature)
+							}
 							name, _ := fc["name"].(string)
 							if strings.TrimSpace(name) == "" {
 								name = "tool"
@@ -2954,18 +2921,19 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 }
 
 // appendGeminiThought adds a thought to the content of an answer. A streamed thought
-// arrives in pieces, which become one block.
-func appendGeminiThought(blocks []any, thought string) []any {
-	if thought == "" {
+// arrives in pieces, which become one block. A signature completes the block.
+func appendGeminiThought(blocks []any, thought, signature string) []any {
+	if thought == "" && signature == "" {
 		return blocks
 	}
 	if len(blocks) > 0 {
 		if last := blocks[len(blocks)-1].(map[string]any); last["type"] == "thinking" {
 			last["thinking"] = last["thinking"].(string) + thought
+			last["signature"] = signature
 			return blocks
 		}
 	}
-	return append(blocks, map[string]any{"type": "thinking", "thinking": thought, "signature": ""})
+	return append(blocks, map[string]any{"type": "thinking", "thinking": thought, "signature": signature})
 }
 
 func isGeminiInlineImageMIMEType(mimeType string) bool {

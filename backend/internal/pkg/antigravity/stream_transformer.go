@@ -44,9 +44,10 @@ type StreamingProcessor struct {
 	hasContent        bool
 	hasText           bool
 
-	end          gemini.AnswerEnd
-	failure      *gemini.AnswerError
-	claudeClient bool
+	end              gemini.AnswerEnd
+	failure          *gemini.AnswerError
+	claudeClient     bool
+	signatureAccount int64
 }
 
 // NewStreamingProcessor 创建流式响应处理器
@@ -61,6 +62,12 @@ func NewStreamingProcessor(originalModel string) *StreamingProcessor {
 // gemini.AnswerEnd.StreamStop.
 func (p *StreamingProcessor) SetClaudeClient() {
 	p.claudeClient = true
+}
+
+// CarryCallSignatures puts the signatures of tool calls into thinking blocks. See
+// gemini.WrapCallSignature.
+func (p *StreamingProcessor) CarryCallSignatures(accountID int64) {
+	p.signatureAccount = accountID
 }
 
 // Failure returns why Google broke the answer off. There is no closing event then.
@@ -351,6 +358,11 @@ func (p *StreamingProcessor) processFunctionCall(fc *GeminiFunctionCall, signatu
 
 	p.usedTool = true
 	p.hasContent = true
+
+	if signature != "" && p.signatureAccount != 0 {
+		_, _ = result.Write(p.processThinking("", gemini.WrapCallSignature(p.signatureAccount, signature)))
+		signature = ""
+	}
 
 	toolID := fc.ID
 	if toolID == "" {

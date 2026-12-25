@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
@@ -41,7 +42,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	prefix := logPrefix(sessionID, account.Name)
 
 	// 解析 Claude 请求
-	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{PDF: true})
+	body = apicompat.PlainClaudeRequest(gemini.RestoreCallSignatures(body, account.ID), apicompat.ProviderReads{PDF: true})
 	var claudeReq antigravity.ClaudeRequest
 	if err := json.Unmarshal(body, &claudeReq); err != nil {
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request body")
@@ -60,6 +61,8 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	thinkingEnabled := claudeReq.Thinking != nil && (claudeReq.Thinking.Type == "enabled" || claudeReq.Thinking.Type == "adaptive")
 	mappedModel = applyThinkingModelSuffix(mappedModel, thinkingEnabled)
 	billingModel := mappedModel
+	isGemini := strings.HasPrefix(mappedModel, "gemini-")
+	carryGeminiCallSignatures(c, account, isGemini)
 
 	projectID, err := resolveAntigravityProjectID(account)
 	if err != nil {
@@ -167,12 +170,16 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 			// 1) Disable top-level thinking + thinking->text
 			// 2) Only if still signature-related 400: also downgrade tool_use/tool_result to text.
 
-			retryStages := []struct {
+			type retryStage struct {
 				name  string
 				strip func(*antigravity.ClaudeRequest) (bool, error)
-			}{
+			}
+			retryStages := []retryStage{
 				{name: "thinking-only", strip: stripThinkingFromClaudeRequest},
 				{name: "thinking+tools", strip: stripSignatureSensitiveBlocksFromClaudeRequest},
+			}
+			if isGemini {
+				retryStages = append([]retryStage{{name: "signatures", strip: dropSignaturesFromClaudeRequest}}, retryStages...)
 			}
 
 			for _, stage := range retryStages {

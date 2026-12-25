@@ -541,6 +541,9 @@ func buildParts(content json.RawMessage, toolIDToName map[string]string, allowDu
 			}
 
 		case "thinking":
+			if allowDummyThought && block.Thinking == "" && block.Signature == "" {
+				continue // it only carried the signature of a tool call
+			}
 			part := GeminiPart{
 				Text:    block.Thinking,
 				Thought: true,

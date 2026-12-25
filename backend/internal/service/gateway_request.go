@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -1415,7 +1416,7 @@ func filterThinkingBlocksInternal(body []byte, alwaysThinking bool) []byte {
 						}
 					}
 					signature, _ := blockMap["signature"].(string)
-					if signature != "" && signature != antigravity.DummyThoughtSignature {
+					if signature != "" && signature != antigravity.DummyThoughtSignature && !gemini.IsCallSignature(signature) {
 						newContent = append(newContent, block)
 						continue
 					}

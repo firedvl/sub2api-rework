@@ -830,6 +830,7 @@ func (s *AntigravityGatewayService) collectClaudeStreamResponse(c *gin.Context, 
 
 			// 收集所有 parts（text、thinking、functionCall、inlineData 等）
 			parts := extractGeminiParts(parsed)
+			wrapGeminiCallSignatures(c, parts)
 			for _, part := range parts {
 				// The signature of plain text would become an extra, empty thinking
 				// block at the end of the message.
@@ -942,6 +943,7 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 
 	processor := antigravity.NewStreamingProcessor(originalModel)
 	processor.SetClaudeClient()
+	processor.CarryCallSignatures(c.GetInt64(geminiCallSignatureAccountKey))
 	var firstTokenMs *int
 	// 使用 Scanner 并限制单行大小，避免 ReadString 无上限导致 OOM
 	scanner := bufio.NewScanner(resp.Body)
