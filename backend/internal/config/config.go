@@ -1882,6 +1882,10 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 	}
 	cfg.Server.FrontendURL = strings.TrimSpace(cfg.Server.FrontendURL)
 	cfg.JWT.Secret = strings.TrimSpace(cfg.JWT.Secret)
+	if cfg.JWT.Secret == SampleJWTSecret {
+		slog.Warn("jwt.secret is the public sample value and is ignored; the gateway uses the secret stored in its database.")
+		cfg.JWT.Secret = ""
+	}
 	cfg.LinuxDo.ClientID = strings.TrimSpace(cfg.LinuxDo.ClientID)
 	cfg.LinuxDo.ClientSecret = strings.TrimSpace(cfg.LinuxDo.ClientSecret)
 	cfg.LinuxDo.AuthorizeURL = strings.TrimSpace(cfg.LinuxDo.AuthorizeURL)
@@ -3793,6 +3797,10 @@ func normalizeStringSlice(values []string) []string {
 	}
 	return normalized
 }
+
+// SampleJWTSecret was the jwt.secret in config.example.yaml. Anyone can read it
+// there, and it is long enough to pass validation.
+const SampleJWTSecret = "change-this-to-a-secure-random-string"
 
 func isWeakJWTSecret(secret string) bool {
 	lower := strings.ToLower(strings.TrimSpace(secret))

@@ -1506,6 +1506,18 @@ func TestValidateJWTSecretStrength(t *testing.T) {
 	}
 }
 
+func TestLoadIgnoresTheSampleJWTSecret(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("JWT_SECRET", SampleJWTSecret)
+	cfg, err := LoadForBootstrap()
+	if err != nil {
+		t.Fatalf("LoadForBootstrap() error: %v", err)
+	}
+	if cfg.JWT.Secret != "" {
+		t.Fatalf("the public sample secret must be ignored, got %q", cfg.JWT.Secret)
+	}
+}
+
 func TestGenerateJWTSecretWithLength(t *testing.T) {
 	secret, err := generateJWTSecret(16)
 	if err != nil {

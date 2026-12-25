@@ -42,6 +42,7 @@ func ensureBootstrapSecrets(ctx context.Context, client *ent.Client, cfg *config
 			log.Println("Warning: configured JWT secret mismatches persisted value; using persisted secret for cross-instance consistency.")
 		}
 		cfg.JWT.Secret = storedSecret
+		warnAboutSampleJWTSecret(storedSecret)
 		return nil
 	}
 
@@ -50,11 +51,22 @@ func ensureBootstrapSecrets(ctx context.Context, client *ent.Client, cfg *config
 		return fmt.Errorf("ensure jwt secret: %w", err)
 	}
 	cfg.JWT.Secret = secret
+	warnAboutSampleJWTSecret(secret)
 
 	if created {
 		log.Println("Warning: JWT secret auto-generated and persisted to database. Consider rotating to a managed secret for production.")
 	}
 	return nil
+}
+
+// warnAboutSampleJWTSecret covers databases that stored the sample value before
+// it was ignored. Replacing it here would sign everyone out without notice.
+func warnAboutSampleJWTSecret(secret string) {
+	if secret != config.SampleJWTSecret {
+		return
+	}
+	log.Println("SECURITY: the JWT secret in the database is the public sample value, so anyone can sign in as an administrator. " +
+		"Run \"DELETE FROM security_secrets WHERE key = 'jwt_secret';\" and restart to replace it. Everyone has to sign in again.")
 }
 
 func getOrCreateGeneratedSecuritySecret(ctx context.Context, client *ent.Client, key string, byteLength int) (string, bool, error) {

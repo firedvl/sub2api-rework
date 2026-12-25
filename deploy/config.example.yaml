@@ -917,10 +917,11 @@ ops:
 # JWT 配置
 # =============================================================================
 jwt:
-  # IMPORTANT: Change this to a random string in production!
-  # 重要：生产环境中请更改为随机字符串！
+  # Signs logins. Used on the first start only, then kept in the database.
+  # Leave it empty to let the gateway create a random one.
+  # 用于签发登录令牌。仅在首次启动时使用，之后保存在数据库中；留空则自动生成随机值。
   # Generate with / 生成命令: openssl rand -hex 32
-  secret: "change-this-to-a-secure-random-string"
+  secret: ""
   # Token expiration time in hours (max 168)
   # 令牌过期时间（小时，最大 168）
   expire_hour: 24

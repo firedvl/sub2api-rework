@@ -1,11 +1,13 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"testing"
@@ -125,6 +127,34 @@ func TestEnsureBootstrapSecretsConfiguredSecretDuplicateIgnored(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "existing-jwt-secret-32bytes-long!!!!", stored.Value)
 	require.Equal(t, "existing-jwt-secret-32bytes-long!!!!", cfg.JWT.Secret)
+}
+
+func TestEnsureBootstrapSecretsReportsStoredSampleJWTSecret(t *testing.T) {
+	ctx := context.Background()
+	client := newSecuritySecretTestClient(t)
+	_, err := client.SecuritySecret.Create().SetKey(securitySecretKeyJWT).SetValue(config.SampleJWTSecret).Save(ctx)
+	require.NoError(t, err)
+
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	for _, configured := range []string{"", "another-configured-jwt-secret-32!!!!"} {
+		output.Reset()
+		cfg := &config.Config{JWT: config.JWTConfig{Secret: configured}}
+		require.NoError(t, ensureBootstrapSecrets(ctx, client, cfg))
+		require.Equal(t, config.SampleJWTSecret, cfg.JWT.Secret, "existing sign-ins keep working")
+		require.Contains(t, output.String(), "DELETE FROM security_secrets WHERE key = 'jwt_secret';")
+	}
+
+	_, err = client.SecuritySecret.Delete().Where(securitysecret.KeyEQ("jwt_secret")).Exec(ctx)
+	require.NoError(t, err)
+	output.Reset()
+	cfg := &config.Config{}
+	require.NoError(t, ensureBootstrapSecrets(ctx, client, cfg))
+	require.NotEqual(t, config.SampleJWTSecret, cfg.JWT.Secret)
+	require.NotContains(t, output.String(), "SECURITY")
 }
 
 func TestGetOrCreateGeneratedSecuritySecretTrimmedExistingValue(t *testing.T) {
