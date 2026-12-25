@@ -46,6 +46,7 @@ func TestClaudeCodeWebSearchIsForced(t *testing.T) {
 			_, _ = (&OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}).ForwardAsAnthropic(context.Background(), c, &account, body, "", "")
 
 			require.Equal(t, "web_search", gjson.GetBytes(upstream.lastBody, "tools.0.type").Str)
+			require.Contains(t, gjson.GetBytes(upstream.lastBody, "include").Raw, "web_search_call.action.sources")
 			choice := gjson.GetBytes(upstream.lastBody, "tool_choice").Raw
 			if test.want == "" {
 				require.Empty(t, choice)

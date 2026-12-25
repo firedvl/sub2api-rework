@@ -57,6 +57,9 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 
 	if len(req.Tools) > 0 {
 		out.Tools = convertAnthropicToolsToResponses(req.Tools)
+		if slices.ContainsFunc(out.Tools, func(t ResponsesTool) bool { return t.Type == "web_search" }) {
+			out.Include = append(out.Include, "web_search_call.action.sources")
+		}
 	}
 
 	// An explicit thinking disable takes precedence over output_config.effort.
@@ -116,8 +119,9 @@ func convertAnthropicToolChoiceToResponses(raw json.RawMessage, tools []Anthropi
 			return json.Marshal("required")
 		}
 		return json.Marshal(map[string]any{
-			"type": "function",
-			"name": tc.Name,
+			"type":  "allowed_tools",
+			"mode":  "required",
+			"tools": []map[string]string{{"type": "web_search"}},
 		})
 	default:
 		// Pass through unknown types as-is

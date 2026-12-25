@@ -3,6 +3,8 @@ package apicompat
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -58,22 +60,17 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 			}
 		case "web_search_call":
 			toolUseID := "srvtoolu_" + item.ID
-			query := ""
-			if item.Action != nil {
-				query = item.Action.Query
-			}
-			inputJSON, _ := json.Marshal(map[string]string{"query": query})
+			query, results := item.Action.search()
 			blocks = append(blocks, AnthropicContentBlock{
 				Type:  "server_tool_use",
 				ID:    toolUseID,
 				Name:  "web_search",
-				Input: inputJSON,
+				Input: query,
 			})
-			emptyResults, _ := json.Marshal([]struct{}{})
 			blocks = append(blocks, AnthropicContentBlock{
 				Type:      "web_search_tool_result",
 				ToolUseID: toolUseID,
-				Content:   emptyResults,
+				Content:   results,
 			})
 		}
 	}
@@ -687,11 +684,7 @@ func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEve
 	events = append(events, closeCurrentBlock(state)...)
 
 	toolUseID := "srvtoolu_" + evt.Item.ID
-	query := ""
-	if evt.Item.Action != nil {
-		query = evt.Item.Action.Query
-	}
-	inputJSON, _ := json.Marshal(map[string]string{"query": query})
+	query, results := evt.Item.Action.search()
 
 	// Emit server_tool_use block (start + stop).
 	idx1 := state.ContentBlockIndex
@@ -702,7 +695,7 @@ func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEve
 			Type:  "server_tool_use",
 			ID:    toolUseID,
 			Name:  "web_search",
-			Input: inputJSON,
+			Input: query,
 		},
 	})
 	events = append(events, AnthropicStreamEvent{
@@ -712,9 +705,6 @@ func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEve
 	state.ContentBlockIndex++
 
 	// Emit web_search_tool_result block (start + stop).
-	// Content is empty because OpenAI does not expose individual search results;
-	// the model consumes them internally and produces text output.
-	emptyResults, _ := json.Marshal([]struct{}{})
 	idx2 := state.ContentBlockIndex
 	events = append(events, AnthropicStreamEvent{
 		Type:  "content_block_start",
@@ -722,7 +712,7 @@ func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEve
 		ContentBlock: &AnthropicContentBlock{
 			Type:      "web_search_tool_result",
 			ToolUseID: toolUseID,
-			Content:   emptyResults,
+			Content:   results,
 		},
 	})
 	events = append(events, AnthropicStreamEvent{
@@ -732,6 +722,37 @@ func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEve
 	state.ContentBlockIndex++
 
 	return events
+}
+
+// search returns the input and the results of Claude's web search tool. The results name
+// the pages that were found or opened. OpenAI gives no titles or excerpts here.
+func (a *WebSearchAction) search() (input, results json.RawMessage) {
+	type webSearchResult struct {
+		Type             string `json:"type"`
+		URL              string `json:"url"`
+		Title            string `json:"title"`
+		EncryptedContent string `json:"encrypted_content"`
+	}
+	query, pages := "", []webSearchResult{}
+	add := func(address string) {
+		page, err := url.Parse(address)
+		isNew := !slices.ContainsFunc(pages, func(p webSearchResult) bool { return p.URL == address })
+		if err == nil && page.Host != "" && isNew {
+			pages = append(pages, webSearchResult{Type: "web_search_result", URL: address, Title: page.Host})
+		}
+	}
+	if a != nil {
+		if query = a.Query; query == "" {
+			query = strings.Join(a.Queries, ", ")
+		}
+		add(a.URL)
+		for _, source := range a.Sources {
+			add(source.URL)
+		}
+	}
+	input, _ = json.Marshal(map[string]string{"query": query})
+	results, _ = json.Marshal(pages)
+	return input, results
 }
 
 // resToAnthRecoverTerminalText emits assistant text that only ever appeared in

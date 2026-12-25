@@ -534,8 +534,13 @@ func (o *ResponsesOutput) UnmarshalJSON(data []byte) error {
 
 // WebSearchAction describes the search action in a web_search_call output item.
 type WebSearchAction struct {
-	Type  string `json:"type,omitempty"`  // "search"
-	Query string `json:"query,omitempty"` // primary search query
+	Type    string   `json:"type,omitempty"`  // "search", "open_page" or "find_in_page"
+	Query   string   `json:"query,omitempty"` // primary search query
+	Queries []string `json:"queries,omitempty"`
+	URL     string   `json:"url,omitempty"` // the page that was opened
+	Sources []struct {
+		URL string `json:"url"`
+	} `json:"sources,omitempty"` // only with include "web_search_call.action.sources"
 }
 
 // ResponsesSummary is a summary text block inside a reasoning output.
