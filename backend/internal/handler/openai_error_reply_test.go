@@ -3,11 +3,13 @@
 package handler
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -59,13 +61,20 @@ func serveOpenAI(t *testing.T, path, body string, account service.Account, upstr
 	return serveOpenAIWithOps(t, path, body, account, upstream, nil)
 }
 
-func serveOpenAIWithOps(t *testing.T, path, body string, account service.Account, upstream *cannedUpstream, ops *service.OpsService) *httptest.ResponseRecorder {
+func serveOpenAIWithOps(t *testing.T, path, body string, account service.Account, upstream *cannedUpstream, ops *service.OpsService, configure ...func(*OpenAIGatewayHandler)) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	handler := newOpenAIResponsesTestHandlerForAccounts(t, upstream, []service.Account{account})
 	handler.cfg.Gateway.UpstreamResponseReadMaxBytes = 4096
 	handler.maxAccountSwitches = 0
+	free := func(context.Context, int64, int, string) (bool, error) { return true, nil }
+	handler.concurrencyHelper = NewConcurrencyHelper(service.NewConcurrencyService(&concurrencyCacheMock{
+		acquireUserSlotFn: free, acquireAccountSlotFn: free,
+	}), SSEPingFormatComment, time.Second)
+	for _, apply := range configure {
+		apply(handler)
+	}
 
 	groupID := int64(3131)
 	router := gin.New()
@@ -74,7 +83,7 @@ func serveOpenAIWithOps(t *testing.T, path, body string, account service.Account
 			ID: 99, GroupID: &groupID, User: &service.User{ID: 100},
 			Group: &service.Group{ID: groupID, Platform: account.Platform, AllowMessagesDispatch: true},
 		})
-		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 100})
+		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 100, Concurrency: 1})
 	})
 	router.POST("/v1/responses", handler.Responses)
 	router.POST("/v1/chat/completions", handler.ChatCompletions)

@@ -1088,6 +1088,8 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 			releaseOpsCaptureWriter(w)
 		}()
 		c.Writer = w
+		// On top of the capture, so that Ops sees the event that the client gets.
+		defer sendLateErrorsAsEvents(c)()
 		c.Next()
 		w.finalizeCapture()
 
