@@ -139,7 +139,7 @@ Apple-specific handling of shared settings:
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | PostgreSQL first initialization only |
 | `REDIS_PASSWORD` | Applied to Redis and Sub2API |
 | `DATABASE_PORT`, `REDIS_PORT` | Internal ports are fixed to 5432 and 6379 |
-| `POSTGRES_MAX_*`, `REDIS_MAXCLIENTS` | Not currently applied to the database/cache server |
+| `POSTGRES_MAX_CONNECTIONS` and other `POSTGRES_*` tuning | Not currently applied to the database server |
 
 ## Managed Resources
 

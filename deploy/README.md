@@ -57,6 +57,8 @@ See [APPLE_CONTAINER.md](./APPLE_CONTAINER.md) for configuration, upgrades, pers
 
 ### Install Rework
 
+You need Docker Compose 2.24 or newer. `docker compose version` prints yours.
+
 ```bash
 git clone https://github.com/firedvl/sub2api-rework.git
 cd sub2api-rework/deploy
@@ -277,9 +279,16 @@ and a fixed `TOTP_ENCRYPTION_KEY`.
 | `GEMINI_OAUTH_SCOPES` | No | *(default)* | OAuth scopes (Gemini OAuth) |
 | `GEMINI_QUOTA_POLICY` | No | *(empty)* | JSON overrides for Gemini local quota simulation (Code Assist only). |
 
-Docker Compose passes only the variables listed in your Compose file. Set any
-other option, such as logging, in `data/config.yaml` and restart Sub2API.
-[config.example.yaml](./config.example.yaml) lists them.
+Every setting in [.env.example](./.env.example) reaches the gateway. After a
+change, run `docker compose -f docker-compose.local.yml up -d sub2api`.
+
+Compose files from before December 2026 pass only the settings they list. To pass
+the rest, add the `env_file` block from the current file to the `sub2api` service.
+Your `.env` may hold values that had no effect until now, such as
+`SERVER_H2C_ENABLED=true` and `LOG_FORMAT=json`. Check it first.
+
+[config.example.yaml](./config.example.yaml) lists more options. Set those in
+`data/config.yaml` and restart Sub2API. A setting in `.env` wins over the file.
 
 ### Easy Migration (Local Directory Version)
 

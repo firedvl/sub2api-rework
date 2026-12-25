@@ -27,6 +27,10 @@ services:
       - sub2api_data:/app/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Every setting in .env reaches the gateway. An entry under "environment" wins.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # =======================================================================
       # Auto Setup

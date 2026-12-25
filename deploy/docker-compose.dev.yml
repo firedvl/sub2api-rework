@@ -23,6 +23,10 @@ services:
       - "${BIND_HOST:-127.0.0.1}:${SERVER_PORT:-8080}:8080"
     volumes:
       - ./data:/app/data:Z
+    # Every setting in .env reaches the gateway. An entry under "environment" wins.
+    env_file:
+      - path: .env
+        required: false
     environment:
       - AUTO_SETUP=true
       - SERVER_HOST=0.0.0.0

@@ -37,6 +37,10 @@ services:
       # gateway.forced_codex_instructions_template_file at /app/data/codex-instructions.md.tmpl
       # in config.yaml.
       # - ./codex-instructions.md.tmpl:/app/data/codex-instructions.md.tmpl:ro
+    # Every setting in .env reaches the gateway. An entry under "environment" wins.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # =======================================================================
       # Auto Setup (REQUIRED for Docker deployment)

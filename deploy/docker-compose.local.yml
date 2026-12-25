@@ -41,6 +41,10 @@ services:
       # Optional: Mount custom config.yaml (uncomment and create the file first)
       # Copy config.example.yaml to config.yaml, modify it, then uncomment:
       # - ./config.yaml:/app/data/config.yaml
+    # Every setting in .env reaches the gateway. An entry under "environment" wins.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # =======================================================================
       # Auto Setup (REQUIRED for Docker deployment)
