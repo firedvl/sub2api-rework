@@ -19,6 +19,25 @@ type failingReader struct{ err error }
 
 func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
 
+// Chunks of a chat-only upstream.
+const (
+	chatText        = `data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"gpt-5.4","choices":[{"index":0,"delta":{"role":"assistant","content":"Half an ans"},"finish_reason":null}]}` + "\n\n"
+	chatFinished    = `data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"gpt-5.4","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+	chatUsage       = `data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"gpt-5.4","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}` + "\n\n"
+	chatDone        = "data: [DONE]\n\n"
+	chatError       = `data: {"error":{"message":"Provider disconnected unexpectedly","code":502}}` + "\n\n"
+	chatErrorFinish = `data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"gpt-5.4","error":{"code":"server_error","message":"Provider disconnected unexpectedly"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}` + "\n\n"
+)
+
+const (
+	cutOff      = "Upstream response stream ended before completion"
+	interrupted = "Upstream response stream was interrupted"
+)
+
+func brokenStream(text string) io.Reader {
+	return io.MultiReader(strings.NewReader(text), failingReader{errors.New("connection reset by peer")})
+}
+
 func nativeClaudeAccount() service.Account {
 	return apiKeyAccount(service.PlatformKimi, map[string]any{"api_protocol": service.APIProtocolAnthropic}, nil)
 }
@@ -58,12 +77,6 @@ func TestBrokenMessagesStreamEndsWithOneError(t *testing.T) {
 		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Half an ans"}}` + "\n\n"
 	const claudeError = "event: error\n" +
 		`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` + "\n\n"
-	const cutOff = "Upstream response stream ended before completion"
-	const interrupted = "Upstream response stream was interrupted"
-
-	broken := func(text string) io.Reader {
-		return io.MultiReader(strings.NewReader(text), failingReader{errors.New("connection reset by peer")})
-	}
 	tests := []struct {
 		name        string
 		account     service.Account
@@ -72,10 +85,14 @@ func TestBrokenMessagesStreamEndsWithOneError(t *testing.T) {
 		wantMessage string
 	}{
 		{"responses upstream ends early", responsesAPIAccount(), strings.NewReader(responsesText), "api_error", cutOff},
-		{"responses upstream connection breaks", responsesAPIAccount(), broken(responsesText), "api_error", interrupted},
+		{"responses upstream connection breaks", responsesAPIAccount(), brokenStream(responsesText), "api_error", interrupted},
 		{"claude upstream ends early", nativeClaudeAccount(), strings.NewReader(claudeText), "api_error", cutOff},
-		{"claude upstream connection breaks", nativeClaudeAccount(), broken(claudeText), "api_error", interrupted},
+		{"claude upstream connection breaks", nativeClaudeAccount(), brokenStream(claudeText), "api_error", interrupted},
 		{"claude upstream reports its own error", nativeClaudeAccount(), strings.NewReader(claudeText + claudeError), "overloaded_error", "Overloaded"},
+		{"chat upstream ends early", chatOnlyAccount(), strings.NewReader(chatText), "api_error", cutOff},
+		{"chat upstream connection breaks", chatOnlyAccount(), brokenStream(chatText), "api_error", interrupted},
+		{"chat upstream reports an error", chatOnlyAccount(), strings.NewReader(chatText + chatError), "api_error", "Provider disconnected unexpectedly"},
+		{"chat upstream reports an error and says done", chatOnlyAccount(), strings.NewReader(chatText + chatErrorFinish + chatDone), "api_error", "Provider disconnected unexpectedly"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,6 +146,59 @@ func TestMessagesErrorReplyIsNotFollowedByAnEvent(t *testing.T) {
 			require.True(t, gjson.Valid(rec.Body.String()), rec.Body.String())
 			require.Equal(t, "error", gjson.Get(rec.Body.String(), "type").String())
 			require.Equal(t, tt.want, gjson.Get(rec.Body.String(), "error.message").String())
+		})
+	}
+}
+
+func TestBrokenResponsesStreamEndsWithOneFailure(t *testing.T) {
+	const request = `{"model":"gpt-5.4","input":"hi","stream":true}`
+	tests := []struct {
+		name        string
+		body        io.Reader
+		wantCode    string
+		wantMessage string
+	}{
+		{"chat upstream ends early", strings.NewReader(chatText), "upstream_stream_truncated", cutOff},
+		{"chat upstream connection breaks", brokenStream(chatText), "upstream_stream_read_error", interrupted},
+		{"chat upstream reports an error", strings.NewReader(chatText + chatError), "upstream_error", "Provider disconnected unexpectedly"},
+		{"chat upstream reports an error and says done", strings.NewReader(chatText + chatErrorFinish + chatDone), "upstream_error", "Provider disconnected unexpectedly"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := serveOpenAI(t, "/v1/responses", request, chatOnlyAccount(), &cannedUpstream{status: http.StatusOK, contentType: "text/event-stream", body: tt.body})
+
+			require.Contains(t, rec.Body.String(), "Half an ans")
+			require.NotContains(t, rec.Body.String(), "response.completed")
+			events := messagesEvents(t, rec.Body.String())
+			last := events[len(events)-1]
+			require.Equal(t, "response.failed", last.name, rec.Body.String())
+			require.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed"))
+			require.Equal(t, tt.wantCode, gjson.Get(last.data, "response.error.code").String())
+			require.Equal(t, tt.wantMessage, gjson.Get(last.data, "response.error.message").String())
+		})
+	}
+}
+
+// A chat upstream may stop after any of its final signals.
+func TestFinishedChatStreamIsNotReportedAsBroken(t *testing.T) {
+	bodies := map[string]func() io.Reader{
+		"finish reason only":                 func() io.Reader { return strings.NewReader(chatText + chatFinished) },
+		"finish reason and usage":            func() io.Reader { return strings.NewReader(chatText + chatFinished + chatUsage) },
+		"done only":                          func() io.Reader { return strings.NewReader(chatText + chatDone) },
+		"connection breaks after the answer": func() io.Reader { return brokenStream(chatText + chatFinished + chatUsage) },
+		"empty error field": func() io.Reader {
+			return strings.NewReader(strings.Replace(chatText, `"id"`, `"error":null,"id"`, 1) + chatFinished + chatDone)
+		},
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			messages := serveOpenAI(t, "/v1/messages", messagesRequest(true), chatOnlyAccount(), &cannedUpstream{status: http.StatusOK, contentType: "text/event-stream", body: body()})
+			require.Contains(t, messages.Body.String(), "event: message_stop")
+			require.NotContains(t, messages.Body.String(), "event: error")
+
+			responses := serveOpenAI(t, "/v1/responses", `{"model":"gpt-5.4","input":"hi","stream":true}`, chatOnlyAccount(), &cannedUpstream{status: http.StatusOK, contentType: "text/event-stream", body: body()})
+			require.Contains(t, responses.Body.String(), "event: response.completed")
+			require.NotContains(t, responses.Body.String(), "response.failed")
 		})
 	}
 }

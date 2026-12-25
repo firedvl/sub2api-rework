@@ -1,0 +1,87 @@
+//go:build unit
+
+package service
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCCStreamReportedError(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{"no error field", `{"choices":[{"delta":{"content":"a"},"finish_reason":null}]}`, ""},
+		{"null", `{"error":null,"choices":[]}`, ""},
+		{"empty text", `{"error":"","choices":[]}`, ""},
+		{"empty object", `{"error":{},"choices":[]}`, ""},
+		{"false", `{"error":false,"choices":[]}`, ""},
+		{"object", `{"error":{"message":"No capacity","code":503}}`, "No capacity"},
+		{"text", `{"error":"model overloaded"}`, "model overloaded"},
+		{"object without a message", `{"error":{"code":500}}`, `{"code":500}`},
+		{"finish reason only", `{"choices":[{"delta":{},"finish_reason":"error"}]}`, "Upstream response failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ccStreamReportedError(tt.payload)
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			_, message, ok := OpenAIUpstreamStreamReadErrorDetails(err)
+			require.True(t, ok)
+			require.Equal(t, tt.want, message)
+		})
+	}
+}
+
+// Billing needs the usage of a failed answer, even when it follows the error.
+func TestFailedChatStreamKeepsItsUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const text = `data: {"id":"chatcmpl_1","model":"gpt-5.4","choices":[{"index":0,"delta":{"role":"assistant","content":"Half"},"finish_reason":null}]}` + "\n\n"
+	const failure = `data: {"error":{"message":"No capacity"}}` + "\n\n"
+	const late = `data: {"id":"chatcmpl_1","model":"gpt-5.4","choices":[{"index":0,"delta":{"content":"late"},"finish_reason":null}]}` + "\n\n"
+	const usage = `data: {"id":"chatcmpl_1","model":"gpt-5.4","choices":[],"usage":{"prompt_tokens":11,"completion_tokens":5}}` + "\n\n"
+
+	forwards := map[string]func(*OpenAIGatewayService, *gin.Context) (*OpenAIForwardResult, error){
+		"/v1/messages": func(svc *OpenAIGatewayService, c *gin.Context) (*OpenAIForwardResult, error) {
+			body := []byte(`{"model":"gpt-5.4","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"stream":true}`)
+			return svc.ForwardAsAnthropic(context.Background(), c, forceChatMessagesFallbackAccount(), body, "", "")
+		},
+		"/v1/responses": func(svc *OpenAIGatewayService, c *gin.Context) (*OpenAIForwardResult, error) {
+			body := []byte(`{"model":"gpt-5.4","input":"hi","stream":true}`)
+			return svc.Forward(context.Background(), c, forceChatResponsesFallbackAccount(), body)
+		},
+	}
+	for path, forward := range forwards {
+		t.Run(path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(nil))
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(text + failure + late + usage + "data: [DONE]\n\n")),
+			}}}
+
+			result, err := forward(svc, c)
+
+			require.ErrorContains(t, err, "No capacity")
+			require.NotNil(t, result)
+			require.Equal(t, 11, result.Usage.InputTokens)
+			require.Equal(t, 5, result.Usage.OutputTokens)
+			require.Contains(t, rec.Body.String(), "Half")
+			require.NotContains(t, rec.Body.String(), "late")
+		})
+	}
+}

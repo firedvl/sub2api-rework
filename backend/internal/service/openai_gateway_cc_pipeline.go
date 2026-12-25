@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 )
 
@@ -254,9 +255,9 @@ type ccStreamScanState struct {
 	FirstTokenMs *int
 	// SawDone 表示上游发出了 [DONE] 哨兵。
 	SawDone bool
-	// Err 为 scanner 读错误（客户端 context 取消不属于此类，会原样带出）。
-	// 非 nil 时调用方必须跳过 finalize 并返回 usage-incomplete 错误，避免
-	// 把上游截断伪装成正常收尾。
+	// Err is set when the upstream broke off or reported an error before it
+	// finished the answer. Callers must then skip their closing events and return
+	// Err as it is, so that the answer is not presented as complete.
 	Err error
 }
 
@@ -264,6 +265,8 @@ type ccStreamScanState struct {
 // 哨兵处停止、保留最新 usage、记录首 token 时延，并把每个解析成功的 chunk 交给
 // emit 回调做各自的协议转换与写出。读错误按既有约定过滤 context 取消类噪声后
 // 记入 Warn 日志。
+//
+// After an error chunk it reads on for the usage, but emits nothing more.
 func (s *OpenAIGatewayService) scanCCStream(
 	c *gin.Context,
 	resp *http.Response,
@@ -273,6 +276,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 	emit func(*apicompat.ChatCompletionsChunk),
 ) ccStreamScanState {
 	var st ccStreamScanState
+	var terminal openAIRawStreamTerminalState
 
 	scanner := s.newUpstreamSSEScanner(resp.Body)
 	for scanner.Scan() {
@@ -285,6 +289,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 		if payload == "" {
 			continue
 		}
+		terminal.ObserveDataLine(payload)
 		if payload == "[DONE]" {
 			st.SawDone = true
 			break
@@ -298,6 +303,12 @@ func (s *OpenAIGatewayService) scanCCStream(
 
 		if u := extractCCStreamUsage(payload); u != nil {
 			st.Usage = *u
+		}
+		if st.Err == nil {
+			st.Err = ccStreamReportedError(payload)
+		}
+		if st.Err != nil {
+			continue
 		}
 
 		var chunk apicompat.ChatCompletionsChunk
@@ -315,16 +326,42 @@ func (s *OpenAIGatewayService) scanCCStream(
 		emit(&chunk)
 	}
 
-	if err := scanner.Err(); err != nil {
-		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			logger.L().Warn(logPrefix+": stream read error",
-				zap.Error(err),
-				zap.String("request_id", requestID),
-			)
-		}
-		st.Err = err
+	err := scanner.Err()
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		logger.L().Warn(logPrefix+": stream read error",
+			zap.Error(err),
+			zap.String("request_id", requestID),
+		)
+	}
+	if st.Err != nil || terminal.Terminated() {
+		return st
+	}
+	switch {
+	case err == nil:
+		st.Err = newOpenAIUpstreamStreamReadError(ErrOpenAIUpstreamStreamTruncated)
+	case shouldClassifyOpenAIUpstreamStreamReadError(err):
+		st.Err = newOpenAIUpstreamStreamReadError(err)
+	default:
+		st.Err = fmt.Errorf("stream usage incomplete: %w", err)
 	}
 	return st
+}
+
+// ccStreamReportedError returns the error that a chunk carries, or nil. Healthy
+// chunks may have an empty error field. OpenRouter also sets the finish reason.
+func ccStreamReportedError(payload string) error {
+	switch gjson.Get(payload, "error").Raw {
+	case "", "null", `""`, "{}", "false":
+		if gjson.Get(payload, `choices.#(finish_reason=="error")`).Exists() {
+			return newOpenAIReportedStreamError("")
+		}
+		return nil
+	}
+	message := extractOpenAISSEErrorMessage([]byte(payload))
+	if message == "" {
+		message = sanitizeUpstreamErrorMessage(strings.TrimSpace(gjson.Get(payload, "error").String()))
+	}
+	return newOpenAIReportedStreamError(message)
 }
 
 // logCCStreamMissingDoneSentinel 记录"上游未发 [DONE] 哨兵即结束"的 debug 日志。
