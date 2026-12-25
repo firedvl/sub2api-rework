@@ -139,14 +139,31 @@ def parse_date(value: str) -> date | None:
         return None
 
 
+def load_audit(path: str) -> dict | None:
+    # A failed audit must not pass for a clean one: pnpm then writes {"error": ...} or nothing at all.
+    with open(path, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    try:
+        audit = json.loads(text)
+    except json.JSONDecodeError:
+        audit = None
+    if isinstance(audit, dict) and any(
+        isinstance(audit.get(key), dict) for key in ("advisories", "vulnerabilities")
+    ):
+        return audit
+    sys.stderr.write(f"The dependency audit did not run: {text.strip() or 'empty report'}\n")
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--audit", required=True)
     parser.add_argument("--exceptions", required=True)
     args = parser.parse_args()
 
-    with open(args.audit, "r", encoding="utf-8") as handle:
-        audit = json.load(handle)
+    audit = load_audit(args.audit)
+    if audit is None:
+        return 1
 
     # 读取异常清单并建立索引，便于快速匹配包名 + advisory。
     exceptions = parse_exceptions(args.exceptions)

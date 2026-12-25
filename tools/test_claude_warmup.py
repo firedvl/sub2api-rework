@@ -75,7 +75,8 @@ class WarmupTests(unittest.TestCase):
     def test_init_disabled_and_dry_run_do_not_infer(self):
         self.path.unlink()
         with patch.object(w.subprocess, 'run') as run:
-            code, value = self.invoke('init', 'personal', '--root', str(self.root), '--timezone', 'UTC')
+            code, value = self.invoke('init', 'personal', '--root', str(self.root), '--timezone', 'UTC',
+                                      '--claude', '/synthetic/claude')
             self.assertEqual(code, 0)
             self.assertFalse(value['enabled'])
             self.assertEqual(w.tick(self.path, 'personal', now=NOW)['skipped'], 'disabled')

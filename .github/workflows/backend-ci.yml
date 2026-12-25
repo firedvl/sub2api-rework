@@ -191,6 +191,8 @@ jobs:
         run: make test-frontend
       - name: Verify release workflow ordering
         run: node tools/check_release_workflow.cjs
+      - name: Test operator and CI tools
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Build real frontend for release qualification
         working-directory: frontend
         run: pnpm run build
