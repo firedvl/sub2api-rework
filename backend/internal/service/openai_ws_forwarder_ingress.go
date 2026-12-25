@@ -774,11 +774,14 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if result == nil {
 				return errors.New("websocket http bridge turn result is nil")
 			}
-			bridgeReplayInput = turnReplayInput
-			bridgeReplayInputExists = turnReplayInputExists
-			if result.wsReplayInputExists {
-				bridgeReplayInput = combineOpenAIWSReplayItems(bridgeReplayInput, result.wsReplayInput)
-				bridgeReplayInputExists = true
+			// The chat goes on from the last good answer, without a failed turn.
+			if result.UpstreamTerminalEvent != "response.failed" {
+				bridgeReplayInput = turnReplayInput
+				bridgeReplayInputExists = turnReplayInputExists
+				if result.wsReplayInputExists {
+					bridgeReplayInput = combineOpenAIWSReplayItems(bridgeReplayInput, result.wsReplayInput)
+					bridgeReplayInputExists = true
+				}
 			}
 			if bridgeTurnState := strings.TrimSpace(result.ResponseHeaders.Get(openAIWSTurnStateHeader)); bridgeTurnState != "" {
 				// Follow-up turns on this bridge retain their own upstream state;
@@ -1905,33 +1908,41 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			return errors.New("websocket turn result is nil")
 		}
 		responseID := strings.TrimSpace(result.RequestID)
-		lastTurnResponseID = responseID
-		if contextWindowBoundary.WindowID != "" {
-			lastTurnWindowID = contextWindowBoundary.WindowID
-		}
-		// 正文共享：currentPayload/currentTurnReplayInput 均不可变，历史直接引用；
-		// collector 增量经 combine 合并（新头数组）。
-		lastTurnReplayInput = currentTurnReplayInput
-		lastTurnReplayInputExists = currentTurnReplayInputExists
-		if result.wsReplayInputExists {
-			lastTurnReplayInput = combineOpenAIWSReplayItems(lastTurnReplayInput, result.wsReplayInput)
-			lastTurnReplayInputExists = true
-		}
-		nextStrictState, strictStateErr := buildOpenAIWSIngressPreviousTurnStrictState(currentPayload)
-		if strictStateErr != nil {
-			lastTurnStrictState = nil
-			// strict 状态不可用时保留整份上一轮 payload 供慢路径比较。
-			lastTurnPayload = currentPayload
-			logOpenAIWSModeInfo(
-				"ingress_ws_prev_response_strict_state_skip account_id=%d turn=%d conn_id=%s reason=build_error cause=%s",
-				account.ID,
-				turn,
-				truncateOpenAIWSLogValue(connID, openAIWSIDValueMaxLen),
-				truncateOpenAIWSLogValue(strictStateErr.Error(), openAIWSLogValueMaxLen),
-			)
+		if result.UpstreamTerminalEvent == "response.failed" {
+			// The chat goes on from the last good answer, without this turn. The
+			// provider drops that answer when a request that builds on it fails.
+			if currentPreviousResponseID != "" {
+				lastTurnResponseID = ""
+			}
 		} else {
-			lastTurnStrictState = nextStrictState
-			lastTurnPayload = nil
+			lastTurnResponseID = responseID
+			if contextWindowBoundary.WindowID != "" {
+				lastTurnWindowID = contextWindowBoundary.WindowID
+			}
+			// 正文共享：currentPayload/currentTurnReplayInput 均不可变，历史直接引用；
+			// collector 增量经 combine 合并（新头数组）。
+			lastTurnReplayInput = currentTurnReplayInput
+			lastTurnReplayInputExists = currentTurnReplayInputExists
+			if result.wsReplayInputExists {
+				lastTurnReplayInput = combineOpenAIWSReplayItems(lastTurnReplayInput, result.wsReplayInput)
+				lastTurnReplayInputExists = true
+			}
+			nextStrictState, strictStateErr := buildOpenAIWSIngressPreviousTurnStrictState(currentPayload)
+			if strictStateErr != nil {
+				lastTurnStrictState = nil
+				// strict 状态不可用时保留整份上一轮 payload 供慢路径比较。
+				lastTurnPayload = currentPayload
+				logOpenAIWSModeInfo(
+					"ingress_ws_prev_response_strict_state_skip account_id=%d turn=%d conn_id=%s reason=build_error cause=%s",
+					account.ID,
+					turn,
+					truncateOpenAIWSLogValue(connID, openAIWSIDValueMaxLen),
+					truncateOpenAIWSLogValue(strictStateErr.Error(), openAIWSLogValueMaxLen),
+				)
+			} else {
+				lastTurnStrictState = nextStrictState
+				lastTurnPayload = nil
+			}
 		}
 
 		if responseID != "" && stateStore != nil {

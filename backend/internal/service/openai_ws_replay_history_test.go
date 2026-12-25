@@ -142,3 +142,53 @@ func TestBuildOpenAIWSReplayInputSequenceWithAnswers(t *testing.T) {
 		})
 	}
 }
+
+// A chat goes on from its last good answer. The message that failed is not part
+// of it, or a message that was too long would make every later request fail.
+func TestOpenAIWSChatContinuesAfterFailedAnswer(t *testing.T) {
+	const failed = `{"type":"response.failed","response":{"id":"resp_2","error":{"code":"context_length_exceeded","message":"too long"}}}`
+	request := func(previous, text string) string {
+		if previous != "" {
+			previous = `"previous_response_id":"` + previous + `",`
+		}
+		return `{"type":"response.create","model":"gpt-5.1","store":false,` + previous + `"input":[{"type":"input_text","text":"` + text + `"}]}`
+	}
+	for _, tt := range []struct {
+		name         string
+		mode         string
+		failure      []string
+		failedOn     string
+		wantPrevious string
+		want         []string
+	}{
+		{"error event", OpenAIWSIngressModeCtxPool, []string{wsErrorEvent}, "resp_1", "", []string{"question", "fixed message"}},
+		{"response.failed", OpenAIWSIngressModeCtxPool, []string{failed}, "resp_1", "", []string{"question", "fixed message"}},
+		{"response.failed over HTTP", OpenAIWSIngressModeHTTPBridge, []string{failed}, "resp_1", "", []string{"question", "fixed message"}},
+		{"failure outside the chat", OpenAIWSIngressModeCtxPool, []string{failed}, "", "resp_1", []string{"fixed message"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream := newScriptedWSUpstream(t, []string{wsCompleted("resp_1")}, tt.failure, []string{wsCompleted("resp_3")})
+			session := openErrorTurnSession(t, tt.mode, upstream, request("", "question"))
+			session.receive("response.completed")
+			session.turnFinished(1)
+
+			session.send(request(tt.failedOn, "rejected message"))
+			session.receive(gjson.Get(tt.failure[0], "type").String())
+			session.turnFinished(2)
+
+			session.send(request("resp_1", "fixed message"))
+			require.Equal(t, "resp_3", session.receive("response.completed").Get("response.id").String())
+			session.turnFinished(3)
+
+			requests := upstream.received()
+			require.Len(t, requests, 3)
+			last := gjson.Parse(requests[2].payload)
+			require.Equal(t, tt.wantPrevious, last.Get("previous_response_id").String())
+			texts := []string{}
+			for _, item := range last.Get("input").Array() {
+				texts = append(texts, item.Get("text").String())
+			}
+			require.Equal(t, tt.want, texts)
+		})
+	}
+}
