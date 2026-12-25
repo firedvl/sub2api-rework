@@ -1953,6 +1953,7 @@
               <option value="eu-north-1">eu-north-1 (Stockholm)</option>
             </optgroup>
             <optgroup label="Asia Pacific">
+              <option value="ap-east-2">ap-east-2 (Taipei)</option>
               <option value="ap-northeast-1">ap-northeast-1 (Tokyo)</option>
               <option value="ap-northeast-2">ap-northeast-2 (Seoul)</option>
               <option value="ap-northeast-3">ap-northeast-3 (Osaka)</option>
@@ -1960,12 +1961,25 @@
               <option value="ap-south-2">ap-south-2 (Hyderabad)</option>
               <option value="ap-southeast-1">ap-southeast-1 (Singapore)</option>
               <option value="ap-southeast-2">ap-southeast-2 (Sydney)</option>
+              <option value="ap-southeast-3">ap-southeast-3 (Jakarta)</option>
+              <option value="ap-southeast-4">ap-southeast-4 (Melbourne)</option>
+              <option value="ap-southeast-5">ap-southeast-5 (Malaysia)</option>
+              <option value="ap-southeast-6">ap-southeast-6 (New Zealand)</option>
+              <option value="ap-southeast-7">ap-southeast-7 (Thailand)</option>
             </optgroup>
             <optgroup label="Canada">
               <option value="ca-central-1">ca-central-1 (Canada)</option>
+              <option value="ca-west-1">ca-west-1 (Calgary)</option>
             </optgroup>
-            <optgroup label="South America">
+            <optgroup label="Latin America">
+              <option value="mx-central-1">mx-central-1 (Mexico)</option>
               <option value="sa-east-1">sa-east-1 (São Paulo)</option>
+            </optgroup>
+            <optgroup label="Middle East and Africa">
+              <option value="af-south-1">af-south-1 (Cape Town)</option>
+              <option value="il-central-1">il-central-1 (Tel Aviv)</option>
+              <option value="me-central-1">me-central-1 (UAE)</option>
+              <option value="me-south-1">me-south-1 (Bahrain)</option>
             </optgroup>
           </select>
           <p class="input-hint">{{ t('admin.accounts.bedrockRegionHint') }}</p>
