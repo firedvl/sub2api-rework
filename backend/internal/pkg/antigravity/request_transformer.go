@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/google/uuid"
 )
 
@@ -151,9 +152,7 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	// toolConfig must always be present: upstream rejects requests without it,
 	// including reasoning models called without any tools.
 	innerRequest.ToolConfig = &GeminiToolConfig{
-		FunctionCallingConfig: &GeminiFunctionCallingConfig{
-			Mode: "VALIDATED",
-		},
+		FunctionCallingConfig: functionCallingConfig(claudeReq.ToolChoice, tools, targetModel),
 	}
 	// 内置工具（googleSearch）与函数调用混用时，上游要求显式开启
 	// includeServerSideToolInvocations，否则返回 400（issue #5709）。
@@ -189,6 +188,23 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 	}
 
 	return json.Marshal(v1Req)
+}
+
+func functionCallingConfig(toolChoice json.RawMessage, tools []GeminiToolDeclaration, model string) *GeminiFunctionCallingConfig {
+	var choice any
+	_ = json.Unmarshal(toolChoice, &choice) // without a valid choice, the model decides
+	var functions []string
+	for _, tool := range tools {
+		for _, declaration := range tool.FunctionDeclarations {
+			functions = append(functions, declaration.Name)
+		}
+	}
+	mode, only := gemini.ToolMode(choice, functions)
+	// Claude answers 400 for a forced tool if it thinks, and since version 5.5 always.
+	if mode == "NONE" || mode == "ANY" && strings.HasPrefix(model, "gemini-") {
+		return &GeminiFunctionCallingConfig{Mode: mode, AllowedFunctionNames: only}
+	}
+	return &GeminiFunctionCallingConfig{Mode: "VALIDATED"}
 }
 
 // antigravityIdentity Antigravity identity 提示词

@@ -16,6 +16,7 @@ import (
 	mathrand "math/rand"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -3208,8 +3209,21 @@ func convertClaudeMessagesToGeminiGenerateContent(body []byte, model string) ([]
 	}
 	out["contents"] = contents
 
-	if tools := convertClaudeToolsToGeminiTools(req["tools"]); tools != nil {
+	tools := convertClaudeToolsToGeminiTools(req["tools"])
+	mode, only := gemini.ToolMode(req["tool_choice"], geminiFunctionNames(tools))
+	if mode == "NONE" {
+		// The mode is for functions only, so Google's search must not be offered.
+		tools = slices.DeleteFunc(tools, func(tool any) bool { return tool.(map[string]any)["googleSearch"] != nil })
+	}
+	if len(tools) > 0 {
 		out["tools"] = tools
+		if mode != "" {
+			config := map[string]any{"mode": mode}
+			if len(only) > 0 {
+				config["allowedFunctionNames"] = only
+			}
+			out["toolConfig"] = map[string]any{"functionCallingConfig": config}
+		}
 	}
 
 	generationConfig := convertClaudeGenerationConfig(req)
@@ -3573,6 +3587,17 @@ func convertClaudeToolsToGeminiTools(tools any) []any {
 		return nil
 	}
 	return out
+}
+
+func geminiFunctionNames(tools []any) []string {
+	var names []string
+	for _, tool := range tools {
+		declarations, _ := tool.(map[string]any)["functionDeclarations"].([]any)
+		for _, declaration := range declarations {
+			names = append(names, declaration.(map[string]any)["name"].(string))
+		}
+	}
+	return names
 }
 
 func normalizeGeminiRequestForAIStudio(body []byte) []byte {
