@@ -1224,7 +1224,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		}
 		if err := scanner.Err(); err != nil {
 			handleScanErr(err)
-			return resultWithUsage(), newOpenAIUpstreamStreamReadError(err)
+			return resultWithUsage(), s.failOpenAIUpstreamStream(c, account, requestID, err)
 		}
 		if frame, ok := parser.Finish(); ok {
 			if strings.TrimSpace(frame.Data) == "[DONE]" {
@@ -1297,7 +1297,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			}
 			if ev.err != nil {
 				handleScanErr(ev.err)
-				return resultWithUsage(), newOpenAIUpstreamStreamReadError(ev.err)
+				return resultWithUsage(), s.failOpenAIUpstreamStream(c, account, requestID, ev.err)
 			}
 			lastDataAt = time.Now()
 			line := ev.line

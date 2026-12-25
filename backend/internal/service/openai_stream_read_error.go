@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -22,6 +24,8 @@ const (
 // ErrOpenAIUpstreamStreamTruncated marks an upstream SSE stream that ended at
 // EOF — without a read error — before any terminal signal arrived.
 var ErrOpenAIUpstreamStreamTruncated = errors.New("upstream stream ended before any terminal chunk")
+
+var errOpenAIMissingTerminalEvent = fmt.Errorf("missing terminal event: %w", ErrOpenAIUpstreamStreamTruncated)
 
 type openAIUpstreamStreamReadError struct {
 	cause         error
@@ -47,15 +51,25 @@ func newOpenAIUpstreamStreamReadError(err error) error {
 // newOpenAIMissingTerminalEventError reports an event stream that ended cleanly
 // but without its final event.
 func newOpenAIMissingTerminalEventError() error {
-	return newOpenAIUpstreamStreamReadError(fmt.Errorf("missing terminal event: %w", ErrOpenAIUpstreamStreamTruncated))
+	return newOpenAIUpstreamStreamReadError(errOpenAIMissingTerminalEvent)
+}
+
+// failOpenAIUpstreamStream returns the error for a stream that broke off. It also
+// records the failure for Ops, which would otherwise blame the gateway.
+func (s *OpenAIGatewayService) failOpenAIUpstreamStream(c *gin.Context, account *Account, upstreamRequestID string, cause error) error {
+	if shouldClassifyOpenAIUpstreamStreamReadError(cause) {
+		kind := "stream_read_error"
+		if errors.Is(cause, ErrOpenAIUpstreamStreamTruncated) {
+			kind = "stream_missing_terminal"
+		}
+		s.recordOpenAIStreamUpstreamError(c, account, false, upstreamRequestID, kind, nil, cause.Error())
+	}
+	return newOpenAIUpstreamStreamReadError(cause)
 }
 
 // newOpenAIReportedStreamError passes on an error that the upstream sent inside an
 // event stream.
 func newOpenAIReportedStreamError(message string) error {
-	if message == "" {
-		message = "Upstream response failed"
-	}
 	return &openAIUpstreamStreamReadError{
 		cause:         fmt.Errorf("upstream reported an error: %s", message),
 		clientCode:    "upstream_error",

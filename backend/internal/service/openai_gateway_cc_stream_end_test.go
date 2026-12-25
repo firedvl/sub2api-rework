@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCCStreamReportedError(t *testing.T) {
+func TestCCReportedError(t *testing.T) {
 	tests := []struct {
 		name    string
 		payload string
@@ -26,20 +26,18 @@ func TestCCStreamReportedError(t *testing.T) {
 		{"empty text", `{"error":"","choices":[]}`, ""},
 		{"empty object", `{"error":{},"choices":[]}`, ""},
 		{"false", `{"error":false,"choices":[]}`, ""},
+		{"the answer talks about errors", `{"choices":[{"delta":{"content":"{\"error\":\"x\"}"},"finish_reason":null}]}`, ""},
+		{"a tool is called error", `{"choices":[{"delta":{"tool_calls":[{"function":{"name":"error"}}]},"finish_reason":null}]}`, ""},
 		{"object", `{"error":{"message":"No capacity","code":503}}`, "No capacity"},
 		{"text", `{"error":"model overloaded"}`, "model overloaded"},
 		{"object without a message", `{"error":{"code":500}}`, `{"code":500}`},
 		{"finish reason only", `{"choices":[{"delta":{},"finish_reason":"error"}]}`, "Upstream response failed"},
+		{"error in the choice", `{"choices":[{"message":{"content":"Half"},"finish_reason":"error","error":{"code":502,"message":"Provider disconnected"}}]}`, "Provider disconnected"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ccStreamReportedError(tt.payload)
-			if tt.want == "" {
-				require.NoError(t, err)
-				return
-			}
-			_, message, ok := OpenAIUpstreamStreamReadErrorDetails(err)
-			require.True(t, ok)
+			message, failed := ccReportedError([]byte(tt.payload))
+			require.Equal(t, tt.want != "", failed)
 			require.Equal(t, tt.want, message)
 		})
 	}

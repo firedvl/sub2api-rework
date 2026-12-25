@@ -428,7 +428,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 				if !sawTerminalEvent {
 					streamErr := forwardedError
 					if streamErr == nil {
-						streamErr = newOpenAIMissingTerminalEventError()
+						streamErr = s.failOpenAIUpstreamStream(c, account, resp.Header.Get("x-request-id"), errOpenAIMissingTerminalEvent)
 					}
 					return s.nativeAnthropicStreamResult(c, resp, usage, firstTokenMs, clientDisconnected, originalModel, billingModel, upstreamModel, reasoningEffort, startTime), streamErr
 				}
@@ -454,7 +454,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 					return s.nativeAnthropicStreamResult(c, resp, usage, firstTokenMs, clientDisconnected, originalModel, billingModel, upstreamModel, reasoningEffort, startTime), ev.err
 				}
 				return s.nativeAnthropicStreamResult(c, resp, usage, firstTokenMs, clientDisconnected, originalModel, billingModel, upstreamModel, reasoningEffort, startTime),
-					newOpenAIUpstreamStreamReadError(ev.err)
+					s.failOpenAIUpstreamStream(c, account, resp.Header.Get("x-request-id"), ev.err)
 			}
 
 			line := ev.line

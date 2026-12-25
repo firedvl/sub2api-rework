@@ -323,6 +323,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	pendingLines := make([]string, 0, 8)
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
+	var reportedErr error
 
 	writeLine := func(line string) {
 		if clientDisconnected {
@@ -367,6 +368,9 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
 				if u := extractCCStreamUsage(payload); u != nil {
 					usage = *u
+				}
+				if message, failed := ccReportedError([]byte(payload)); failed && reportedErr == nil {
+					reportedErr = s.recordRawChatReportedError(c, account, requestID, "stream_error", []byte(payload), message)
 				}
 				if firstTokenMs == nil && !usageOnlyChunk {
 					elapsed := int(time.Since(startTime).Milliseconds())
@@ -422,6 +426,11 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	clientAborted := clientDisconnected ||
 		errors.Is(scanErr, context.Canceled) ||
 		errors.Is(scanErr, context.DeadlineExceeded)
+
+	// The client already has the upstream's own error, so nothing is added to it.
+	if reportedErr != nil && clientOutputStarted {
+		return resultWithUsage(), reportedErr
+	}
 
 	// 上游在任何终止信号之前结束：连接被 reset（scanErr != nil）或干净 EOF。
 	// 两者都不能再记成功——此前统一返回 nil error，把上游截断伪装成
@@ -558,7 +567,13 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	} else {
 		c.Writer.Header().Set("Content-Type", "application/json")
 	}
-	c.Writer.WriteHeader(http.StatusOK)
+	status := http.StatusOK
+	var reportedErr error
+	if message, failed := ccReportedError(respBody); failed {
+		status = http.StatusBadGateway
+		reportedErr = s.recordRawChatReportedError(c, account, requestID, "http_error", respBody, message)
+	}
+	c.Writer.WriteHeader(status)
 	_, _ = c.Writer.Write(respBody)
 
 	return &OpenAIForwardResult{
@@ -575,7 +590,16 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		ServiceTier:                   resolvedOpenAIUpstreamServiceTier(c, serviceTier),
 		Stream:                        false,
 		Duration:                      time.Since(startTime),
-	}, nil
+	}, reportedErr
+}
+
+// recordRawChatReportedError records an error that the upstream put into a reply
+// with status 200. The client gets that reply as it is, so the returned error tells
+// the handler not to add another one.
+func (s *OpenAIGatewayService) recordRawChatReportedError(c *gin.Context, account *Account, upstreamRequestID, kind string, payload []byte, message string) error {
+	message = s.recordOpenAIStreamUpstreamError(c, account, false, upstreamRequestID, kind, payload, message)
+	MarkOpsStreamFailure(c, "upstream_error", "", message, http.StatusBadGateway)
+	return fmt.Errorf("upstream response failed: %s", message)
 }
 
 // buildOpenAIChatCompletionsURL 拼接上游 Chat Completions 端点 URL。

@@ -56,6 +56,11 @@ func chatOnlyAccount() service.Account {
 // serveOpenAI sends one request through the real handler with a single account.
 func serveOpenAI(t *testing.T, path, body string, account service.Account, upstream *cannedUpstream) *httptest.ResponseRecorder {
 	t.Helper()
+	return serveOpenAIWithOps(t, path, body, account, upstream, nil)
+}
+
+func serveOpenAIWithOps(t *testing.T, path, body string, account service.Account, upstream *cannedUpstream, ops *service.OpsService) *httptest.ResponseRecorder {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	handler := newOpenAIResponsesTestHandlerForAccounts(t, upstream, []service.Account{account})
@@ -63,25 +68,22 @@ func serveOpenAI(t *testing.T, path, body string, account service.Account, upstr
 	handler.maxAccountSwitches = 0
 
 	groupID := int64(3131)
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
-		ID: 99, GroupID: &groupID, User: &service.User{ID: 100},
-		Group: &service.Group{ID: groupID, Platform: account.Platform, AllowMessagesDispatch: true},
+	router := gin.New()
+	router.Use(OpsErrorLoggerMiddleware(ops), func(c *gin.Context) {
+		c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
+			ID: 99, GroupID: &groupID, User: &service.User{ID: 100},
+			Group: &service.Group{ID: groupID, Platform: account.Platform, AllowMessagesDispatch: true},
+		})
+		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 100})
 	})
-	c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 100})
-	switch path {
-	case "/v1/responses":
-		handler.Responses(c)
-	case "/v1/chat/completions":
-		handler.ChatCompletions(c)
-	case "/v1/messages":
-		handler.Messages(c)
-	default:
-		t.Fatalf("no handler for %s", path)
-	}
+	router.POST("/v1/responses", handler.Responses)
+	router.POST("/v1/chat/completions", handler.ChatCompletions)
+	router.POST("/v1/messages", handler.Messages)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(rec, req)
 	return rec
 }
 

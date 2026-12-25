@@ -270,6 +270,7 @@ type ccStreamScanState struct {
 func (s *OpenAIGatewayService) scanCCStream(
 	c *gin.Context,
 	resp *http.Response,
+	account *Account,
 	logPrefix string,
 	requestID string,
 	startTime time.Time,
@@ -304,10 +305,12 @@ func (s *OpenAIGatewayService) scanCCStream(
 		if u := extractCCStreamUsage(payload); u != nil {
 			st.Usage = *u
 		}
-		if st.Err == nil {
-			st.Err = ccStreamReportedError(payload)
-		}
 		if st.Err != nil {
+			continue
+		}
+		if message, failed := ccReportedError([]byte(payload)); failed {
+			message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "stream_error", []byte(payload), message)
+			st.Err = newOpenAIReportedStreamError(message)
 			continue
 		}
 
@@ -338,30 +341,37 @@ func (s *OpenAIGatewayService) scanCCStream(
 	}
 	switch {
 	case err == nil:
-		st.Err = newOpenAIUpstreamStreamReadError(ErrOpenAIUpstreamStreamTruncated)
+		st.Err = s.failOpenAIUpstreamStream(c, account, requestID, ErrOpenAIUpstreamStreamTruncated)
 	case shouldClassifyOpenAIUpstreamStreamReadError(err):
-		st.Err = newOpenAIUpstreamStreamReadError(err)
+		st.Err = s.failOpenAIUpstreamStream(c, account, requestID, err)
 	default:
 		st.Err = fmt.Errorf("stream usage incomplete: %w", err)
 	}
 	return st
 }
 
-// ccStreamReportedError returns the error that a chunk carries, or nil. Healthy
-// chunks may have an empty error field. OpenRouter also sets the finish reason.
-func ccStreamReportedError(payload string) error {
-	switch gjson.Get(payload, "error").Raw {
+// ccReportedError finds the error in a Chat Completions chunk or reply that came
+// with status 200. Healthy ones may have an empty error field. OpenRouter also
+// uses the finish reason and can put the error into the choice.
+func ccReportedError(payload []byte) (message string, failed bool) {
+	if !bytes.Contains(payload, []byte(`"error"`)) {
+		return "", false
+	}
+	reported := gjson.GetBytes(payload, "error")
+	switch reported.Raw {
 	case "", "null", `""`, "{}", "false":
-		if gjson.Get(payload, `choices.#(finish_reason=="error")`).Exists() {
-			return newOpenAIReportedStreamError("")
+		choice := gjson.GetBytes(payload, `choices.#(finish_reason=="error")`)
+		if !choice.Exists() {
+			return "", false
 		}
-		return nil
+		reported = choice.Get("error")
 	}
-	message := extractOpenAISSEErrorMessage([]byte(payload))
-	if message == "" {
-		message = sanitizeUpstreamErrorMessage(strings.TrimSpace(gjson.Get(payload, "error").String()))
+	for _, text := range []string{reported.Get("message").String(), reported.String()} {
+		if text = strings.TrimSpace(text); text != "" {
+			return text, true
+		}
 	}
-	return newOpenAIReportedStreamError(message)
+	return "Upstream response failed", true
 }
 
 // logCCStreamMissingDoneSentinel 记录"上游未发 [DONE] 哨兵即结束"的 debug 日志。
@@ -373,9 +383,13 @@ func logCCStreamMissingDoneSentinel(logPrefix, requestID string) {
 
 // readCCUpstreamJSONResponse 读取并解析 CC 非流式 JSON 响应，失败时以调用方
 // 端点格式回写错误；成功时顺带提取 usage。
+//
+// If the reply itself reports an error, it returns both the reply and an error,
+// because the usage still counts.
 func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	c *gin.Context,
 	resp *http.Response,
+	account *Account,
 	writeError compatErrorWriter,
 ) (*apicompat.ChatCompletionsResponse, OpenAIUsage, error) {
 	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, func(c *gin.Context) {
@@ -402,6 +416,11 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	usage := OpenAIUsage{}
 	if parsed, ok := extractOpenAIUsageFromJSONBytes(respBody); ok {
 		usage = parsed
+	}
+	if message, failed := ccReportedError(respBody); failed {
+		message = s.recordOpenAIStreamUpstreamError(c, account, false, resp.Header.Get("x-request-id"), "http_error", respBody, message)
+		writeError(c, http.StatusBadGateway, "api_error", message)
+		return &ccResp, usage, fmt.Errorf("upstream response failed: %s", message)
 	}
 	return &ccResp, usage, nil
 }
