@@ -85,10 +85,12 @@ func ChatCompletionsToResponses(req *ChatCompletionsRequest) (*ResponsesRequest,
 		out.Tools = convertChatToolsToResponses(req.Tools, req.Functions)
 	}
 
-	// tool_choice: already compatible format — pass through directly.
-	// Legacy function_call needs mapping.
 	if len(req.ToolChoice) > 0 {
-		out.ToolChoice = req.ToolChoice
+		tc, err := convertChatToolChoiceToResponses(req.ToolChoice)
+		if err != nil {
+			return nil, fmt.Errorf("convert tool_choice: %w", err)
+		}
+		out.ToolChoice = tc
 	} else if len(req.FunctionCall) > 0 {
 		tc, err := convertChatFunctionCallToToolChoice(req.FunctionCall)
 		if err != nil {
@@ -485,6 +487,36 @@ func defaultStrictFalse(src *bool) *bool {
 		return &value
 	}
 	return src
+}
+
+// convertChatToolChoiceToResponses moves the details of a forced tool up. Chat
+// nests them under the name of the type, the Responses API has them beside it:
+//
+//	{"type":"function","function":{"name":"X"}} → {"type":"function","name":"X"}
+//
+// allowed_tools and the tools it lists are nested the same way.
+func convertChatToolChoiceToResponses(raw json.RawMessage) (json.RawMessage, error) {
+	var choice any
+	if err := json.Unmarshal(raw, &choice); err != nil {
+		return nil, err
+	}
+	return json.Marshal(flattenChatToolChoice(choice))
+}
+
+func flattenChatToolChoice(choice any) any {
+	object, _ := choice.(map[string]any)
+	kind, _ := object["type"].(string)
+	details, ok := object[kind].(map[string]any)
+	if !ok {
+		return choice
+	}
+	details["type"] = kind
+	if tools, ok := details["tools"].([]any); ok {
+		for i := range tools {
+			tools[i] = flattenChatToolChoice(tools[i])
+		}
+	}
+	return details
 }
 
 // convertChatFunctionCallToToolChoice maps the legacy function_call field to a

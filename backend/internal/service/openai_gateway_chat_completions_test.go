@@ -412,6 +412,43 @@ func TestForwardAsChatCompletions_APIKeyPropagatesPromptCacheKeyInResponsesBody(
 	require.Equal(t, generateSessionUUID(isolateOpenAISessionID(99, "cache-key-123")), upstream.lastReq.Header.Get("session_id"))
 }
 
+func TestForwardAsChatCompletions_ForcedFunctionReachesTheResponsesAPI(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := []byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"weather in Oslo?"}],"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}],"tool_choice":{"type":"function","function":{"name":"get_weather"}}}`)
+	accounts := map[string]*Account{
+		"api key": {
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1,
+			Credentials: map[string]any{"api_key": "sk-compatible"},
+			Extra:       map[string]any{"openai_responses_supported": true},
+		},
+		"oauth": {
+			ID: 3, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1,
+			Credentials: map[string]any{"access_token": "fixture-token", "chatgpt_account_id": "fixture-account"},
+		},
+	}
+	for name, account := range accounts {
+		t.Run(name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+			c.Set("api_key", &APIKey{ID: 99})
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","message":"stop before response parsing"}}`)),
+			}}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+
+			_, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "gpt-5.4")
+
+			require.Error(t, err)
+			require.Contains(t, upstream.lastReq.URL.Path, "/responses")
+			require.JSONEq(t, `{"type":"function","name":"get_weather"}`, gjson.GetBytes(upstream.lastBody, "tool_choice").Raw)
+			require.Equal(t, "get_weather", gjson.GetBytes(upstream.lastBody, "tools.0.name").String())
+		})
+	}
+}
+
 func TestForwardAsChatCompletions_APIKeyAutoDerivesStableIsolatedPromptCacheKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

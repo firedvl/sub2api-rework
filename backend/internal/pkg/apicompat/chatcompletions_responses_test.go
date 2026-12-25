@@ -684,6 +684,36 @@ func TestChatCompletionsToResponses_LegacyFunctions(t *testing.T) {
 	assert.NotContains(t, tc, "function")
 }
 
+// Chat nests the details of a forced tool under the name of its type, the
+// Responses API expects them beside the type and refuses the nested form.
+func TestChatCompletionsToResponses_ToolChoice(t *testing.T) {
+	tests := []struct{ name, chat, responses string }{
+		{"auto", `"auto"`, `"auto"`},
+		{"none", `"none"`, `"none"`},
+		{"required", `"required"`, `"required"`},
+		{"one function", `{"type":"function","function":{"name":"get_weather"}}`, `{"type":"function","name":"get_weather"}`},
+		{"one custom tool", `{"type":"custom","custom":{"name":"run"}}`, `{"type":"custom","name":"run"}`},
+		{
+			"some tools",
+			`{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"get_weather"}},{"type":"function","function":{"name":"get_time"}}]}}`,
+			`{"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"get_weather"},{"type":"function","name":"get_time"}]}`,
+		},
+		{"already in the Responses form", `{"type":"function","name":"get_weather"}`, `{"type":"function","name":"get_weather"}`},
+		{"hosted tool", `{"type":"web_search"}`, `{"type":"web_search"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := ChatCompletionsToResponses(&ChatCompletionsRequest{
+				Model:      "gpt-5.4",
+				Messages:   []ChatMessage{{Role: "user", Content: json.RawMessage(`"Hi"`)}},
+				ToolChoice: json.RawMessage(tt.chat),
+			})
+			require.NoError(t, err)
+			require.JSONEq(t, tt.responses, string(resp.ToolChoice))
+		})
+	}
+}
+
 func TestChatCompletionsToResponses_ServiceTier(t *testing.T) {
 	req := &ChatCompletionsRequest{
 		Model:       "gpt-4o",
