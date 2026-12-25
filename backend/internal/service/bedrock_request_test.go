@@ -466,11 +466,16 @@ func TestBedrockCrossRegionPrefix(t *testing.T) {
 		// APAC regions
 		{"ap-northeast-1", "jp"},
 		{"ap-northeast-2", "apac"},
+		{"ap-northeast-3", "jp"},
 		{"ap-southeast-1", "apac"},
 		{"ap-southeast-2", "au"},
-		{"ap-south-1", "apac"},
+		{"ap-southeast-4", "au"},
+		{"ap-southeast-6", "au"},
+		{"ap-south-1", "in"},
+		{"ap-south-2", "in"},
 		// Canada / South America fallback to us
 		{"ca-central-1", "us"},
+		{"ca-west-1", "us"},
 		{"sa-east-1", "us"},
 		// Unknown defaults to us
 		{"me-south-1", "us"},
@@ -556,7 +561,7 @@ func TestResolveBedrockModelID(t *testing.T) {
 
 		modelID, ok := ResolveBedrockModelID(account, "claude-opus-4-8")
 		require.True(t, ok)
-		assert.Equal(t, "eu.anthropic.claude-opus-4-8-v1", modelID)
+		assert.Equal(t, "eu.anthropic.claude-opus-4-8", modelID)
 	})
 
 	t.Run("默认 Fable 5 映射使用官方 Bedrock 模型 ID", func(t *testing.T) {
@@ -564,13 +569,13 @@ func TestResolveBedrockModelID(t *testing.T) {
 			Platform: PlatformAnthropic,
 			Type:     AccountTypeBedrock,
 			Credentials: map[string]any{
-				"aws_region": "eu-west-1",
+				"aws_region": "us-west-2",
 			},
 		}
 
 		modelID, ok := ResolveBedrockModelID(account, "claude-fable-5")
 		require.True(t, ok)
-		assert.Equal(t, "anthropic.claude-fable-5", modelID)
+		assert.Equal(t, "us.anthropic.claude-fable-5", modelID)
 	})
 
 	t.Run("默认 Fable 5.1 映射使用官方 Bedrock 模型 ID", func(t *testing.T) {
@@ -578,13 +583,14 @@ func TestResolveBedrockModelID(t *testing.T) {
 			Platform: PlatformAnthropic,
 			Type:     AccountTypeBedrock,
 			Credentials: map[string]any{
-				"aws_region": "eu-west-1",
+				"aws_region":       "eu-west-1",
+				"aws_force_global": "true",
 			},
 		}
 
 		modelID, ok := ResolveBedrockModelID(account, "claude-fable-5-1")
 		require.True(t, ok)
-		assert.Equal(t, "anthropic.claude-fable-5-1", modelID)
+		assert.Equal(t, "global.anthropic.claude-fable-5-1", modelID)
 	})
 
 	t.Run("force global rewrites anthropic regional model id", func(t *testing.T) {
@@ -765,6 +771,13 @@ func TestAdjustBedrockModelRegionPrefix(t *testing.T) {
 		{"jp region (ap-northeast-1)", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", "ap-northeast-1", "jp.anthropic.claude-sonnet-4-5-20250929-v1:0"},
 		{"au region (ap-southeast-2)", "us.anthropic.claude-haiku-4-5-20251001-v1:0", "ap-southeast-2", "au.anthropic.claude-haiku-4-5-20251001-v1:0"},
 		{"apac region (ap-southeast-1)", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", "ap-southeast-1", "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"},
+		{"jp region (ap-northeast-3)", "us.anthropic.claude-opus-4-8", "ap-northeast-3", "jp.anthropic.claude-opus-4-8"},
+		{"in region (ap-south-1)", "us.anthropic.claude-opus-5", "ap-south-1", "in.anthropic.claude-opus-5"},
+		{"in prefix is kept", "in.anthropic.claude-haiku-5-5", "ap-south-1", "in.anthropic.claude-haiku-5-5"},
+		// Canada — a profile that stays in the country is kept there
+		{"ca prefix stays in Canada", "ca.anthropic.claude-haiku-5-5", "ca-central-1", "ca.anthropic.claude-haiku-5-5"},
+		{"ca prefix in a us region", "ca.anthropic.claude-haiku-5-5", "us-east-1", "us.anthropic.claude-haiku-5-5"},
+		{"force global from ca", "ca.anthropic.claude-haiku-5-5", "global", "global.anthropic.claude-haiku-5-5"},
 		// eu → us (user manually set eu prefix, moved to us region)
 		{"eu to us", "eu.anthropic.claude-opus-4-6-v1", "us-west-2", "us.anthropic.claude-opus-4-6-v1"},
 		// global prefix — replace to match region

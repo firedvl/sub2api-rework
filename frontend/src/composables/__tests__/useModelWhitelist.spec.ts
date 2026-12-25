@@ -26,6 +26,22 @@ describe('useModelWhitelist', () => {
       expect.objectContaining({ from: 'claude-sonnet-5-5', to: 'global.anthropic.claude-sonnet-5-5' })
     ]))
   })
+
+  // IDs: https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy#api-model-ids
+  it('offers Bedrock presets under IDs that Amazon accepts', () => {
+    const ids = getPresetMappingsByPlatform('bedrock').map((preset) => preset.to)
+
+    // Without a prefix Amazon refuses the request.
+    expect(ids.filter((id) => !/^(us|global)\.anthropic\.claude-/.test(id))).toEqual([])
+    // "-v1" ends the undated IDs up to Opus 4.6 only.
+    expect(ids.filter((id) => id.endsWith('-v1'))).toEqual(['us.anthropic.claude-opus-4-6-v1'])
+    expect(ids).toEqual(expect.arrayContaining([
+      'us.anthropic.claude-opus-4-8',
+      'us.anthropic.claude-opus-5-5',
+      'us.anthropic.claude-haiku-5-5',
+      'us.anthropic.claude-fable-5-2'
+    ]))
+  })
   it('openai 模型列表包含 GPT-5.4 官方快照', () => {
     const models = getModelsByPlatform('openai')
 

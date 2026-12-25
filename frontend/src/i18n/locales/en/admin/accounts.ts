@@ -1233,7 +1233,7 @@ export default {
       bedrockRegion: 'AWS Region',
       bedrockRegionHint: 'e.g. us-east-1, us-west-2, eu-west-1',
       bedrockForceGlobal: 'Force Global cross-region inference',
-      bedrockForceGlobalHint: 'When enabled, model IDs use the global. prefix (e.g. global.anthropic.claude-...), routing requests to any supported region worldwide for higher availability',
+      bedrockForceGlobalHint: 'Lets AWS run requests in any region worldwide. This improves availability and avoids the 10% surcharge for regional routing, but data can leave your region. Required where AWS has no regional routing for Claude, such as Singapore, Seoul and São Paulo.',
       bedrockAccessKeyIdRequired: 'Please enter AWS Access Key ID',
       bedrockSecretAccessKeyRequired: 'Please enter AWS Secret Access Key',
       bedrockRegionRequired: 'Please select AWS Region',

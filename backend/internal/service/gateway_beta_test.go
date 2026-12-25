@@ -264,7 +264,7 @@ func TestDefaultBetaPolicy_Context1M_Sonnet5Whitelist(t *testing.T) {
 
 	// 表驱动：模型 → 期望 action
 	// 覆盖每种上游路径下的模型 ID 变形：直连 Anthropic API、Vertex AI（"@YYYYMMDD" 后缀）、
-	// AWS Bedrock 跨区域推理（us./eu./apac./jp./au./us-gov./global./anthropic. 前缀）。
+	// AWS Bedrock 跨区域推理（us./eu./apac./jp./au./in./ca./us-gov./global./anthropic. 前缀）。
 	cases := []struct {
 		model      string
 		wantAction string
@@ -282,6 +282,8 @@ func TestDefaultBetaPolicy_Context1M_Sonnet5Whitelist(t *testing.T) {
 		{"apac.anthropic.claude-sonnet-5-v1", BetaPolicyActionPass, "bedrock apac. sonnet-5"},
 		{"jp.anthropic.claude-sonnet-5-v1", BetaPolicyActionPass, "bedrock jp. sonnet-5"},
 		{"au.anthropic.claude-sonnet-5-v1", BetaPolicyActionPass, "bedrock au. sonnet-5"},
+		{"in.anthropic.claude-sonnet-5", BetaPolicyActionPass, "bedrock in. sonnet-5"},
+		{"ca.anthropic.claude-sonnet-5-5", BetaPolicyActionPass, "bedrock ca. sonnet-5.5"},
 		{"us-gov.anthropic.claude-sonnet-5-v1", BetaPolicyActionPass, "bedrock us-gov. sonnet-5"},
 		{"global.anthropic.claude-sonnet-5-v1", BetaPolicyActionPass, "bedrock global. sonnet-5"},
 		{"anthropic.claude-sonnet-5-v1", BetaPolicyActionPass, "bedrock no-region sonnet-5"},

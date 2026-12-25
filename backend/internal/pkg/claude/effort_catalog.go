@@ -67,13 +67,16 @@ func RequiresSignedThinkingHistory(model string) bool {
 	return IsOpus55(model) || IsSonnet55(model) || IsHaiku55(model) || IsFable52(model)
 }
 
+// BedrockRegionPrefixes start the inference profile IDs of Amazon Bedrock.
+var BedrockRegionPrefixes = []string{"us.", "eu.", "apac.", "jp.", "au.", "in.", "ca.", "us-gov.", "global."}
+
 func normalizeEffortModelID(model string) string {
 	id := strings.ToLower(strings.TrimSpace(model))
 	id = strings.TrimPrefix(id, "models/")
 	if slash := strings.IndexByte(id, '/'); slash >= 0 {
 		id = strings.TrimPrefix(strings.TrimSpace(id[slash+1:]), "models/")
 	}
-	for _, prefix := range []string{"us.", "eu.", "apac.", "jp.", "au.", "us-gov.", "global."} {
+	for _, prefix := range BedrockRegionPrefixes {
 		id = strings.TrimPrefix(id, prefix)
 	}
 	id = strings.TrimPrefix(id, "anthropic.")

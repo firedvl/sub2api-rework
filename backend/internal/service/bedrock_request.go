@@ -21,7 +21,18 @@ const defaultBedrockRegion = "us-east-1"
 // featureKeyBedrockCCCompat is the key used in Channel.FeaturesConfig for Bedrock CC compatibility.
 const featureKeyBedrockCCCompat = "bedrock_cc_compat"
 
-var bedrockCrossRegionPrefixes = []string{"us.", "eu.", "apac.", "jp.", "au.", "us-gov.", "global."}
+// savedBedrockModelIDFixes repairs model IDs that earlier presets of the console
+// saved in account mappings and AWS does not accept: four models take no "-v1",
+// and Fable is only offered through inference profiles, which need a prefix.
+var savedBedrockModelIDFixes = map[string]string{
+	"us.anthropic.claude-opus-4-7-v1": "us.anthropic.claude-opus-4-7",
+	"us.anthropic.claude-opus-4-8-v1": "us.anthropic.claude-opus-4-8",
+	"us.anthropic.claude-opus-5-v1":   "us.anthropic.claude-opus-5",
+	"us.anthropic.claude-sonnet-5-v1": "us.anthropic.claude-sonnet-5",
+	"anthropic.claude-fable-5":        "us.anthropic.claude-fable-5",
+	"anthropic.claude-fable-5-1":      "us.anthropic.claude-fable-5-1",
+	"anthropic.claude-fable-5-2":      "us.anthropic.claude-fable-5-2",
+}
 
 // BedrockCrossRegionPrefix 根据 AWS Region 返回 Bedrock 跨区域推理的模型 ID 前缀
 // 参考: https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-support.html
@@ -33,12 +44,16 @@ func BedrockCrossRegionPrefix(region string) string {
 		return "us"
 	case strings.HasPrefix(region, "eu-"):
 		return "eu"
-	case region == "ap-northeast-1":
-		return "jp" // 日本区域使用独立的 jp 前缀（AWS 官方定义）
-	case region == "ap-southeast-2":
-		return "au" // 澳大利亚区域使用独立的 au 前缀（AWS 官方定义）
+	case region == "ap-northeast-1", region == "ap-northeast-3":
+		return "jp" // Tokyo, Osaka
+	case region == "ap-southeast-2", region == "ap-southeast-4", region == "ap-southeast-6":
+		return "au" // Sydney, Melbourne, New Zealand
+	case strings.HasPrefix(region, "ap-south-"):
+		return "in" // Mumbai, Hyderabad
 	case strings.HasPrefix(region, "ap-"):
-		return "apac" // 其余亚太区域使用通用 apac 前缀
+		// 其余亚太区域使用通用 apac 前缀。No current Claude model has such a
+		// profile, so accounts in these regions need Force Global.
+		return "apac"
 	case strings.HasPrefix(region, "ca-"):
 		return "us" // 加拿大区域使用 us 前缀的跨区域推理
 	case strings.HasPrefix(region, "sa-"):
@@ -59,10 +74,15 @@ func AdjustBedrockModelRegionPrefix(modelID, region string) string {
 		targetPrefix = BedrockCrossRegionPrefix(region)
 	}
 
-	for _, p := range bedrockCrossRegionPrefixes {
+	for _, p := range claude.BedrockRegionPrefixes {
 		if strings.HasPrefix(modelID, p) {
 			if p == targetPrefix+"." {
 				return modelID // 前缀已匹配，无需替换
+			}
+			// Some models have a profile that keeps requests inside Canada. Who
+			// chose it must not end up with us., which may leave the country.
+			if p == "ca." && strings.HasPrefix(region, "ca-") {
+				return modelID
 			}
 			return targetPrefix + "." + modelID[len(p):]
 		}
@@ -87,7 +107,7 @@ func shouldForceBedrockGlobal(account *Account) bool {
 }
 
 func isRegionalBedrockModelID(modelID string) bool {
-	for _, prefix := range bedrockCrossRegionPrefixes {
+	for _, prefix := range claude.BedrockRegionPrefixes {
 		if strings.HasPrefix(modelID, prefix) {
 			return true
 		}
@@ -138,6 +158,9 @@ func normalizeBedrockModelID(modelID string) (normalized string, shouldAdjustReg
 	}
 	if modelID == "global.anthropic.claude-sonnet-5-5" {
 		return modelID, false, true
+	}
+	if fixed, wrong := savedBedrockModelIDFixes[modelID]; wrong {
+		modelID = fixed
 	}
 	if isRegionalBedrockModelID(modelID) {
 		return modelID, true, true

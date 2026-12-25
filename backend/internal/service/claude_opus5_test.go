@@ -135,5 +135,5 @@ func TestClaudeOpus5_CatalogAndBedrockMapping(t *testing.T) {
 
 	mapped, ok := domain.DefaultBedrockModelMapping["claude-opus-5"]
 	require.True(t, ok, "claude-opus-5 missing from DefaultBedrockModelMapping")
-	assert.Equal(t, "us.anthropic.claude-opus-5-v1", mapped)
+	assert.Equal(t, "us.anthropic.claude-opus-5", mapped)
 }

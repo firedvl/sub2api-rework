@@ -163,15 +163,17 @@ var DefaultAntigravityModelMapping = map[string]string{
 // DefaultBedrockModelMapping 是 AWS Bedrock 平台的默认模型映射
 // 将 Anthropic 标准模型名映射到 Bedrock 模型 ID
 // 注意：此处的 "us." 前缀仅为默认值，ResolveBedrockModelID 会根据账号配置的
-// aws_region 自动调整为匹配的区域前缀（如 eu.、apac.、jp. 等）
+// aws_region 自动调整为匹配的区域前缀（如 eu.、jp. 等）
+// IDs as listed by Anthropic and AWS; from Opus 4.7 on they end without "-v1":
+// https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy#api-model-ids
 var DefaultBedrockModelMapping = map[string]string{
 	// Claude Fable
-	"claude-fable-5-1": "anthropic.claude-fable-5-1",
-	"claude-fable-5":   "anthropic.claude-fable-5",
+	"claude-fable-5-1": "us.anthropic.claude-fable-5-1",
+	"claude-fable-5":   "us.anthropic.claude-fable-5",
 	// Claude Opus
-	"claude-opus-5":            "us.anthropic.claude-opus-5-v1",
-	"claude-opus-4-8":          "us.anthropic.claude-opus-4-8-v1",
-	"claude-opus-4-7":          "us.anthropic.claude-opus-4-7-v1",
+	"claude-opus-5":            "us.anthropic.claude-opus-5",
+	"claude-opus-4-8":          "us.anthropic.claude-opus-4-8",
+	"claude-opus-4-7":          "us.anthropic.claude-opus-4-7",
 	"claude-opus-4-6-thinking": "us.anthropic.claude-opus-4-6-v1",
 	"claude-opus-4-6":          "us.anthropic.claude-opus-4-6-v1",
 	"claude-opus-4-5-thinking": "us.anthropic.claude-opus-4-5-20251101-v1:0",
@@ -181,7 +183,7 @@ var DefaultBedrockModelMapping = map[string]string{
 	// Claude Sonnet
 	// Sonnet 5.5 is available on bedrock-runtime through Global inference only.
 	"claude-sonnet-5-5":          "global.anthropic.claude-sonnet-5-5",
-	"claude-sonnet-5":            "us.anthropic.claude-sonnet-5-v1",
+	"claude-sonnet-5":            "us.anthropic.claude-sonnet-5",
 	"claude-sonnet-4-6-thinking": "us.anthropic.claude-sonnet-4-6",
 	"claude-sonnet-4-6":          "us.anthropic.claude-sonnet-4-6",
 	"claude-sonnet-4-5":          "us.anthropic.claude-sonnet-4-5-20250929-v1:0",

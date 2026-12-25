@@ -1344,7 +1344,7 @@ export default {
       bedrockRegion: 'AWS Region',
       bedrockRegionHint: '例如 us-east-1, us-west-2, eu-west-1',
       bedrockForceGlobal: '强制使用 Global 跨区域推理',
-      bedrockForceGlobalHint: '启用后模型 ID 使用 global. 前缀（如 global.anthropic.claude-...），请求可路由到全球任意支持的区域，获得更高可用性',
+      bedrockForceGlobalHint: '允许 AWS 在全球任意区域处理请求，可用性更高，且无需支付区域路由 10% 的加价，但数据可能离开所选区域。在 AWS 未为 Claude 提供区域路由的区域（如新加坡、首尔、圣保罗）必须启用。',
       bedrockAccessKeyIdRequired: '请输入 AWS Access Key ID',
       bedrockSecretAccessKeyRequired: '请输入 AWS Secret Access Key',
       bedrockRegionRequired: '请选择 AWS Region',
