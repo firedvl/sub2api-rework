@@ -3,6 +3,8 @@
 #
 # Copy this file to /etc/sub2api/config.yaml and modify as needed
 # 复制此文件到 /etc/sub2api/config.yaml 并根据需要修改
+# With Docker Compose, use data/config.yaml. Settings in .env win over this file.
+# 使用 Docker Compose 时请放到 data/config.yaml；.env 中的设置优先于本文件。
 #
 # Documentation / 文档: https://github.com/Wei-Shaw/sub2api
 
@@ -53,9 +55,9 @@ server:
   # HTTP/2 Cleartext (h2c) configuration
   # HTTP/2 Cleartext (h2c) 配置
   h2c:
-    # Enable HTTP/2 Cleartext for client connections
-    # 启用 HTTP/2 Cleartext 客户端连接
-    enabled: true
+    # Accept HTTP/2 without TLS. Only needed when your proxy is set to use h2c.
+    # 接受不带 TLS 的 HTTP/2。仅当反向代理配置为使用 h2c 时需要。
+    enabled: false
     # Max concurrent streams per connection
     # 每个连接的最大并发流数量
     max_concurrent_streams: 50
@@ -99,6 +101,11 @@ webauthn:
 # - simple: Hides SaaS features and skips billing/balance checks
 # - simple: 隐藏 SaaS 功能，跳过计费和余额校验
 run_mode: "standard"
+
+# Decides when a new day starts in usage statistics and quotas.
+# The TZ environment variable wins over this setting.
+# 决定用量统计与配额的每日起点；TZ 环境变量优先于此设置。
+timezone: "Asia/Shanghai"
 
 # Enforce API-key 5h/1d/7d spending windows in simple mode; other billing stays disabled.
 simple_mode_key_rate_limit_enabled: false
@@ -153,6 +160,7 @@ security:
       - "api.moonshot.cn"
       - "open.bigmodel.cn"
       - "api.minimaxi.com"
+      - "api.minimax.io"
       - "opencode.ai"
       - "generativelanguage.googleapis.com"
       - "cloudcode-pa.googleapis.com"
@@ -239,9 +247,9 @@ gateway:
   # Pure-text endpoint body limit (embeddings and alpha/search), default 32 MiB.
   # 纯文本端点请求体上限（embeddings、alpha/search），默认 32 MiB。
   text_max_body_size: 33554432
-  # Max bytes to read for non-stream upstream responses (default: 8MB)
-  # 非流式上游响应体读取上限（默认 8MB）
-  upstream_response_read_max_bytes: 8388608
+  # Max bytes to read for non-stream upstream responses (default: 128MB, enough for images)
+  # 非流式上游响应体读取上限（默认 128MB，可容纳图片响应）
+  upstream_response_read_max_bytes: 134217728
   # Max bytes to read for upstream model-list responses (default: 8MB)
   # 上游模型列表响应体读取上限（默认 8MB）
   models_list_read_max_bytes: 8388608
@@ -515,9 +523,9 @@ gateway:
     # Max image requests waiting in this process when overflow_mode=wait, 0=unlimited
     # wait 模式当前进程允许排队等待的图片请求数，0=不限制
     max_waiting_requests: 100
-  # SSE max line size in bytes (default: 40MB)
-  # SSE 单行最大字节数（默认 40MB）
-  max_line_size: 41943040
+  # SSE max line size in bytes (default: 500MB)
+  # SSE 单行最大字节数（默认 500MB）
+  max_line_size: 524288000
   # Log upstream error response body summary (safe/truncated; does not log request content)
   # 记录上游错误响应体摘要（安全/截断；不记录请求内容）
   log_upstream_error_body: true
@@ -999,7 +1007,7 @@ oidc_connect:
   frontend_redirect_url: "/auth/oidc/callback"
   token_auth_method: "client_secret_post" # client_secret_post | client_secret_basic | none
   # 注意：当 token_auth_method=none（public client）时，必须启用 PKCE
-  use_pkce: false
+  use_pkce: true
   # 开启后强制校验 id_token 的签名和 claims（推荐）
   validate_id_token: true
   allowed_signing_algs: "RS256,ES256,PS256"
@@ -1075,10 +1083,10 @@ plugins:
 pricing:
   # URL to fetch model pricing data (default: model-price-repo main branch)
   # 获取模型定价数据的 URL（默认：model-price-repo main 分支）
-  remote_url: "https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/refs/heads/main//model_prices_and_context_window.json"
+  remote_url: "https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/main/model_prices_and_context_window.json"
   # Hash verification URL (optional)
   # 哈希校验 URL（可选）
-  hash_url: "https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/refs/heads/main//model_prices_and_context_window.sha256"
+  hash_url: "https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/main/model_prices_and_context_window.sha256"
   # Local data directory for caching
   # 本地数据缓存目录
   data_dir: "./data"
@@ -1202,42 +1210,21 @@ gemini:
     # Optional scopes (space-separated). Leave empty to auto-select based on oauth_type.
     # 可选的权限范围（空格分隔）。留空则根据 oauth_type 自动选择。
     scopes: ""
-  quota:
-    # Optional: local quota simulation for Gemini Code Assist (local billing).
-    # 可选：Gemini Code Assist 本地配额模拟（本地计费）。
-    # These values are used for UI progress + precheck scheduling, not official Google quotas.
-    # 这些值用于 UI 进度显示和预检调度，并非 Google 官方配额。
-    tiers:
-      LEGACY:
-        # Pro model requests per day
-        # Pro 模型每日请求数
-        pro_rpd: 50
-        # Flash model requests per day
-        # Flash 模型每日请求数
-        flash_rpd: 1500
-        # Cooldown time (minutes) after hitting quota
-        # 达到配额后的冷却时间（分钟）
-        cooldown_minutes: 30
-      PRO:
-        # Pro model requests per day
-        # Pro 模型每日请求数
-        pro_rpd: 1500
-        # Flash model requests per day
-        # Flash 模型每日请求数
-        flash_rpd: 4000
-        # Cooldown time (minutes) after hitting quota
-        # 达到配额后的冷却时间（分钟）
-        cooldown_minutes: 5
-      ULTRA:
-        # Pro model requests per day
-        # Pro 模型每日请求数
-        pro_rpd: 2000
-        # Flash model requests per day (0 = unlimited)
-        # Flash 模型每日请求数（0 = 无限制）
-        flash_rpd: 0
-        # Cooldown time (minutes) after hitting quota
-        # 达到配额后的冷却时间（分钟）
-        cooldown_minutes: 5
+  # Optional: local quota simulation for Gemini Code Assist (local billing).
+  # 可选：Gemini Code Assist 本地配额模拟（本地计费）。
+  # These values are used for UI progress + precheck scheduling, not official Google quotas.
+  # 这些值用于 UI 进度显示和预检调度，并非 Google 官方配额。
+  # Code Assist tiers count Pro and Flash requests together, so pro_rpd is the
+  # limit for both. These are the built-in values:
+  # Code Assist 等级对 Pro 与 Flash 合并计数，pro_rpd 即两者的总上限。以下为内置值：
+  # quota:
+  #   tiers:
+  #     gcp_standard:
+  #       pro_rpd: 1500
+  #       cooldown_minutes: 5
+  #     gcp_enterprise:
+  #       pro_rpd: 2000
+  #       cooldown_minutes: 5
 
 # =============================================================================
 # Update Configuration (在线更新配置)

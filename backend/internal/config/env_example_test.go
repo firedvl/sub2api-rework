@@ -48,6 +48,32 @@ func TestEnvExampleKeepsTheDefaults(t *testing.T) {
 	require.Equal(t, defaults, sample)
 }
 
+// Operators copy config.example.yaml and edit a few lines, so every other line
+// takes effect as written.
+func TestConfigExampleKeepsTheDefaults(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("CONFIG_FILE", "")
+	defaults := loadFlatConfig(t)
+	t.Setenv("CONFIG_FILE", filepath.Join("..", "..", "..", "deploy", "config.example.yaml"))
+	sample := loadFlatConfig(t)
+
+	intentional := map[string]string{
+		"Database.Password":                     "a placeholder to replace",
+		"LinuxDo.UsePKCE":                       "safer than the default",
+		"OIDC.UsePKCEExplicit":                  "records that the file sets the value",
+		"OIDC.ValidateIDTokenExplicit":          "records that the file sets the value",
+		"Security.TrustForwardedIPForAPIKeyACL": "safer than the default, which exists for old installs",
+		"Server.TrustedProxies":                 "a proxy on the same machine",
+		"Totp.EncryptionKey":                    "random on every load while empty",
+	}
+	for name, reason := range intentional {
+		require.NotEqual(t, defaults[name], sample[name], "%s no longer differs (%s)", name, reason)
+		delete(defaults, name)
+		delete(sample, name)
+	}
+	require.Equal(t, defaults, sample)
+}
+
 func loadFlatConfig(t *testing.T) map[string]string {
 	t.Helper()
 	viper.Reset()

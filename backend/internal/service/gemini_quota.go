@@ -1,10 +1,13 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -212,7 +215,8 @@ func (p *GeminiQuotaPolicy) ApplyOverrides(tiers map[string]config.GeminiTierQuo
 	if p == nil || len(tiers) == 0 {
 		return
 	}
-	for rawID, override := range tiers {
+	for _, rawID := range geminiTierOverrideOrder(tiers) {
+		override := tiers[rawID]
 		tierID := normalizeGeminiTierID(rawID)
 		if tierID == "" {
 			continue
@@ -246,11 +250,30 @@ func (p *GeminiQuotaPolicy) ApplyOverrides(tiers map[string]config.GeminiTierQuo
 	}
 }
 
+// geminiTierOverrideOrder sorts old tier names before current ones. Several names
+// can mean one tier, and the last override applied wins.
+func geminiTierOverrideOrder[T any](overrides map[string]T) []string {
+	rank := func(rawID string) int {
+		if normalizeGeminiTierID(rawID) == strings.ToLower(strings.TrimSpace(rawID)) {
+			return 1
+		}
+		return 0
+	}
+	return slices.SortedFunc(maps.Keys(overrides), func(a, b string) int {
+		return cmp.Or(
+			cmp.Compare(rank(a), rank(b)),
+			strings.Compare(strings.ToLower(a), strings.ToLower(b)),
+			strings.Compare(a, b),
+		)
+	})
+}
+
 func (p *GeminiQuotaPolicy) ApplyQuotaRulesOverrides(rules map[string]geminiQuotaRuleOverride) {
 	if p == nil || len(rules) == 0 {
 		return
 	}
-	for rawID, override := range rules {
+	for _, rawID := range geminiTierOverrideOrder(rules) {
+		override := rules[rawID]
 		tierID := normalizeGeminiTierID(rawID)
 		if tierID == "" {
 			continue
