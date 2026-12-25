@@ -794,7 +794,7 @@ func TestNewFrontendServer(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, server)
 		assert.NotNil(t, server.distFS)
-		assert.NotNil(t, server.fileServer)
+		assert.NotNil(t, server.assets)
 		assert.NotNil(t, server.baseHTML)
 		assert.NotNil(t, server.cache)
 		assert.Equal(t, provider, server.settings)

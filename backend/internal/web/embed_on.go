@@ -37,7 +37,7 @@ type PublicSettingsProvider interface {
 // FrontendServer serves the embedded frontend with settings injection
 type FrontendServer struct {
 	distFS      fs.FS
-	fileServer  http.Handler
+	assets      *staticAssets
 	baseHTML    []byte
 	cache       *HTMLCache
 	settings    PublicSettingsProvider
@@ -68,7 +68,7 @@ func NewFrontendServer(settingsProvider PublicSettingsProvider) (*FrontendServer
 
 	return &FrontendServer{
 		distFS:      distFS,
-		fileServer:  http.FileServer(http.FS(distFS)),
+		assets:      newStaticAssets(distFS),
 		baseHTML:    baseHTML,
 		cache:       cache,
 		settings:    settingsProvider,
@@ -110,10 +110,7 @@ func (s *FrontendServer) Middleware() gin.HandlerFunc {
 			return
 		}
 
-		// Serve static files normally (hashed assets get long-lived cache headers)
-		applyStaticAssetCacheHeaders(c.Writer.Header(), cleanPath)
-		s.fileServer.ServeHTTP(c.Writer, c.Request)
-		c.Abort()
+		s.assets.serve(c, cleanPath)
 	}
 }
 
@@ -305,7 +302,7 @@ func ServeEmbeddedFrontend() gin.HandlerFunc {
 	if err != nil {
 		panic("failed to get dist subdirectory: " + err.Error())
 	}
-	fileServer := http.FileServer(http.FS(distFS))
+	assets := newStaticAssets(distFS)
 	overrideDir := filepath.Join("data", "public")
 
 	return func(c *gin.Context) {
@@ -328,9 +325,7 @@ func ServeEmbeddedFrontend() gin.HandlerFunc {
 				return
 			}
 			if cleanPath != "index.html" {
-				applyStaticAssetCacheHeaders(c.Writer.Header(), cleanPath)
-				fileServer.ServeHTTP(c.Writer, c.Request)
-				c.Abort()
+				assets.serve(c, cleanPath)
 				return
 			}
 		}

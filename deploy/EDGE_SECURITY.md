@@ -133,6 +133,9 @@ server {
 }
 ```
 
+The gateway already compresses the console's own files, so a proxy only needs to
+compress API responses.
+
 If Nginx gzip is enabled in the `http` block, keep `text/event-stream` out of
 `gzip_types` and do not use `gzip_types *` for Sub2API. The
 `proxy_buffering off` setting above prevents proxy buffering, but it does not
@@ -144,8 +147,7 @@ gzip_types text/plain text/css application/json application/javascript applicati
 ```
 
 If a shared global configuration cannot exclude SSE by content type, set
-`gzip off;` in the locations serving streaming API routes. This leaves gzip
-available for the web UI and static assets.
+`gzip off;` in the locations serving streaming API routes.
 
 Do not use an incoming `$http_x_forwarded_for` value unless Nginx real-IP
 processing is restricted to explicit trusted proxy CIDRs.
