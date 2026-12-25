@@ -24,7 +24,9 @@ const openAIRawStreamTruncatedUpstreamMessage = "Upstream Chat Completions strea
 // 三种终止信号任一出现即认为上游"讲完了"，只是尾巴可能丢失，不作截断处理：
 //
 //   - [DONE]        —— OpenAI CC 协议标准哨兵
-//   - usage chunk   —— include_usage 生效时的末尾用量帧（网关强制打开）
+//   - usage chunk   —— include_usage 生效时的末尾用量帧（网关强制打开）。
+//     Grok and some self-hosted servers send usage with every chunk, so it only
+//     counts when no output follows it.
 //   - finish_reason —— 生成正常结束（stop/length/tool_calls/...）
 //
 // 只认 [DONE] 会误伤那些跑完最后一帧就直接 EOF 的兼容上游；只认 usage 会误伤
@@ -48,8 +50,8 @@ func (t *openAIRawStreamTerminalState) ObserveDataLine(payload string) {
 		t.sawDone = true
 		return
 	}
-	if usage := gjson.Get(payload, "usage"); usage.Exists() && usage.IsObject() {
-		t.sawUsage = true
+	if t.sawUsage || gjson.Get(payload, "usage").IsObject() {
+		t.sawUsage = !chatChunkHasOutput(payload)
 	}
 	if t.sawFinishReason {
 		return
@@ -61,6 +63,23 @@ func (t *openAIRawStreamTerminalState) ObserveDataLine(payload string) {
 			return
 		}
 	}
+}
+
+// chatChunkHasOutput reports whether a chunk adds anything to the answer.
+func chatChunkHasOutput(payload string) bool {
+	found := false
+	gjson.Get(payload, "choices").ForEach(func(_, choice gjson.Result) bool {
+		choice.Get("delta").ForEach(func(key, value gjson.Result) bool {
+			switch value.Raw {
+			case "null", `""`, "[]", "{}":
+				return true
+			}
+			found = key.String() != "role"
+			return !found
+		})
+		return !found
+	})
+	return found
 }
 
 // Terminated 表示上游给出过终止信号。

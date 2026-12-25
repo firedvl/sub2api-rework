@@ -85,3 +85,38 @@ func TestFailedChatStreamKeepsItsUsage(t *testing.T) {
 		})
 	}
 }
+
+// Grok and some self-hosted servers report the usage so far in every chunk. Only
+// usage that comes after the last output shows that the answer is finished.
+func TestRunningUsageDoesNotFinishAnAnswer(t *testing.T) {
+	const usage = `"usage":{"prompt_tokens":3,"completion_tokens":4}`
+	const role = `{"choices":[{"index":0,"delta":{"role":"assistant","content":""}}],` + usage + `}`
+	const text = `{"choices":[{"index":0,"delta":{"content":"Half"},"finish_reason":null}],` + usage + `}`
+	const reasoning = `{"choices":[{"index":0,"delta":{"content":null,"reasoning_content":"Think"}}],` + usage + `}`
+	const toolCall = `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"a"}}]}}],` + usage + `}`
+	const finalUsage = `{"choices":[],` + usage + `}`
+	const finalUsageWithChoice = `{"choices":[{"index":0,"delta":{"role":"assistant","content":"","tool_calls":[]}}],` + usage + `}`
+
+	tests := []struct {
+		name     string
+		chunks   []string
+		finished bool
+	}{
+		{"text", []string{role, text, text}, false},
+		{"reasoning", []string{role, reasoning}, false},
+		{"tool call", []string{role, toolCall}, false},
+		{"text after a role chunk with usage", []string{role, `{"choices":[{"index":0,"delta":{"content":"Half"}}]}`}, false},
+		{"final usage without choices", []string{role, text, finalUsage}, true},
+		{"final usage with an empty choice", []string{role, text, finalUsageWithChoice}, true},
+		{"finish reason in the last text chunk", []string{role, `{"choices":[{"index":0,"delta":{"content":"."},"finish_reason":"stop"}],` + usage + `}`}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var state openAIRawStreamTerminalState
+			for _, chunk := range tt.chunks {
+				state.ObserveDataLine(chunk)
+			}
+			require.Equal(t, tt.finished, state.Terminated())
+		})
+	}
+}

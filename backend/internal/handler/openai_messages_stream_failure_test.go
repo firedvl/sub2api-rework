@@ -202,3 +202,20 @@ func TestFinishedChatStreamIsNotReportedAsBroken(t *testing.T) {
 		})
 	}
 }
+
+func TestCutOffChatStreamWithRunningUsageEndsWithAnError(t *testing.T) {
+	const withUsage = `data: {"id":"1","object":"chat.completion.chunk","model":"grok-4.6","choices":[{"index":0,"delta":{"role":"assistant","content":"Half an ans"}}],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}` + "\n\n"
+	requests := map[string]string{
+		"/v1/chat/completions": `{"model":"gpt-5.4","stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+		"/v1/messages":         messagesRequest(true),
+		"/v1/responses":        `{"model":"gpt-5.4","input":"hi","stream":true}`,
+	}
+	for path, request := range requests {
+		t.Run(path, func(t *testing.T) {
+			rec := serveOpenAI(t, path, request, chatOnlyAccount(), &cannedUpstream{status: http.StatusOK, contentType: "text/event-stream", body: strings.NewReader(withUsage)})
+
+			require.Contains(t, rec.Body.String(), "Half an ans")
+			require.Contains(t, rec.Body.String(), cutOff)
+		})
+	}
+}
