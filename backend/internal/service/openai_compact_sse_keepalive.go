@@ -64,6 +64,14 @@ func startOpenAISSEKeepalive(c *gin.Context, interval time.Duration) func() {
 		writer: originalWriter,
 		stop:   make(chan struct{}),
 	}
+	if value, ok := c.Get(openAICompactSSEKeepaliveKey); ok {
+		// The beats sent while another account was tried are still in this response.
+		if earlier, valid := value.(*openAICompactSSEKeepalive); valid && earlier != nil {
+			earlier.mu.Lock()
+			k.bytes, k.started = earlier.bytes, earlier.started
+			earlier.mu.Unlock()
+		}
+	}
 	c.Set(openAICompactSSEKeepaliveKey, k)
 	wrappedWriter := &openAICompactKeepaliveWriter{ResponseWriter: originalWriter, k: k}
 	c.Writer = wrappedWriter

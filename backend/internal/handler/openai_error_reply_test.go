@@ -68,11 +68,18 @@ func serveOpenAI(t *testing.T, path, body string, account service.Account, upstr
 
 func serveOpenAIWithOps(t *testing.T, path, body string, account service.Account, upstream *cannedUpstream, ops *service.OpsService, configure ...func(*OpenAIGatewayHandler)) *httptest.ResponseRecorder {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
+	return serveOpenAIAccounts(t, path, body, []service.Account{account}, upstream, ops, configure...)
+}
 
-	handler := newOpenAIResponsesTestHandlerForAccounts(t, upstream, []service.Account{account})
+func serveOpenAIAccounts(t *testing.T, path, body string, accounts []service.Account, upstream service.HTTPUpstream, ops *service.OpsService, configure ...func(*OpenAIGatewayHandler)) *httptest.ResponseRecorder {
+	t.Helper()
+	if gin.Mode() != gin.TestMode { // parallel tests share it
+		gin.SetMode(gin.TestMode)
+	}
+
+	handler := newOpenAIResponsesTestHandlerForAccounts(t, upstream, accounts)
 	handler.cfg.Gateway.UpstreamResponseReadMaxBytes = 4096
-	handler.maxAccountSwitches = 0
+	handler.maxAccountSwitches = len(accounts) - 1
 	free := func(context.Context, int64, int, string) (bool, error) { return true, nil }
 	handler.concurrencyHelper = NewConcurrencyHelper(service.NewConcurrencyService(&concurrencyCacheMock{
 		acquireUserSlotFn: free, acquireAccountSlotFn: free,
@@ -86,7 +93,7 @@ func serveOpenAIWithOps(t *testing.T, path, body string, account service.Account
 	router.Use(OpsErrorLoggerMiddleware(ops), func(c *gin.Context) {
 		c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
 			ID: 99, GroupID: &groupID, User: &service.User{ID: 100},
-			Group: &service.Group{ID: groupID, Platform: account.Platform, AllowMessagesDispatch: true},
+			Group: &service.Group{ID: groupID, Platform: accounts[0].Platform, AllowMessagesDispatch: true},
 		})
 		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 100, Concurrency: 1})
 	})

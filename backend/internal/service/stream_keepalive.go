@@ -32,6 +32,22 @@ func keepStreamAlive(c *gin.Context, cfg *config.Config, frame string) (stop fun
 	return startStreamKeepalive(c, time.Duration(cfg.Gateway.StreamKeepaliveInterval)*time.Second, frame)
 }
 
+// keepStreamAliveFromStart also covers the time before the first event, for providers
+// that queue a request and answers that are held back. Its first frame commits the reply
+// as an event stream, so a later error must be an event. The early frames do not count
+// as output, see OpenAICompactKeepaliveAdjustedWrittenSize.
+func keepStreamAliveFromStart(c *gin.Context, cfg *config.Config, frame string) (stop func()) {
+	if cfg == nil {
+		return func() {}
+	}
+	stopEarly := startOpenAISSEKeepalive(c, time.Duration(cfg.Gateway.StreamKeepaliveInterval)*time.Second)
+	stopLater := keepStreamAlive(c, cfg, frame)
+	return func() {
+		stopLater()
+		stopEarly()
+	}
+}
+
 func startStreamKeepalive(c *gin.Context, interval time.Duration, frame string) (stop func()) {
 	w := &streamKeepaliveWriter{ResponseWriter: c.Writer, interval: interval, frame: frame}
 	c.Writer = w

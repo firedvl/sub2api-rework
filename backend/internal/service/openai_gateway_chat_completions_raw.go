@@ -313,7 +313,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	requestID := resp.Header.Get("x-request-id")
-	defer keepStreamAlive(c, s.cfg, sseKeepaliveComment)()
+	defer keepStreamAliveFromStart(c, s.cfg, sseKeepaliveComment)()
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
 	scanner := s.newUpstreamSSEScanner(resp.Body)
 
