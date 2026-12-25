@@ -3678,6 +3678,13 @@ func (h *OpenAIGatewayHandler) ensureOpenAIStreamReadErrorResponse(c *gin.Contex
 	return true
 }
 
+// jsonErrorReplySent reports whether a complete JSON error already went out. An
+// event appended to it would make it unreadable.
+func jsonErrorReplySent(c *gin.Context) bool {
+	return c.Writer.Written() && c.Writer.Status() >= http.StatusBadRequest &&
+		strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "application/json")
+}
+
 // ensureForwardErrorResponse 在 Forward 返回错误但尚未写响应时补写统一错误响应。
 func (h *OpenAIGatewayHandler) ensureForwardErrorResponse(c *gin.Context, streamStarted bool) bool {
 	if c == nil || c.Writer == nil {
@@ -3706,6 +3713,9 @@ func (h *OpenAIGatewayHandler) ensureForwardErrorResponse(c *gin.Context, stream
 	// semantic SSE event. In that case the Responses stream still needs its
 	// protocol-correct terminal response.failed event.
 	if (service.IsResponseCommitted(c) && (!compactKeepaliveCommitted || compactKeepaliveHasMeaningfulOutput)) || (!compactKeepaliveCommitted && imageKeepaliveResponseWritten) {
+		return false
+	}
+	if jsonErrorReplySent(c) {
 		return false
 	}
 	if c.Writer.Written() && !imageKeepalivePaddingOnly {
