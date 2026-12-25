@@ -86,6 +86,7 @@ func TestStreamsStayAliveBeforeTheFirstWord(t *testing.T) {
 		{"chat, chat-only provider", "/v1/chat/completions", longChat, chatOnlyAccount, chatStart, "", chatNo, chatAnswer, `"role":"assistant"`, true},
 		{"codex, passthrough", "/v1/responses", `{"model":"gpt-5.4","stream":true,"input":"hi"}`, passthroughAccount, responsesStart, responsesFail, responsesNo, responsesAnswer, "response.created", true},
 		{"codex, chat-only provider", "/v1/responses", `{"model":"gpt-5.4","stream":true,"input":"hi"}`, chatOnlyAccount, chatWaits, chatFail, chatNo, chatAnswer, "event: response.created", false},
+		{"claude", "/v1/messages", `{"model":"gpt-5.4","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, responsesAPIAccount, responsesStart, responsesFail, responsesNo, responsesAnswer, "event: message_start", true},
 		{"claude, chat-only provider", "/v1/messages", `{"model":"gpt-5.4","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, chatOnlyAccount, chatWaits, chatFail, chatNo, chatAnswer, "event: message_start", false},
 	}
 	for _, route := range routes {
@@ -127,7 +128,7 @@ func TestStreamsStayAliveBeforeTheFirstWord(t *testing.T) {
 					func(h *OpenAIGatewayHandler) { h.cfg.Gateway.StreamKeepaliveInterval = 1 })
 
 				stream := rec.Body.String()
-				require.True(t, strings.HasPrefix(stream, ":"), "the client heard nothing before the first word:\n%s", stream)
+				require.Regexp(t, "^(:|event: ping)", stream, "the client heard nothing before the first word")
 				require.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
 				seen, reported := readAsSDK(t, route.path, stream)
 				if tt.want == "" {
