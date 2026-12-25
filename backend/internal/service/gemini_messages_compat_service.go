@@ -2130,9 +2130,9 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	openBlockType := ""
 	seenText := ""
 	openToolIndex := -1
-	openToolID := ""
 	openToolName := ""
 	seenToolJSON := ""
+	var sentToolCalls []geminiStreamToolCall
 
 	reader := bufio.NewReader(resp.Body)
 	for {
@@ -2176,6 +2176,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 		}
 
 		parts := extractGeminiParts(geminiResp)
+		repeatedToolCalls := repeatedGeminiToolCalls(sentToolCalls, parts)
 		for _, part := range parts {
 			if text, ok := part["text"].(string); ok && text != "" {
 				// Close an open tool_use block before starting text, mirroring
@@ -2236,11 +2237,10 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 				continue
 			}
 
-			if fc, ok := part["functionCall"].(map[string]any); ok && fc != nil {
-				name, _ := fc["name"].(string)
-				args := fc["args"]
-				if strings.TrimSpace(name) == "" {
-					name = "tool"
+			if call, ok := parseGeminiStreamToolCall(part); ok {
+				if repeatedToolCalls > 0 {
+					repeatedToolCalls--
+					continue
 				}
 
 				// Close any open text block before tool_use.
@@ -2253,8 +2253,9 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					openBlockType = ""
 				}
 
-				// If we receive streamed tool args in pieces, keep a single tool block open and emit deltas.
-				if openToolIndex >= 0 && openToolName != name {
+				// Only arguments sent as text continue an open tool block. Any other part
+				// is a call of its own, even for the same function.
+				if openToolIndex >= 0 && (openToolName != call.name || !call.partial) {
 					writeSSE(c.Writer, "content_block_stop", map[string]any{
 						"type":  "content_block_stop",
 						"index": openToolIndex,
@@ -2265,9 +2266,8 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 				}
 
 				if openToolIndex < 0 {
-					openToolID = "toolu_" + randomHex(8)
 					openToolIndex = nextBlockIndex
-					openToolName = name
+					openToolName = call.name
 					nextBlockIndex++
 					sawToolUse = true
 
@@ -2276,28 +2276,18 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 						"index": openToolIndex,
 						"content_block": map[string]any{
 							"type":  "tool_use",
-							"id":    openToolID,
-							"name":  name,
+							"id":    "toolu_" + randomHex(8),
+							"name":  call.name,
 							"input": map[string]any{},
 						},
 					})
 				}
 
-				argsJSONText := "{}"
-				switch v := args.(type) {
-				case nil:
-					// keep default "{}"
-				case string:
-					if strings.TrimSpace(v) != "" {
-						argsJSONText = v
-					}
-				default:
-					if b, err := json.Marshal(args); err == nil && len(b) > 0 {
-						argsJSONText = string(b)
-					}
+				if !call.partial {
+					sentToolCalls = append(sentToolCalls, call)
 				}
 
-				delta, newSeen := computeGeminiTextDelta(seenToolJSON, argsJSONText)
+				delta, newSeen := computeGeminiTextDelta(seenToolJSON, call.argsJSON)
 				seenToolJSON = newSeen
 				if delta != "" {
 					writeSSE(c.Writer, "content_block_delta", map[string]any{

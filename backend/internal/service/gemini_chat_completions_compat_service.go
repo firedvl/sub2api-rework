@@ -574,6 +574,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 	openToolIndex := -1
 	openToolName := ""
 	seenToolJSON := ""
+	var sentToolCalls []geminiStreamToolCall
 
 	closeOpenBlock := func() bool {
 		if openBlockIndex < 0 {
@@ -624,7 +625,9 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 							usage = *u
 						}
 
-						for _, part := range extractGeminiParts(geminiResp) {
+						parts := extractGeminiParts(geminiResp)
+						repeatedToolCalls := repeatedGeminiToolCalls(sentToolCalls, parts)
+						for _, part := range parts {
 							if text, ok := part["text"].(string); ok && text != "" {
 								if openToolIndex >= 0 {
 									if closeOpenTool() {
@@ -667,15 +670,17 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 								continue
 							}
 
-							if fc, ok := part["functionCall"].(map[string]any); ok && fc != nil {
-								name, _ := fc["name"].(string)
-								if strings.TrimSpace(name) == "" {
-									name = "tool"
+							if call, ok := parseGeminiStreamToolCall(part); ok {
+								if repeatedToolCalls > 0 {
+									repeatedToolCalls--
+									continue
 								}
 								if closeOpenBlock() {
 									return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 								}
-								if openToolIndex >= 0 && openToolName != name {
+								// Only arguments sent as text continue an open tool block. Any other
+								// part is a call of its own, even for the same function.
+								if openToolIndex >= 0 && (openToolName != call.name || !call.partial) {
 									if closeOpenTool() {
 										return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 									}
@@ -684,7 +689,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 									idx := nextBlockIndex
 									nextBlockIndex++
 									openToolIndex = idx
-									openToolName = name
+									openToolName = call.name
 									sawToolUse = true
 									if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
 										Type:  "content_block_start",
@@ -692,7 +697,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 										ContentBlock: &apicompat.AnthropicContentBlock{
 											Type:  "tool_use",
 											ID:    "toolu_" + randomHex(8),
-											Name:  name,
+											Name:  call.name,
 											Input: json.RawMessage(`{}`),
 										},
 									}) {
@@ -700,19 +705,10 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 									}
 								}
 
-								argsJSONText := "{}"
-								switch v := fc["args"].(type) {
-								case nil:
-								case string:
-									if strings.TrimSpace(v) != "" {
-										argsJSONText = v
-									}
-								default:
-									if b, err := json.Marshal(v); err == nil && len(b) > 0 {
-										argsJSONText = string(b)
-									}
+								if !call.partial {
+									sentToolCalls = append(sentToolCalls, call)
 								}
-								delta, newSeen := computeGeminiTextDelta(seenToolJSON, argsJSONText)
+								delta, newSeen := computeGeminiTextDelta(seenToolJSON, call.argsJSON)
 								seenToolJSON = newSeen
 								if delta != "" {
 									if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
