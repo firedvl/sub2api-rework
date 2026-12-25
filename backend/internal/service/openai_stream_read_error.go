@@ -44,6 +44,12 @@ func newOpenAIUpstreamStreamReadError(err error) error {
 	}
 }
 
+// newOpenAIMissingTerminalEventError reports an event stream that ended cleanly
+// but without its final event.
+func newOpenAIMissingTerminalEventError() error {
+	return newOpenAIUpstreamStreamReadError(fmt.Errorf("missing terminal event: %w", ErrOpenAIUpstreamStreamTruncated))
+}
+
 // shouldClassifyOpenAIUpstreamStreamReadError excludes cancellation and
 // response-size enforcement from upstream retry.
 func shouldClassifyOpenAIUpstreamStreamReadError(err error, contexts ...context.Context) bool {

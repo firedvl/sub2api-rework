@@ -1534,7 +1534,10 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					return
 				}
 				h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, currentRoutingModel, false, result), false, nil, err)
-				wroteFallback := h.ensureAnthropicErrorResponse(c, streamStarted)
+				wroteFallback := false
+				if !openAIForwardErrorAlreadyCommunicated(c, writerSizeBeforeForward, err) {
+					wroteFallback = h.ensureAnthropicErrorResponse(c, err, streamStarted)
+				}
 				reqLog.Warn("openai_messages.forward_failed",
 					zap.Int64("account_id", account.ID),
 					zap.Bool("fallback_error_response_written", wroteFallback),
@@ -1636,12 +1639,18 @@ func (h *OpenAIGatewayHandler) handleAnthropicFailoverExhausted(c *gin.Context, 
 	h.anthropicStreamingAwareError(c, status, errType, errMsg, streamStarted)
 }
 
-// ensureAnthropicErrorResponse writes a fallback Anthropic error if no response was written.
-func (h *OpenAIGatewayHandler) ensureAnthropicErrorResponse(c *gin.Context, streamStarted bool) bool {
-	if c == nil || c.Writer == nil || c.Writer.Written() {
+// ensureAnthropicErrorResponse reports a failed request unless the service already
+// sent an error. A stream that broke off needs an error event: without one, a client
+// only sees the connection close.
+func (h *OpenAIGatewayHandler) ensureAnthropicErrorResponse(c *gin.Context, err error, streamStarted bool) bool {
+	if c == nil || c.Writer == nil || service.IsResponseCommitted(c) || jsonErrorReplySent(c) || failoverClientGone(c) {
 		return false
 	}
-	h.anthropicStreamingAwareError(c, http.StatusBadGateway, "api_error", "Upstream request failed", streamStarted)
+	message := "Upstream request failed"
+	if _, details, ok := service.OpenAIUpstreamStreamReadErrorDetails(err); ok {
+		message = details
+	}
+	h.anthropicStreamingAwareError(c, http.StatusBadGateway, "api_error", message, streamStarted || c.Writer.Written())
 	return true
 }
 
