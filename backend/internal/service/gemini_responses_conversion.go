@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 )
 
 // Gemini signatures are opaque provider data, not gateway credentials. Carry the
@@ -297,7 +298,7 @@ func responsesToNativeGemini(body []byte) ([]byte, *apicompat.ResponsesRequest, 
 			if decodeOpenAIJSONUseNumber(tool.Parameters, &schema) != nil || schema["type"] != "object" {
 				return nil, nil, fmt.Errorf("function parameters must be an object schema")
 			}
-			declaration["parametersJsonSchema"] = schema
+			declaration["parametersJsonSchema"] = gemini.ToolParameters(schema)
 		}
 		declarations = append(declarations, declaration)
 	}

@@ -505,11 +505,15 @@ func cleanGeminiRequest(body []byte) ([]byte, error) {
 					continue
 				}
 
-				if params, ok := funcMap["parameters"].(map[string]any); ok {
-					antigravity.DeepCleanUndefined(params)
-					cleaned := antigravity.CleanJSONSchema(params)
-					funcMap["parameters"] = cleaned
-					modified = true
+				// Gemini clients send JSON Schema in a field of its own. Antigravity
+				// reads only "parameters".
+				for _, field := range []string{"parametersJsonSchema", "parameters_json_schema", "parameters"} {
+					if params, ok := funcMap[field].(map[string]any); ok {
+						antigravity.DeepCleanUndefined(params)
+						delete(funcMap, field)
+						funcMap["parameters"] = antigravity.CleanJSONSchema(params)
+						modified = true
+					}
 				}
 			}
 		}

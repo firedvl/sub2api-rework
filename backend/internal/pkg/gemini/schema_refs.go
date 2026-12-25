@@ -13,6 +13,9 @@ const (
 	recursiveSchemaNodes = 2000
 	// maxSchemaNodes stops definitions that name each other over and over.
 	maxSchemaNodes = 20000
+	// maxSchemaLevel is how deep a schema may stand. Google refuses more than 32
+	// objects and lists inside each other, and a schema may hold lists of words.
+	maxSchemaLevel = 31
 )
 
 // ResolveSchemaRefs returns a copy of a tool's JSON Schema in which every $ref is
@@ -22,8 +25,13 @@ const (
 // written out up to three levels deep. The last level has no field that leads deeper,
 // so the model still gets a complete description of everything it may send.
 func ResolveSchemaRefs(schema map[string]any) map[string]any {
+	return resolveSchema(schema, func(map[string]any) {})
+}
+
+// resolveSchema calls finish for every schema inside, after its references are gone.
+func resolveSchema(schema map[string]any, finish func(map[string]any)) map[string]any {
 	for levels := 3; ; levels-- {
-		r := refResolver{root: schema, levels: levels, left: recursiveSchemaNodes, open: map[string]int{}}
+		r := refResolver{root: schema, finish: finish, levels: levels, left: recursiveSchemaNodes, open: map[string]int{}}
 		if levels == 1 {
 			r.left = maxSchemaNodes
 		}
@@ -35,10 +43,12 @@ func ResolveSchemaRefs(schema map[string]any) map[string]any {
 
 type refResolver struct {
 	root   map[string]any
+	finish func(map[string]any)
 	levels int            // how often a type may contain itself
 	left   int            // nodes that references may still add
 	open   map[string]int // references that are being written out
 	depth  int            // how many of them
+	level  int            // objects and lists around the current schema
 }
 
 // schema returns false if the node cannot be written out without going too deep.
@@ -69,6 +79,11 @@ func (r *refResolver) schema(node map[string]any) (map[string]any, bool) {
 		}
 	}
 
+	r.level++
+	defer func() { r.level-- }()
+	if r.level > maxSchemaLevel {
+		return nil, false
+	}
 	out := make(map[string]any, len(node))
 	for key, value := range node {
 		ok := true
@@ -79,6 +94,16 @@ func (r *refResolver) schema(node map[string]any) (map[string]any, bool) {
 			value, ok = r.properties(value, node["required"])
 		case "items", "prefixItems", "anyOf", "oneOf", "allOf":
 			value, ok = r.schemas(value)
+		case "additionalProperties", "patternProperties", "propertyNames", "additionalItems", "contains",
+			"not", "if", "then", "else", "dependentSchemas", "unevaluatedItems", "unevaluatedProperties":
+			if key == "patternProperties" || key == "dependentSchemas" {
+				value, ok = r.properties(value, nil)
+			} else {
+				value, ok = r.schemas(value)
+			}
+			if !ok {
+				continue // without the rule, everything is allowed
+			}
 		default:
 			value = r.copy(value)
 		}
@@ -95,6 +120,7 @@ func (r *refResolver) schema(node map[string]any) (map[string]any, bool) {
 			})
 		}
 	}
+	r.finish(out)
 	return out, true
 }
 
@@ -104,6 +130,8 @@ func (r *refResolver) schemas(value any) (any, bool) {
 	case map[string]any:
 		return r.schema(v)
 	case []any:
+		r.level++
+		defer func() { r.level-- }()
 		out := make([]any, 0, len(v))
 		for _, entry := range v {
 			if resolved, ok := r.schemas(entry); ok {
@@ -121,6 +149,8 @@ func (r *refResolver) properties(value, required any) (any, bool) {
 	if !ok {
 		return value, true
 	}
+	r.level++
+	defer func() { r.level-- }()
 	names, _ := required.([]any)
 	out := make(map[string]any, len(properties))
 	for name, property := range properties {
