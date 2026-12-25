@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -25,6 +26,19 @@ func resolveSMTPUseTLS(requested *bool, savedConfig *service.SMTPConfig) bool {
 		return *requested
 	}
 	return savedConfig != nil && savedConfig.UseTLS
+}
+
+// resolveSMTPPassword uses the saved password only for the saved host. Any other
+// server named in the request would receive it with the login.
+func resolveSMTPPassword(requested, host string, savedConfig *service.SMTPConfig) (string, error) {
+	password := strings.TrimSpace(requested)
+	if password != "" || savedConfig == nil || savedConfig.Password == "" {
+		return password, nil
+	}
+	if !strings.EqualFold(host, savedConfig.Host) {
+		return "", infraerrors.BadRequest("SMTP_PASSWORD_REQUIRED", "The saved SMTP password is only used for the saved SMTP host. Enter the password to test another host.")
+	}
+	return savedConfig.Password, nil
 }
 
 // TestSMTPConnection 测试SMTP连接
@@ -57,12 +71,13 @@ func (h *SettingHandler) TestSMTPConnection(c *gin.Context) {
 	if req.SMTPUsername == "" && savedConfig != nil {
 		req.SMTPUsername = savedConfig.Username
 	}
-	password := strings.TrimSpace(req.SMTPPassword)
-	if password == "" && savedConfig != nil {
-		password = savedConfig.Password
-	}
 	if req.SMTPHost == "" {
 		response.BadRequest(c, "SMTP host is required")
+		return
+	}
+	password, err := resolveSMTPPassword(req.SMTPPassword, req.SMTPHost, savedConfig)
+	if err != nil {
+		response.ErrorFrom(c, err)
 		return
 	}
 
@@ -74,7 +89,7 @@ func (h *SettingHandler) TestSMTPConnection(c *gin.Context) {
 		UseTLS:   resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig),
 	}
 
-	err := h.emailService.TestSMTPConnectionWithConfig(config)
+	err = h.emailService.TestSMTPConnectionWithConfig(config)
 	if err != nil {
 		response.BadRequest(c, "SMTP connection test failed: "+err.Error())
 		return
@@ -127,10 +142,6 @@ func (h *SettingHandler) SendTestEmail(c *gin.Context) {
 	if req.SMTPUsername == "" && savedConfig != nil {
 		req.SMTPUsername = savedConfig.Username
 	}
-	password := strings.TrimSpace(req.SMTPPassword)
-	if password == "" && savedConfig != nil {
-		password = savedConfig.Password
-	}
 	if req.SMTPFrom == "" && savedConfig != nil {
 		req.SMTPFrom = savedConfig.From
 	}
@@ -139,6 +150,11 @@ func (h *SettingHandler) SendTestEmail(c *gin.Context) {
 	}
 	if req.SMTPHost == "" {
 		response.BadRequest(c, "SMTP host is required")
+		return
+	}
+	password, err := resolveSMTPPassword(req.SMTPPassword, req.SMTPHost, savedConfig)
+	if err != nil {
+		response.ErrorFrom(c, err)
 		return
 	}
 

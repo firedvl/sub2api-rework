@@ -751,8 +751,12 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 		keys = cfg.apiKeys()
 		configured = true
 	}
-	if strings.TrimSpace(input.BaseURL) != "" {
-		cfg.BaseURL = input.BaseURL
+	if baseURL := strings.TrimRight(strings.TrimSpace(input.BaseURL), "/"); baseURL != "" {
+		// Any other address named in the request would receive the saved keys.
+		if configured && len(keys) > 0 && baseURL != cfg.BaseURL {
+			return nil, infraerrors.BadRequest("CONTENT_MODERATION_API_KEY_REQUIRED", "The saved API keys are only used for the saved Base URL. Save the new Base URL first, or enter a key to test it.")
+		}
+		cfg.BaseURL = baseURL
 	}
 	if strings.TrimSpace(input.Model) != "" {
 		cfg.Model = input.Model
