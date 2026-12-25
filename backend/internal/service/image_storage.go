@@ -8,9 +8,14 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -54,7 +59,70 @@ func NewImageResultUploader(storage ImageStorage, prefix string, maxDownloadByte
 }
 
 func defaultImageDownloadHTTPClient() *http.Client {
-	return &http.Client{Timeout: 60 * time.Second}
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		// Runs after the name was looked up, once for every address.
+		Control: func(_, address string, _ syscall.RawConn) error {
+			addrPort, err := netip.ParseAddrPort(address)
+			if err != nil {
+				return err
+			}
+			if isRefusedImageAddress(addrPort.Addr()) {
+				return errImageAddressRefused
+			}
+			return nil
+		},
+	}
+	return &http.Client{
+		Timeout: 60 * time.Second,
+		Transport: &imageDownloadTransport{
+			proxy: http.ProxyFromEnvironment,
+			direct: &http.Transport{
+				DialContext:         dialer.DialContext,
+				ForceAttemptHTTP2:   true,
+				MaxIdleConns:        10,
+				IdleConnTimeout:     90 * time.Second,
+				TLSHandshakeTimeout: 10 * time.Second,
+			},
+			proxied: http.DefaultTransport,
+		},
+	}
+}
+
+var errImageAddressRefused = errors.New("image address belongs to this machine or to a cloud metadata service")
+
+// imageDownloadTransport downloads pictures from addresses that a provider named in
+// its reply. Every hop of a redirect passes through it.
+type imageDownloadTransport struct {
+	proxy   func(*http.Request) (*url.URL, error)
+	direct  http.RoundTripper
+	proxied http.RoundTripper
+}
+
+func (t *imageDownloadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if proxyURL, err := t.proxy(req); err == nil && proxyURL == nil {
+		return t.direct.RoundTrip(req)
+	}
+	// The proxy looks names up itself, so only an address in the URL can be checked.
+	if addr, err := netip.ParseAddr(req.URL.Hostname()); err == nil && isRefusedImageAddress(addr) {
+		return nil, errImageAddressRefused
+	}
+	return t.proxied.RoundTrip(req)
+}
+
+// Metadata services outside the link-local range: Alibaba Cloud, AWS, Google Cloud.
+var cloudMetadataPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("100.100.100.200/32"),
+	netip.MustParsePrefix("fd00:ec2::/32"),
+	netip.MustParsePrefix("fd20:ce::254/128"),
+}
+
+// isRefusedImageAddress leaves private networks open, because a provider can run there.
+func isRefusedImageAddress(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() ||
+		slices.ContainsFunc(cloudMetadataPrefixes, func(prefix netip.Prefix) bool { return prefix.Contains(addr) })
 }
 
 // Rewrite 将 result（上游生图响应 JSON）里的每张图片转存到对象存储，
@@ -217,7 +285,10 @@ func (u *ImageResultUploader) download(ctx context.Context, rawURL string) ([]by
 	}
 	contentType := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
 	if !strings.HasPrefix(contentType, "image/") {
-		contentType = detectImageContentType(data)
+		contentType = detectedImageContentType(data)
+	}
+	if contentType == "" {
+		return nil, "", errors.New("download image: the reply is not a picture")
 	}
 	return data, contentType, nil
 }

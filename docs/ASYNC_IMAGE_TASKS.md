@@ -53,6 +53,8 @@ image_storage:
 
 When a task completes, each generated image is uploaded to the bucket and the result is rewritten to a compact form: `data[].url` points at the stored object (a permanent `public_base_url/key` link, or a time-limited presigned URL) and `b64_json` is removed. Only this small JSON is stored in Redis. If an upload fails, the task is marked `failed` rather than persisting the raw base64.
 
+When a provider returns a URL, the gateway downloads the picture itself. The reply must be a picture. Addresses of the machine that runs the gateway (`localhost`, `127.0.0.1`), link-local addresses and cloud metadata services are refused, also after a redirect. A provider in your own network still works.
+
 To support a different vendor beyond the S3-compatible client, implement the `service.ImageStorage` interface (`Save(ctx, key, contentType, data) (url, error)`) and provide it in place of the S3 implementation.
 
 ### Troubleshooting: the endpoints return 404 after enabling
