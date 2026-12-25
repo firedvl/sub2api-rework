@@ -26,7 +26,7 @@ func (s *GatewayService) ApplyBedrockCCCompat(c *gin.Context, body []byte, model
 		return body
 	}
 	if resolved, ok := ResolveBedrockModelID(account, model); ok {
-		model = resolved
+		model = bedrockModelForRules(resolved, model)
 	}
 	body = sanitizeBedrockCCFields(body)
 	body = sanitizeBedrockThinking(body, model)
@@ -82,12 +82,13 @@ func (s *GatewayService) forwardBedrock(
 	}
 
 	// 准备请求体（注入 anthropic_version/anthropic_beta，移除 Bedrock 不支持的字段，清理 cache_control）
-	betaTokens, err := s.resolveBedrockBetaTokensForRequest(ctx, account, betaHeader, body, mappedModel)
+	rulesModel := bedrockModelForRules(mappedModel, reqModel)
+	betaTokens, err := s.resolveBedrockBetaTokensForRequest(ctx, account, betaHeader, body, rulesModel)
 	if err != nil {
 		return nil, err
 	}
 
-	bedrockBody, err := PrepareBedrockRequestBodyWithTokens(body, mappedModel, betaTokens, false)
+	bedrockBody, err := PrepareBedrockRequestBodyWithTokens(body, rulesModel, betaTokens, false)
 	if err != nil {
 		return nil, fmt.Errorf("prepare bedrock request body: %w", err)
 	}

@@ -102,7 +102,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	if account != nil {
 		if account.IsBedrock() {
 			if resolved, ok := ResolveBedrockModelID(account, validationModel); ok {
-				validationModel = resolved
+				validationModel = bedrockModelForRules(resolved, validationModel)
 			}
 		} else if account.Type == AccountTypeAPIKey {
 			validationModel = account.GetMappedModel(validationModel)

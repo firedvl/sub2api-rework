@@ -194,6 +194,16 @@ func ResolveBedrockModelID(account *Account, requestedModel string) (string, boo
 	return modelID, true
 }
 
+// bedrockModelForRules returns the name that tells which features the model has.
+// The ARN of an application inference profile or of provisioned throughput does not
+// say it, so there the name the client asked for decides.
+func bedrockModelForRules(modelID, requestedModel string) string {
+	if _, isClaude := claude.ThinkingFor(modelID); !isClaude && strings.HasPrefix(modelID, "arn:") {
+		return requestedModel
+	}
+	return modelID
+}
+
 // BuildBedrockURL 构建 Bedrock InvokeModel 的 URL
 // stream=true 时使用 invoke-with-response-stream 端点
 // modelID 中的特殊字符会被 URL 编码（与 litellm 的 urllib.parse.quote(safe="") 对齐）
