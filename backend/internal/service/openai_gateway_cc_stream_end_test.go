@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestCCReportedError(t *testing.T) {
@@ -32,11 +33,17 @@ func TestCCReportedError(t *testing.T) {
 		{"text", `{"error":"model overloaded"}`, "model overloaded"},
 		{"object without a message", `{"error":{"code":500}}`, `{"code":500}`},
 		{"finish reason only", `{"choices":[{"delta":{},"finish_reason":"error"}]}`, "Upstream response failed"},
+		{"DashScope puts it into the text", `{"choices":[{"delta":{"content":"Requests rate limit exceeded"},"finish_reason":"error_finish"}]}`, "Requests rate limit exceeded"},
+		{"Z.ai lost its connection", `{"choices":[{"delta":{"content":""},"finish_reason":"network_error"}]}`, "Upstream response failed (network_error)"},
+		{"DeepSeek ran out of machines", `{"error":{},"choices":[{"delta":{"content":"a"},"finish_reason":"insufficient_system_resource"}]}`, "Upstream response failed (insufficient_system_resource)"},
+		{"DeepSeek was interrupted", `{"choices":[{"message":{"content":"Half"},"finish_reason":"aborted"}]}`, "Upstream response failed (aborted)"},
+		{"finished", `{"choices":[{"delta":{},"finish_reason":"stop"}]}`, ""},
 		{"error in the choice", `{"choices":[{"message":{"content":"Half"},"finish_reason":"error","error":{"code":502,"message":"Provider disconnected"}}]}`, "Provider disconnected"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			message, failed := ccReportedError([]byte(tt.payload))
+			finished := gjson.Get(tt.payload, "choices.0.finish_reason").Str != ""
+			message, failed := ccReportedError([]byte(tt.payload), finished)
 			require.Equal(t, tt.want != "", failed)
 			require.Equal(t, tt.want, message)
 		})

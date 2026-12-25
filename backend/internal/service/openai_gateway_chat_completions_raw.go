@@ -370,8 +370,12 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				if u := extractCCStreamUsage(payload); u != nil {
 					usage = *u
 				}
-				if message, failed := ccReportedError([]byte(payload)); failed && reportedErr == nil {
+				message, failed := ccReportedError([]byte(payload), terminal.sawFinishReason)
+				if failed && reportedErr == nil {
 					reportedErr = s.recordRawChatReportedError(c, account, requestID, "stream_error", []byte(payload), message)
+				}
+				if failed || terminal.sawFinishReason {
+					line = strings.TrimSuffix(line, payload) + string(standardChatEnding([]byte(payload), message))
 				}
 				if firstTokenMs == nil && !usageOnlyChunk {
 					elapsed := int(time.Since(startTime).Milliseconds())
@@ -570,12 +574,13 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	}
 	status := http.StatusOK
 	var reportedErr error
-	if message, failed := ccReportedError(respBody); failed {
+	message, failed := ccReportedError(respBody, true)
+	if failed {
 		status = http.StatusBadGateway
 		reportedErr = s.recordRawChatReportedError(c, account, requestID, "http_error", respBody, message)
 	}
 	c.Writer.WriteHeader(status)
-	_, _ = c.Writer.Write(respBody)
+	_, _ = c.Writer.Write(standardChatEnding(respBody, message))
 
 	return &OpenAIForwardResult{
 		RequestID:                     requestID,

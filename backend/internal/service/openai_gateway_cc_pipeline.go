@@ -17,6 +17,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 )
 
@@ -308,7 +309,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 		if st.Err != nil {
 			continue
 		}
-		if message, failed := ccReportedError([]byte(payload)); failed {
+		if message, failed := ccReportedError([]byte(payload), terminal.sawFinishReason); failed {
 			message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "stream_error", []byte(payload), message)
 			st.Err = newOpenAIReportedStreamError(message)
 			continue
@@ -351,27 +352,76 @@ func (s *OpenAIGatewayService) scanCCStream(
 }
 
 // ccReportedError finds the error in a Chat Completions chunk or reply that came
-// with status 200. Healthy ones may have an empty error field. OpenRouter also
-// uses the finish reason and can put the error into the choice.
-func ccReportedError(payload []byte) (message string, failed bool) {
-	if !bytes.Contains(payload, []byte(`"error"`)) {
+// with status 200. finished is false for a chunk without a finish reason.
+func ccReportedError(payload []byte, finished bool) (message string, failed bool) {
+	if !finished && !bytes.Contains(payload, []byte(`"error"`)) {
 		return "", false
 	}
+	message = "Upstream response failed"
 	reported := gjson.GetBytes(payload, "error")
-	switch reported.Raw {
-	case "", "null", `""`, "{}", "false":
-		choice := gjson.GetBytes(payload, `choices.#(finish_reason=="error")`)
-		if !choice.Exists() {
+	if !isChatError(reported) {
+		if reported, message = brokenOffChatAnswer(payload); message == "" {
 			return "", false
 		}
-		reported = choice.Get("error")
 	}
 	for _, text := range []string{reported.Get("message").String(), reported.String()} {
 		if text = strings.TrimSpace(text); text != "" {
 			return text, true
 		}
 	}
-	return "Upstream response failed", true
+	return message, true
+}
+
+// isChatError reports whether the error field says anything. Healthy chunks may have
+// an empty one.
+func isChatError(field gjson.Result) bool {
+	switch field.Raw {
+	case "", "null", `""`, "{}", "false":
+		return false
+	}
+	return true
+}
+
+// brokenOffChatAnswer looks for the finish reasons with which some providers say that
+// they broke the answer off. It returns their error, if they sent one, and a message.
+func brokenOffChatAnswer(payload []byte) (reported gjson.Result, message string) {
+	for _, choice := range gjson.GetBytes(payload, "choices").Array() {
+		switch reason := choice.Get("finish_reason").Str; reason {
+		case "error": // OpenRouter, the error may be in the choice
+			return choice.Get("error"), "Upstream response failed"
+		case "error_finish": // DashScope, the error is the text
+			return choice.Get("delta.content"), "Upstream response failed"
+		case "network_error", "insufficient_system_resource", "aborted": // Z.ai and DeepSeek
+			return gjson.Result{}, "Upstream response failed (" + reason + ")"
+		}
+	}
+	return gjson.Result{}, ""
+}
+
+// standardChatEnding puts the end of an answer into the words of OpenAI's API, because
+// programs take an unknown finish reason for a finished answer. failure is the message
+// of ccReportedError.
+func standardChatEnding(payload []byte, failure string) []byte {
+	set := func(path string, value any) {
+		if updated, err := sjson.SetBytes(payload, path, value); err == nil {
+			payload = updated
+		}
+	}
+	if failure != "" {
+		if !isChatError(gjson.GetBytes(payload, "error")) {
+			set("error", map[string]string{"type": "upstream_error", "message": failure})
+		}
+		return payload
+	}
+	for i, choice := range gjson.GetBytes(payload, "choices").Array() {
+		switch choice.Get("finish_reason").Str { // of Z.ai
+		case "sensitive":
+			set(fmt.Sprintf("choices.%d.finish_reason", i), "content_filter")
+		case "model_context_window_exceeded":
+			set(fmt.Sprintf("choices.%d.finish_reason", i), "length")
+		}
+	}
+	return payload
 }
 
 // logCCStreamMissingDoneSentinel 记录"上游未发 [DONE] 哨兵即结束"的 debug 日志。
@@ -417,7 +467,7 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	if parsed, ok := extractOpenAIUsageFromJSONBytes(respBody); ok {
 		usage = parsed
 	}
-	if message, failed := ccReportedError(respBody); failed {
+	if message, failed := ccReportedError(respBody, true); failed {
 		message = s.recordOpenAIStreamUpstreamError(c, account, false, resp.Header.Get("x-request-id"), "http_error", respBody, message)
 		writeError(c, http.StatusBadGateway, "api_error", message)
 		return &ccResp, usage, fmt.Errorf("upstream response failed: %s", message)
