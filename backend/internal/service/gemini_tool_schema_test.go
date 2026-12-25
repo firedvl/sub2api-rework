@@ -30,7 +30,8 @@ func TestGoogleGetsToolDefinitionsItTakes(t *testing.T) {
 			"filter":{"type":"object","properties":{"op":{"type":"string","enum":["eq"]}}},"limit":{"anyOf":[{"type":"integer"},{"type":"null"}],"description":"Rows"},
 			"answers":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"string"},"description":"[Constraint: {\"additionalProperties\":{\"type\":\"string\"},\"propertyNames\":{\"type\":\"string\"}}]"}}}`
 
-		messages  = `{"model":"MODEL","max_tokens":100,"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"ask","input_schema":` + schema + `}]}`
+		// Anthropic's SDK helpers add the type to every tool
+		messages  = `{"model":"MODEL","max_tokens":100,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"custom","name":"ask","input_schema":` + schema + `}]}`
 		chat      = `{"model":"MODEL","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"ask","parameters":` + schema + `}}]}`
 		responses = `{"model":"MODEL","store":false,"input":"hi","tools":[{"type":"function","name":"ask","parameters":` + schema + `}]}`
 		native    = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"ask","parametersJsonSchema":` + schema + `}]}]}`

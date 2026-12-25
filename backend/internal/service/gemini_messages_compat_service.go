@@ -3538,32 +3538,19 @@ func convertClaudeToolsToGeminiTools(tools any) []any {
 			continue
 		}
 
-		var name, desc string
-		var params any
-
-		// 检查是否为 custom 类型工具 (MCP)
-		toolType, _ := tm["type"].(string)
-		if toolType == "custom" {
-			// Custom 格式: 从 custom 字段获取 description 和 input_schema
-			custom, ok := tm["custom"].(map[string]any)
-			if !ok {
-				continue
-			}
-			name, _ = tm["name"].(string)
-			desc, _ = custom["description"].(string)
-			params = custom["input_schema"]
-		} else {
-			// 标准格式: 从顶层字段获取
-			name, _ = tm["name"].(string)
-			desc, _ = tm["description"].(string)
-			params = tm["input_schema"]
+		// Claude's API has the description and the schema beside the name, with or
+		// without "type": "custom". Some clients put both into a "custom" object.
+		spec := tm
+		if custom, ok := tm["custom"].(map[string]any); ok {
+			spec = custom
 		}
-
-		if name == "" {
+		name, _ := tm["name"].(string)
+		desc, _ := spec["description"].(string)
+		schema, _ := spec["input_schema"].(map[string]any)
+		if name == "" || tm["type"] == "custom" && schema == nil {
 			continue
 		}
 
-		schema, _ := params.(map[string]any)
 		funcDecls = append(funcDecls, map[string]any{
 			"name":                 name,
 			"description":          desc,

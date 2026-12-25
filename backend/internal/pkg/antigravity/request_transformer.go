@@ -835,22 +835,15 @@ func buildTools(tools []ClaudeTool) []GeminiToolDeclaration {
 			continue
 		}
 
-		var description string
-		var inputSchema map[string]any
-
-		// 检查是否为 custom 类型工具 (MCP)
-		if tool.Type == "custom" {
-			if tool.Custom == nil || tool.Custom.InputSchema == nil {
-				log.Printf("[Warning] Skipping invalid custom tool '%s': missing custom spec or input_schema", tool.Name)
-				continue
-			}
-			description = tool.Custom.Description
-			inputSchema = tool.Custom.InputSchema
-
-		} else {
-			// 标准格式: 从顶层字段获取
-			description = tool.Description
-			inputSchema = tool.InputSchema
+		// Claude's API has the description and the schema beside the name, with or
+		// without "type": "custom". Some clients put both into a "custom" object.
+		description, inputSchema := tool.Description, tool.InputSchema
+		if tool.Custom != nil {
+			description, inputSchema = tool.Custom.Description, tool.Custom.InputSchema
+		}
+		if tool.Type == "custom" && inputSchema == nil {
+			log.Printf("[Warning] Skipping invalid custom tool '%s': missing input_schema", tool.Name)
+			continue
 		}
 
 		// 清理 JSON Schema

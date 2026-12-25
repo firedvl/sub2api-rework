@@ -41,8 +41,8 @@ type ClaudeMetadata struct {
 
 // ClaudeTool Claude 工具定义
 // 支持两种格式：
-// 1. 标准格式: { "name": "...", "description": "...", "input_schema": {...} }
-// 2. Custom 格式 (MCP): { "type": "custom", "name": "...", "custom": { "description": "...", "input_schema": {...} } }
+// 1. 标准格式: { "type": "custom"（可省略）, "name": "...", "description": "...", "input_schema": {...} }
+// 2. 嵌套格式: { "type": "custom", "name": "...", "custom": { "description": "...", "input_schema": {...} } }
 type ClaudeTool struct {
 	Type        string          `json:"type,omitempty"` // "custom" 或空（标准格式）
 	Name        string          `json:"name"`
