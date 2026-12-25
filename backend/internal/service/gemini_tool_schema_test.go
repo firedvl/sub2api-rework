@@ -27,7 +27,7 @@ func TestGoogleGetsToolDefinitionsItTakes(t *testing.T) {
 			"filter":{"$ref":"#/$defs/Filter"},"limit":{"anyOf":[{"type":"integer"},{"type":"null"}],"description":"Rows"},
 			"answers":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"string"}}}}`
 		forGemini = `{"type":"object","required":["filter"],"properties":{
-			"filter":{"type":"object","properties":{"op":{"type":"string","enum":["eq"]}}},"limit":{"anyOf":[{"type":"integer"},{"type":"null"}],"description":"Rows"},
+			"filter":{"type":"object","properties":{"op":{"type":"string","enum":["eq"]}}},"limit":{"type":["integer","null"],"description":"Rows"},
 			"answers":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"string"},"description":"[Constraint: {\"additionalProperties\":{\"type\":\"string\"},\"propertyNames\":{\"type\":\"string\"}}]"}}}`
 
 		// Anthropic's SDK helpers add the type to every tool

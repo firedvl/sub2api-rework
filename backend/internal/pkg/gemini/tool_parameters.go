@@ -2,6 +2,8 @@ package gemini
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -14,9 +16,7 @@ const maxRepeatedRules = 2000
 // follow are repeated in the description, which it does follow.
 func ToolParameters(schema map[string]any) map[string]any {
 	out := resolveSchema(schema, rewriteForGemini)
-	if out["type"] == nil {
-		out["type"] = "object"
-	}
+	out["type"] = "object" // the input as a whole is never anything else
 	return out
 }
 
@@ -66,7 +66,11 @@ func rewriteForGemini(schema map[string]any) {
 			rules[key] = rule
 		}
 	}
+	repeatInDescription(schema, rules)
+	dropNullChoice(schema)
+}
 
+func repeatInDescription(schema, rules map[string]any) {
 	if len(rules) == 0 {
 		return
 	}
@@ -78,4 +82,57 @@ func rewriteForGemini(schema map[string]any) {
 	}
 	description, _ := schema["description"].(string)
 	schema["description"] = strings.TrimSpace(description + " [Constraint: " + strings.TrimSpace(text.String()) + "]")
+}
+
+// dropNullChoice writes "text or null" as "type": ["string", "null"]. The usual form, a
+// choice between {"type": "string"} and {"type": "null"}, is refused since Gemini 4.
+func dropNullChoice(schema map[string]any) {
+	for _, key := range []string{"anyOf", "oneOf"} {
+		choices, _ := schema[key].([]any)
+		others := slices.DeleteFunc(choices, func(choice any) bool {
+			is, _ := choice.(map[string]any)
+			return is["type"] == "null"
+		})
+		if len(others) == len(choices) {
+			continue
+		}
+		schema[key] = others
+		if len(others) < 2 {
+			delete(schema, key)
+		}
+		if len(others) == 1 {
+			only, _ := others[0].(map[string]any)
+			for name, value := range only {
+				if own, taken := schema[name]; !taken {
+					schema[name] = value
+				} else if name == "description" {
+					schema[name] = fmt.Sprint(own, " ", value)
+				}
+			}
+		}
+		allowNull(schema)
+	}
+}
+
+// allowNull adds null to the types of a schema, or to those of its first choice that has some.
+func allowNull(schema map[string]any) bool {
+	switch kind := schema["type"].(type) {
+	case string:
+		schema["type"] = []any{kind, "null"}
+		return true
+	case []any:
+		if !slices.Contains(kind, any("null")) {
+			schema["type"] = append(kind, "null")
+		}
+		return true
+	}
+	for _, key := range []string{"anyOf", "oneOf"} {
+		choices, _ := schema[key].([]any)
+		for _, choice := range choices {
+			if choice, ok := choice.(map[string]any); ok && allowNull(choice) {
+				return true
+			}
+		}
+	}
+	return false
 }
