@@ -12,6 +12,8 @@ type Thinking struct {
 	// Later models decide themselves how much to think ("adaptive") and, from
 	// 4.7 on, answer a budget with a 400.
 	NeedsBudget bool
+	// OnByDefault: the model thinks unless the request turns it off.
+	OnByDefault bool
 	// AlwaysOn: thinking cannot be turned off.
 	AlwaysOn bool
 }
@@ -31,7 +33,7 @@ func ThinkingFor(model string) (Thinking, bool) {
 	}
 	match := modelVersionRe.FindStringSubmatch(id)
 	if match == nil {
-		return Thinking{AlwaysOn: true}, true
+		return Thinking{OnByDefault: true, AlwaysOn: true}, true
 	}
 	tier := match[1]
 	major, _ := strconv.Atoi(match[2])
@@ -39,6 +41,7 @@ func ThinkingFor(model string) (Thinking, bool) {
 	version := major*100 + minor
 	return Thinking{
 		NeedsBudget: version < 406,
+		OnByDefault: version >= 500,
 		AlwaysOn:    tier == "fable" || tier == "mythos" || (tier != "haiku" && version >= 505),
 	}, true
 }

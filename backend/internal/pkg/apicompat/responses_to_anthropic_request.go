@@ -112,14 +112,14 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 		default:
 			return nil, fmt.Errorf("%s does not support reasoning effort %q; use low, medium, high, xhigh or max", req.Model, effort)
 		}
-		out.Thinking = &AnthropicThinking{Type: "adaptive"}
+		out.Thinking = adaptiveThinking(req.Reasoning)
 		out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
 		return out, nil
 	}
 
 	// reasoning.effort → output_config.effort + thinking
-	if req.Reasoning != nil && req.Reasoning.Effort != "" {
-		if err := applyReasoningEffort(out, req.Reasoning.Effort, clientLimit); err != nil {
+	if req.Reasoning != nil {
+		if err := applyReasoning(out, req.Reasoning, clientLimit); err != nil {
 			return nil, err
 		}
 	}

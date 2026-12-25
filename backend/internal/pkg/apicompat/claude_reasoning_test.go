@@ -17,31 +17,33 @@ type claudeRules struct {
 	thinking    []string // accepted thinking.type values
 	efforts     []string // accepted output_config.effort values
 	forcedTools bool     // accepts tool_choice "any" and "tool"
+	thinks      bool     // thinks if the request does not say
+	hides       bool     // leaves the thinking text out unless asked
 }
 
 var (
 	allEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 	claudeModels = []claudeRules{
-		{"claude-fable-5-2", []string{"adaptive"}, allEfforts, false},
-		{"claude-mythos-5-2", []string{"adaptive"}, allEfforts, false},
-		{"claude-opus-5-6", []string{"adaptive"}, allEfforts, false},
-		{"claude-sonnet-5-6", []string{"adaptive"}, allEfforts, false},
-		{"claude-opus-5-5", []string{"adaptive"}, allEfforts, false},
-		{"claude-sonnet-5-5", []string{"adaptive", "between_tools"}, allEfforts, false},
-		{"claude-haiku-5-5", []string{"adaptive", "disabled"}, allEfforts, true},
-		{"claude-fable-5-1", []string{"adaptive"}, allEfforts, false},
-		{"claude-mythos-5-1", []string{"adaptive"}, allEfforts, false},
-		{"claude-fable-5", []string{"adaptive"}, allEfforts, true},
-		{"claude-opus-5", []string{"adaptive", "disabled"}, allEfforts, true},
-		{"claude-sonnet-5", []string{"adaptive", "disabled"}, allEfforts, true},
-		{"claude-opus-4-8", []string{"adaptive", "disabled"}, allEfforts, true},
-		{"claude-opus-4-7", []string{"adaptive", "disabled"}, allEfforts, true},
-		{"claude-opus-4-6", []string{"adaptive", "enabled", "disabled"}, []string{"low", "medium", "high", "max"}, true},
-		{"claude-sonnet-4-6", []string{"adaptive", "enabled", "disabled"}, []string{"low", "medium", "high", "max"}, true},
-		{"claude-opus-4-5-20251101", []string{"enabled", "disabled"}, []string{"low", "medium", "high"}, true},
-		{"claude-sonnet-4-5-20250929", []string{"enabled", "disabled"}, nil, true},
-		{"claude-haiku-4-5-20251001", []string{"enabled", "disabled"}, nil, true},
+		{"claude-fable-5-2", []string{"adaptive"}, allEfforts, false, true, true},
+		{"claude-mythos-5-2", []string{"adaptive"}, allEfforts, false, true, true},
+		{"claude-opus-5-6", []string{"adaptive"}, allEfforts, false, true, true},
+		{"claude-sonnet-5-6", []string{"adaptive"}, allEfforts, false, true, true},
+		{"claude-opus-5-5", []string{"adaptive"}, allEfforts, false, true, true},
+		{"claude-sonnet-5-5", []string{"adaptive", "between_tools"}, allEfforts, false, true, true},
+		{"claude-haiku-5-5", []string{"adaptive", "disabled"}, allEfforts, true, true, true},
+		{"claude-fable-5-1", []string{"adaptive"}, allEfforts, false, true, true},
+		{"claude-mythos-5-1", []string{"adaptive"}, allEfforts, false, true, true},
+		{"claude-fable-5", []string{"adaptive"}, allEfforts, true, true, true},
+		{"claude-opus-5", []string{"adaptive", "disabled"}, allEfforts, true, true, true},
+		{"claude-sonnet-5", []string{"adaptive", "disabled"}, allEfforts, true, true, true},
+		{"claude-opus-4-8", []string{"adaptive", "disabled"}, allEfforts, true, false, true},
+		{"claude-opus-4-7", []string{"adaptive", "disabled"}, allEfforts, true, false, true},
+		{"claude-opus-4-6", []string{"adaptive", "enabled", "disabled"}, []string{"low", "medium", "high", "max"}, true, false, false},
+		{"claude-sonnet-4-6", []string{"adaptive", "enabled", "disabled"}, []string{"low", "medium", "high", "max"}, true, false, false},
+		{"claude-opus-4-5-20251101", []string{"enabled", "disabled"}, []string{"low", "medium", "high"}, true, false, false},
+		{"claude-sonnet-4-5-20250929", []string{"enabled", "disabled"}, nil, true, false, false},
+		{"claude-haiku-4-5-20251001", []string{"enabled", "disabled"}, nil, true, false, false},
 	}
 )
 
@@ -83,6 +85,9 @@ func (m claudeRules) problem(req *AnthropicRequest) string {
 			return "a thinking budget does not work with a forced tool"
 		}
 	case "disabled", "between_tools":
+		if thinking.Display != "" {
+			return "display does not work with thinking off"
+		}
 		if effort == "xhigh" || effort == "max" {
 			return "thinking cannot be off at this effort"
 		}
@@ -90,49 +95,63 @@ func (m claudeRules) problem(req *AnthropicRequest) string {
 	return ""
 }
 
+// showsThinking reports whether the client gets to read what the model thinks.
+// It is also true if the model does not think at all.
+func (m claudeRules) showsThinking(req *AnthropicRequest) bool {
+	if req.Thinking == nil {
+		return !m.thinks || !m.hides
+	}
+	return !m.hides || req.Thinking.Type != "adaptive" || req.Thinking.Display == "summarized"
+}
+
 // A client that speaks an OpenAI protocol picks an effort without knowing which
 // Claude model answers. Whatever it picks must arrive as a request the model
-// accepts, or be refused with a reason.
-func TestReasoningEffortFitsEveryClaudeModel(t *testing.T) {
+// accepts, or be refused with a reason. A client that asks for a summary of the
+// reasoning must be able to read one.
+func TestReasoningFitsEveryClaudeModel(t *testing.T) {
 	limits := map[string]*int{"no limit": nil}
 	for _, limit := range []int{500, 1500, 4096, 100_000} {
 		limits[fmt.Sprint(limit)] = &limit
 	}
-	total, rejected := 0, map[string]int{}
+	total, rejected, hidden := 0, map[string]int{}, map[string]int{}
 	for _, model := range claudeModels {
 		for _, effort := range []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"} {
 			for limitName, limit := range limits {
 				for _, forced := range []bool{false, true} {
-					req := &ResponsesRequest{Model: model.model, Input: json.RawMessage(`"hello"`), MaxOutputTokens: limit}
-					if effort != "" {
-						req.Reasoning = &ResponsesReasoning{Effort: effort}
-					}
-					if forced {
-						req.ToolChoice = json.RawMessage(`"required"`)
-						req.Tools = []ResponsesTool{{Type: "function", Name: "lookup"}}
-					}
-					total++
-					out, err := ResponsesToAnthropicRequest(req)
-					if err != nil {
-						continue // refused with a reason
-					}
-					if problem := model.problem(out); problem != "" && !(forced && !model.forcedTools) {
-						rejected[model.model]++
-						t.Errorf("%s, effort %q, limit %s, forced tool %v: %s", model.model, effort, limitName, forced, problem)
-					}
-					if limit != nil && out.MaxTokens > *limit {
-						t.Errorf("%s, effort %q: max_tokens %d is above the client's limit %s", model.model, effort, out.MaxTokens, limitName)
+					for _, summary := range []string{"", "auto"} {
+						req := &ResponsesRequest{Model: model.model, Input: json.RawMessage(`"hello"`), MaxOutputTokens: limit}
+						if effort != "" || summary != "" {
+							req.Reasoning = &ResponsesReasoning{Effort: effort, Summary: summary}
+						}
+						if forced {
+							req.ToolChoice = json.RawMessage(`"required"`)
+							req.Tools = []ResponsesTool{{Type: "function", Name: "lookup"}}
+						}
+						total++
+						out, err := ResponsesToAnthropicRequest(req)
+						if err != nil {
+							continue // refused with a reason
+						}
+						name := fmt.Sprintf("%s, effort %q, summary %q, limit %s, forced tool %v", model.model, effort, summary, limitName, forced)
+						if problem := model.problem(out); problem != "" && !(forced && !model.forcedTools) {
+							rejected[model.model]++
+							t.Errorf("%s: %s", name, problem)
+						}
+						if summary != "" && !model.showsThinking(out) {
+							hidden[model.model]++
+							t.Errorf("%s: the thinking text is left out", name)
+						}
+						if limit != nil && out.MaxTokens > *limit {
+							t.Errorf("%s: max_tokens %d is above the client's limit", name, out.MaxTokens)
+						}
 					}
 				}
 			}
 		}
 	}
-	sum := 0
-	for _, n := range rejected {
-		sum += n
-	}
-	t.Logf("%d of %d requests would be rejected: %v", sum, total, rejected)
+	t.Logf("of %d requests, rejected: %v, summary asked for but hidden: %v", total, rejected, hidden)
 	require.Empty(t, rejected)
+	require.Empty(t, hidden)
 }
 
 // Other providers know neither adaptive thinking nor Claude's levels. Codex sends
@@ -160,7 +179,7 @@ func TestReasoningEffortForOtherProviders(t *testing.T) {
 			{"max", "max", 32768},
 		} {
 			out, err := convert(&ResponsesRequest{
-				Model: "claude-opus-4-8", Input: json.RawMessage(`"hello"`), Reasoning: &ResponsesReasoning{Effort: tt.effort},
+				Model: "claude-opus-4-8", Input: json.RawMessage(`"hello"`), Reasoning: &ResponsesReasoning{Effort: tt.effort, Summary: "auto"},
 			})
 			require.NoError(t, err)
 			require.Equal(t, &AnthropicOutputConfig{Effort: tt.sent}, out.OutputConfig, "%s, %s", name, tt.effort)

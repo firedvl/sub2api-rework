@@ -679,7 +679,7 @@ func TestBridgeSendsTheEffortInTheFormTheModelAccepts(t *testing.T) {
 				t.Run(fmt.Sprintf("%s %s %s chat=%v", tt.model, tt.effort, accountType, chat), func(t *testing.T) {
 					rec := httptest.NewRecorder()
 					c, _ := gin.CreateTestContext(rec)
-					body := `{"model":"` + tt.model + `","input":"hello","reasoning":{"effort":"` + tt.effort + `"}}`
+					body := `{"model":"` + tt.model + `","input":"hello","reasoning":{"effort":"` + tt.effort + `","summary":"auto"}}`
 					if chat {
 						body = `{"model":"` + tt.model + `","messages":[{"role":"user","content":"hello"}],"reasoning_effort":"` + tt.effort + `"}`
 					}
@@ -705,6 +705,7 @@ func TestBridgeSendsTheEffortInTheFormTheModelAccepts(t *testing.T) {
 					sent := gjson.ParseBytes(upstream.lastBody)
 					require.Equal(t, tt.wantThinking, sent.Get("thinking.type").String())
 					require.Equal(t, tt.wantBudget, sent.Get("thinking.budget_tokens").Int())
+					require.Equal(t, tt.wantThinking == "adaptive", sent.Get("thinking.display").String() == "summarized")
 					require.Equal(t, tt.wantEffort, sent.Get("output_config.effort").String())
 					require.Equal(t, tt.wantMaxTokens, sent.Get("max_tokens").Int())
 				})

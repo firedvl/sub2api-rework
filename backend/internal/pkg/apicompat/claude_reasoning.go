@@ -34,21 +34,29 @@ func ResponsesToIntermediateAnthropicRequest(req *ResponsesRequest) (*AnthropicR
 	return out, nil
 }
 
-// applyReasoningEffort turns an OpenAI reasoning effort into output_config.effort
-// and thinking, in the form the model accepts. clientLimit says that max_tokens
-// came from the client and must not grow.
-func applyReasoningEffort(out *AnthropicRequest, effort string, clientLimit bool) error {
+// applyReasoning turns an OpenAI reasoning request into output_config.effort and
+// thinking, in the form the model accepts. clientLimit says that max_tokens came
+// from the client and must not grow.
+func applyReasoning(out *AnthropicRequest, reasoning *ResponsesReasoning, clientLimit bool) error {
 	thinking, isClaude := claude.ThinkingFor(out.Model)
+	effort := reasoning.Effort
 	if !isClaude {
-		effort = mapResponsesEffortToAnthropic(effort)
-		out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
-		if effort != "low" {
-			out.Thinking = &AnthropicThinking{Type: "enabled", BudgetTokens: defaultThinkingBudget(effort)}
+		if effort != "" {
+			effort = mapResponsesEffortToAnthropic(effort)
+			out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
+			if effort != "low" {
+				out.Thinking = &AnthropicThinking{Type: "enabled", BudgetTokens: defaultThinkingBudget(effort)}
+			}
 		}
 		return nil
 	}
 
 	switch effort {
+	case "":
+		if thinking.OnByDefault && reasoning.Summary != "" {
+			out.Thinking = adaptiveThinking(reasoning)
+		}
+		return nil
 	case "none":
 		if thinking.AlwaysOn {
 			return fmt.Errorf("%s does not support reasoning effort %q; use low, medium, high, xhigh or max", out.Model, effort)
@@ -67,10 +75,10 @@ func applyReasoningEffort(out *AnthropicRequest, effort string, clientLimit bool
 		out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
 	}
 	switch {
-	case effort == "low":
+	case effort == "low" && !thinking.OnByDefault:
 	case !thinking.NeedsBudget:
-		out.Thinking = &AnthropicThinking{Type: "adaptive"}
-		if !clientLimit {
+		out.Thinking = adaptiveThinking(reasoning)
+		if !clientLimit && effort != "low" {
 			out.MaxTokens = adaptiveMaxTokens
 		}
 	case !forcesTool(out.ToolChoice): // a budget and a forced tool exclude each other
@@ -83,6 +91,16 @@ func applyReasoningEffort(out *AnthropicRequest, effort string, clientLimit bool
 		}
 	}
 	return nil
+}
+
+// adaptiveThinking lets Claude decide how much to think. Claude 4.7 and later
+// leave the thinking text out unless the request asks for a summary.
+func adaptiveThinking(reasoning *ResponsesReasoning) *AnthropicThinking {
+	thinking := &AnthropicThinking{Type: "adaptive"}
+	if reasoning != nil && reasoning.Summary != "" {
+		thinking.Display = "summarized"
+	}
+	return thinking
 }
 
 // forcesTool reports whether an Anthropic tool_choice makes the model call a tool.

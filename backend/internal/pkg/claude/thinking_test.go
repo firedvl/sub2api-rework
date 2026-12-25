@@ -8,8 +8,9 @@ import (
 
 func TestThinkingFor(t *testing.T) {
 	budget := Thinking{NeedsBudget: true}
-	optional := Thinking{}
-	always := Thinking{AlwaysOn: true}
+	optIn := Thinking{}
+	optOut := Thinking{OnByDefault: true}
+	always := Thinking{OnByDefault: true, AlwaysOn: true}
 
 	for model, want := range map[string]Thinking{
 		"claude-3-5-haiku-20241022":                   budget,
@@ -18,11 +19,11 @@ func TestThinkingFor(t *testing.T) {
 		"claude-opus-4-5-20251101":                    budget,
 		"claude-haiku-4-5@20251001":                   budget,
 		"us.anthropic.claude-haiku-4-5-20251001-v1:0": budget,
-		"claude-sonnet-4-6":                           optional,
-		"anthropic/claude-opus-4.8":                   optional,
-		"claude-sonnet-5":                             optional,
-		"claude-opus-5":                               optional,
-		"claude-haiku-5-5":                            optional,
+		"claude-sonnet-4-6":                           optIn,
+		"anthropic/claude-opus-4.8":                   optIn,
+		"claude-sonnet-5":                             optOut,
+		"claude-opus-5":                               optOut,
+		"claude-haiku-5-5":                            optOut,
 		"claude-fable-5":                              always,
 		"claude-mythos-preview":                       always,
 		"claude-opus-5-5":                             always,
