@@ -25,13 +25,13 @@ container --version
 ## Quick Start
 
 ```bash
-git clone https://github.com/Wei-Shaw/sub2api.git
-cd sub2api/deploy
+git clone https://github.com/firedvl/sub2api-rework.git
+cd sub2api-rework/deploy
 
 # Creates .env with random PostgreSQL, JWT, and TOTP secrets.
 ./apple-container.sh init
 
-# Review optional settings before startup.
+# Set APPLE_CONTAINER_SUB2API_IMAGE (see below) and review optional settings.
 nano .env
 
 # Creates volumes/network/containers, waits for dependencies, and starts Sub2API.
@@ -40,6 +40,12 @@ nano .env
 # Verifies PostgreSQL, Redis, and the application endpoint.
 ./apple-container.sh status
 ```
+
+The default image is upstream Sub2API. To run Rework, set
+`APPLE_CONTAINER_SUB2API_IMAGE=ghcr.io/firedvl/sub2api-rework:<version>` before the
+first `up`. Apple silicon needs a `linux/arm64` image. Rework
+[releases](https://github.com/firedvl/sub2api-rework/releases) with "(Simple)" in
+the title contain only `linux/amd64`.
 
 Open `http://localhost:8080`. When `ADMIN_EMAIL` or `ADMIN_PASSWORD` is absent,
 setup stores the login email and generated password in `admin-bootstrap.json`
@@ -99,7 +105,7 @@ export SUB2API_ENV_FILE=/absolute/path/to/sub2api.env
 Apple-specific image overrides are available:
 
 ```dotenv
-APPLE_CONTAINER_SUB2API_IMAGE=weishaw/sub2api:latest
+APPLE_CONTAINER_SUB2API_IMAGE=ghcr.io/firedvl/sub2api-rework:<version>
 APPLE_CONTAINER_POSTGRES_IMAGE=postgres:18-alpine
 APPLE_CONTAINER_REDIS_IMAGE=redis:8-alpine
 ```
@@ -190,7 +196,7 @@ To restore these backups into an existing stack, first ensure the image versions
 
 # Remove only the app container so a helper can mount its named volume.
 container delete sub2api-apple
-SUB2API_IMAGE=weishaw/sub2api:latest # Match APPLE_CONTAINER_SUB2API_IMAGE in .env.
+SUB2API_IMAGE="$(sed -n 's/^APPLE_CONTAINER_SUB2API_IMAGE=//p' .env)"
 container run --rm --name sub2api-apple-data-restore \
   --entrypoint /bin/sh \
   --volume sub2api-apple-data:/restore \

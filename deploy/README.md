@@ -1,14 +1,20 @@
-# Sub2API Deployment Files
+# Deploying Sub2API Rework
 
 This directory contains files for deploying Sub2API on Linux servers and Apple-silicon Macs.
+
+> **Which product do you get?** The default image, `docker-deploy.sh` and
+> `install.sh` come from upstream and install upstream Sub2API. To run Rework,
+> follow [Install Rework](#install-rework) and set `SUB2API_IMAGE`. Never start a
+> Rework database with an upstream image: both projects use the same migration
+> numbers for different changes.
 
 ## Deployment Methods
 
 | Method | Best For | Setup Wizard |
 |--------|----------|--------------|
-| **Docker Compose** | Quick setup, all-in-one | Not needed (auto-setup) |
+| **Docker Compose** (recommended) | Quick setup, all-in-one | Not needed (auto-setup) |
 | **Apple container** | Native local stack on macOS 26 | Not needed (auto-setup) |
-| **Binary Install** | Production servers, systemd | Web-based wizard |
+| **Binary Install** | Upstream releases on servers with systemd | Web-based wizard |
 
 ## Files
 
@@ -16,17 +22,15 @@ This directory contains files for deploying Sub2API on Linux servers and Apple-s
 |------|-------------|
 | `docker-compose.yml` | Docker Compose configuration (named volumes) |
 | `docker-compose.local.yml` | Docker Compose configuration (local directories, easy migration) |
-| `docker-deploy.sh` | **One-click Docker deployment script (recommended)** |
+| `docker-deploy.sh` | Prepares a Docker deployment of upstream Sub2API |
 | `apple-container.sh` | Native Apple `container` lifecycle script |
 | `APPLE_CONTAINER.md` | Apple `container` deployment and operations guide |
 | `.env.example` | Container environment variables template |
-| `DOCKER.md` | Docker Hub documentation |
-| `install.sh` | One-click binary installation script |
-| `install-datamanagementd.sh` | datamanagementd 一键安装脚本 |
+| `DOCKER.md` | Notes for the container image |
+| `install.sh` | Installs the upstream binary |
 | `sub2api.service` | Systemd service unit file |
-| `sub2api-datamanagementd.service` | datamanagementd systemd service unit file |
 | `updater/` | Restricted updater policy, Compose override, and hardened systemd unit examples |
-| `DATAMANAGEMENTD_CN.md` | datamanagementd 部署与联动说明（中文） |
+| `DATAMANAGEMENTD_CN.md`, `install-datamanagementd.sh`, `sub2api-datamanagementd.service` | Not used. The app no longer supports `datamanagementd`; use **Settings > Backup** |
 | `config.example.yaml` | Example configuration file |
 | `EDGE_SECURITY.md` | Reverse proxy, CDN/WAF, trusted proxy, and ingress hardening guide |
 
@@ -51,74 +55,65 @@ See [APPLE_CONTAINER.md](./APPLE_CONTAINER.md) for configuration, upgrades, pers
 
 ## Docker Deployment (Recommended)
 
-### Method 1: One-Click Deployment (Recommended)
-
-Use the automated preparation script for the easiest setup:
+### Install Rework
 
 ```bash
-# Download and run the preparation script
-curl -sSL https://raw.githubusercontent.com/Wei-Shaw/sub2api/main/deploy/docker-deploy.sh | bash
-
-# Or download first, then run
-curl -sSL https://raw.githubusercontent.com/Wei-Shaw/sub2api/main/deploy/docker-deploy.sh -o docker-deploy.sh
-chmod +x docker-deploy.sh
-./docker-deploy.sh
-```
-
-**What the script does:**
-- Downloads `docker-compose.local.yml` and `.env.example`
-- Automatically generates secure secrets (JWT_SECRET, TOTP_ENCRYPTION_KEY, POSTGRES_PASSWORD)
-- Creates `.env` file with generated secrets
-- Creates necessary data directories (data/, postgres_data/, redis_data/)
-- **Displays generated credentials** (POSTGRES_PASSWORD, JWT_SECRET, etc.)
-
-**After running the script:**
-```bash
-# Start services
-docker compose -f docker-compose.local.yml up -d
-
-# View logs
-docker compose -f docker-compose.local.yml logs -f sub2api
-
-# Generated admin credentials are stored in a private file, never in logs.
-# Inspect data/admin-bootstrap.json privately and remove it after securing them.
-
-# Access Web UI
-# http://localhost:8080
-```
-
-### Method 2: Manual Deployment
-
-If you prefer manual control:
-
-```bash
-# Clone repository
-git clone https://github.com/Wei-Shaw/sub2api.git
-cd sub2api/deploy
-
-# Configure environment
+git clone https://github.com/firedvl/sub2api-rework.git
+cd sub2api-rework/deploy
+mkdir -p data postgres_data redis_data
 cp .env.example .env
 chmod 600 .env
-nano .env  # Set POSTGRES_PASSWORD and other required variables
-
-# Generate secure secrets (recommended)
-JWT_SECRET=$(openssl rand -hex 32)
-TOTP_ENCRYPTION_KEY=$(openssl rand -hex 32)
-echo "JWT_SECRET=${JWT_SECRET}" >> .env
-echo "TOTP_ENCRYPTION_KEY=${TOTP_ENCRYPTION_KEY}" >> .env
-
-# Create data directories
-mkdir -p data postgres_data redis_data
-
-# Start all services using local directory version
-docker compose -f docker-compose.local.yml up -d
-
-# View startup logs (credentials are stored privately, not logged)
-docker compose -f docker-compose.local.yml logs -f sub2api
-
-# Access Web UI
-# http://localhost:8080
 ```
+
+Run `openssl rand -hex 32` three times to create three different secrets. Then
+edit these lines in `.env`. Change the existing lines instead of adding new ones:
+the host updater rejects a file with two `SUB2API_IMAGE` lines.
+
+| Variable | Set it to |
+|---|---|
+| `SUB2API_IMAGE` | `ghcr.io/firedvl/sub2api-rework:<version>`, with a version from the [releases](https://github.com/firedvl/sub2api-rework/releases) and without the `v` |
+| `POSTGRES_PASSWORD` | The first secret |
+| `JWT_SECRET` | The second secret |
+| `TOTP_ENCRYPTION_KEY` | The third secret |
+| `TZ` | Your time zone, such as `America/New_York`. It decides when a new day starts in usage statistics |
+| `RUN_MODE` | `simple` if you are the only user. It skips balances and creates one group per provider. Keep `standard` to manage users, balances and routing |
+
+Start the stack. Repeat the second command until all three services are healthy:
+
+```bash
+docker compose -f docker-compose.local.yml up -d
+docker compose -f docker-compose.local.yml ps
+```
+
+### First Request
+
+1. Print the generated login, save it, then delete the file:
+   ```bash
+   docker compose -f docker-compose.local.yml exec sub2api cat /app/data/admin-bootstrap.json
+   docker compose -f docker-compose.local.yml exec sub2api rm /app/data/admin-bootstrap.json
+   ```
+2. Open `http://localhost:8080` and sign in.
+3. In standard mode, open **Models & Routing** and create a group for your
+   provider. The built-in `default` group is for Anthropic.
+4. Open **Accounts**, add a provider account to the group and test it. The test
+   sends a real request.
+5. In standard mode, open **Users** and choose **Deposit** for your own user. A
+   zero balance makes every request fail with `403 INSUFFICIENT_BALANCE`.
+6. Open **API Keys**, create a key and select the group.
+7. Choose **Use Key** on the new key and copy the settings for your client.
+   Claude Code uses the root address, such as `https://gateway.example.com`.
+   Codex and other OpenAI-compatible clients use `https://gateway.example.com/v1`.
+
+Before you open the gateway to a network, read
+[EDGE_SECURITY.md](./EDGE_SECURITY.md).
+
+### Upstream Script
+
+`docker-deploy.sh` downloads upstream's Compose file, creates the secrets and
+prepares a new directory. It installs upstream Sub2API, not Rework, and stops if
+the directory already holds a deployment. It saves `docker-compose.local.yml` as
+`docker-compose.yml`, so the commands afterwards are `docker compose up -d` and
+`docker compose logs -f sub2api`.
 
 ### Deployment Version Comparison
 
@@ -127,7 +122,7 @@ docker compose -f docker-compose.local.yml logs -f sub2api
 | **docker-compose.local.yml** | Local directories (./data, ./postgres_data, ./redis_data) | ✅ Easy (tar entire directory) | Production, need frequent backups/migration |
 | **docker-compose.yml** | Named volumes (/var/lib/docker/volumes/) | ⚠️ Requires docker commands | Simple setup, don't need migration |
 
-**Recommendation:** Use `docker-compose.local.yml` (deployed by `docker-deploy.sh`) for easier data management and migration.
+**Recommendation:** Use `docker-compose.local.yml` for easier data management and migration.
 
 ### How Auto-Setup Works
 
@@ -180,32 +175,6 @@ database recovery period is not treated as a permanent process failure.
 - `schema_migrations` tracks applied migrations (filename + checksum).
 - Migrations are forward-only; rollback requires a DB backup restore or a manual compensating SQL script.
 
-**Verify `users.allowed_groups` → `user_allowed_groups` backfill**
-
-During the incremental GORM→Ent migration, `users.allowed_groups` (legacy `BIGINT[]`) is being replaced by a normalized join table `user_allowed_groups(user_id, group_id)`.
-
-Run this query to compare the legacy data vs the join table:
-
-```sql
-WITH old_pairs AS (
-  SELECT DISTINCT u.id AS user_id, x.group_id
-  FROM users u
-  CROSS JOIN LATERAL unnest(u.allowed_groups) AS x(group_id)
-  WHERE u.allowed_groups IS NOT NULL
-)
-SELECT
-  (SELECT COUNT(*) FROM old_pairs)           AS old_pair_count,
-  (SELECT COUNT(*) FROM user_allowed_groups) AS new_pair_count;
-```
-
-### datamanagementd（数据管理）联动
-
-如需启用管理后台“数据管理”功能，请额外部署宿主机 `datamanagementd`：
-
-- 主进程固定探测 `/tmp/sub2api-datamanagement.sock`
-- Docker 场景下需把宿主机 Socket 挂载到容器内同路径
-- 详细步骤见：`deploy/DATAMANAGEMENTD_CN.md`
-
 ### Commands
 
 For **local directory version** (docker-compose.local.yml):
@@ -222,10 +191,6 @@ docker compose -f docker-compose.local.yml logs -f sub2api
 
 # Restart Sub2API only
 docker compose -f docker-compose.local.yml restart sub2api
-
-# Update to latest version
-docker compose -f docker-compose.local.yml pull
-docker compose -f docker-compose.local.yml up -d
 
 # Remove all data (caution!)
 docker compose -f docker-compose.local.yml down
@@ -247,35 +212,74 @@ docker compose logs -f sub2api
 # Restart Sub2API only
 docker compose restart sub2api
 
-# Update to latest version
-docker compose pull
-docker compose up -d
-
 # Remove all data (caution!)
 docker compose down -v
 ```
+
+### Back Up, Update and Roll Back
+
+If the [host updater](../docs/UPDATER.md) is installed, use it. It makes a
+verified backup before each install. Do not replace its containers by hand.
+
+For a manual update:
+
+1. Back up the database and the settings, then copy `backups/` to another machine:
+   ```bash
+   (
+     umask 077
+     mkdir -p backups
+     docker compose -f docker-compose.local.yml exec -T postgres \
+       sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backups/sub2api.sql
+     cp .env backups/env.backup
+   )
+   ```
+2. Set `SUB2API_IMAGE` in `.env` to the new Rework version.
+3. Replace the application only:
+   ```bash
+   docker compose -f docker-compose.local.yml pull sub2api
+   docker compose -f docker-compose.local.yml up -d sub2api
+   ```
+4. Check `http://localhost:8080/health` and send one request.
+
+An older image cannot undo a migration. If the new version changed the database
+schema, restore the backup before you start the old image. This replaces
+everything written since the backup:
+
+```bash
+docker compose -f docker-compose.local.yml stop sub2api
+docker compose -f docker-compose.local.yml exec -T postgres \
+  sh -c 'dropdb --force -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+docker compose -f docker-compose.local.yml exec -T postgres \
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 --quiet' < backups/sub2api.sql
+# Set SUB2API_IMAGE in .env back to the old version, then:
+docker compose -f docker-compose.local.yml up -d sub2api
+```
+
+For scheduled backups, open **Settings > Backup**. It needs S3-compatible storage
+and a fixed `TOTP_ENCRYPTION_KEY`.
 
 ### Environment Variables
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `POSTGRES_PASSWORD` | **Yes** | - | PostgreSQL password |
-| `JWT_SECRET` | **Recommended** | *(auto-generated)* | JWT secret (fixed for persistent sessions) |
-| `TOTP_ENCRYPTION_KEY` | **Recommended** | *(auto-generated)* | TOTP encryption key (fixed for persistent 2FA) |
+| `JWT_SECRET` | No | *(auto-generated)* | Signs console logins. The first start saves it in the database; later changes have no effect |
+| `TOTP_ENCRYPTION_KEY` | **Recommended** | *(new on every start)* | Encrypts stored secrets, such as 2FA and the S3 backup key. Keep it fixed and back it up |
 | `SERVER_PORT` | No | `8080` | Server port |
 | `ADMIN_EMAIL` | No | *(random when absent)* | Admin login email |
 | `ADMIN_PASSWORD` | No | *(random when absent)* | Admin password, 8-72 bytes |
-| `TZ` | No | `Asia/Shanghai` | Timezone |
+| `TZ` | No | `Asia/Shanghai` | Time zone for usage days, reports and logs |
+| `RUN_MODE` | No | `standard` | `simple` skips balances and multi-user features |
 | `UPDATE_GITHUB_TOKEN` | No | *(empty)* | Token for `api.github.com` release checks only; asset downloads remain anonymous. |
-| `SUB2API_IMAGE` | No | `weishaw/sub2api:latest` | Application image; the restricted updater pins this to an approved digest. |
+| `SUB2API_IMAGE` | **For Rework** | `weishaw/sub2api:latest` | Application image. The default is upstream's; the restricted updater pins this to an approved digest. |
 | `GEMINI_OAUTH_CLIENT_ID` | No | *(builtin)* | Google OAuth client ID (Gemini OAuth). Leave empty to use the built-in Gemini CLI client. |
 | `GEMINI_OAUTH_CLIENT_SECRET` | No | *(builtin)* | Google OAuth client secret (Gemini OAuth). Leave empty to use the built-in Gemini CLI client. |
 | `GEMINI_OAUTH_SCOPES` | No | *(default)* | OAuth scopes (Gemini OAuth) |
 | `GEMINI_QUOTA_POLICY` | No | *(empty)* | JSON overrides for Gemini local quota simulation (Code Assist only). |
 
-See `.env.example` for all available options.
-
-> **Note:** The `docker-deploy.sh` script automatically generates `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, and `POSTGRES_PASSWORD` for you.
+Docker Compose passes only the variables listed in your Compose file. Set any
+other option, such as logging, in `data/config.yaml` and restart Sub2API.
+[config.example.yaml](./config.example.yaml) lists them.
 
 ### Easy Migration (Local Directory Version)
 
@@ -366,10 +370,6 @@ Requires your own OAuth client credentials.
 ```bash
 GEMINI_OAUTH_CLIENT_ID=your-client-id.apps.googleusercontent.com
 GEMINI_OAUTH_CLIENT_SECRET=GOCSPX-your-client-secret
-
-# 可选：如需使用 Gemini CLI 内置 OAuth Client（Code Assist / Google One）
-# 安全说明：本仓库不会内置该 client_secret，请在运行环境通过环境变量注入。
-# GEMINI_CLI_OAUTH_CLIENT_SECRET=GOCSPX-your-built-in-secret
 ```
 
 **Step 3: Create Account in Admin UI**
@@ -400,7 +400,7 @@ GEMINI_OAUTH_CLIENT_SECRET=GOCSPX-your-client-secret
 
 ## Binary Installation
 
-For production servers using systemd.
+For servers using systemd. `install.sh` installs upstream Sub2API, not Rework.
 
 ### One-Line Installation
 
@@ -497,11 +497,6 @@ If you need to use AI Studio OAuth for Gemini accounts, add the OAuth client cre
    Environment=GEMINI_OAUTH_CLIENT_SECRET=GOCSPX-your-client-secret
    ```
 
-   如需使用“内置 Gemini CLI OAuth Client”（Code Assist / Google One），还需要注入：
-   ```ini
-   Environment=GEMINI_CLI_OAUTH_CLIENT_SECRET=GOCSPX-your-built-in-secret
-   ```
-
 3. Reload and restart:
    ```bash
    sudo systemctl daemon-reload
@@ -513,7 +508,8 @@ If you need to use AI Studio OAuth for Gemini accounts, add the OAuth client cre
 
 #### Application Configuration
 
-The main config file is at `/etc/sub2api/config.yaml` (created by Setup Wizard).
+The Setup Wizard creates `/opt/sub2api/config.yaml`. Back up this file before you
+uninstall: `install.sh uninstall` deletes `/opt/sub2api`.
 
 ### Prerequisites
 
@@ -528,10 +524,8 @@ The main config file is at `/etc/sub2api/config.yaml` (created by Setup Wizard).
 /opt/sub2api/
 ├── sub2api              # Main binary
 ├── sub2api.backup       # Backup (after upgrade)
+├── config.yaml          # Configuration file
 └── data/                # Runtime data
-
-/etc/sub2api/
-└── config.yaml          # Configuration file
 ```
 
 ---
@@ -591,7 +585,7 @@ sudo systemctl status sub2api
 sudo journalctl -u sub2api -n 50
 
 # Check config file
-sudo cat /etc/sub2api/config.yaml
+sudo cat /opt/sub2api/config.yaml
 
 # Check PostgreSQL
 sudo systemctl status postgresql
@@ -615,51 +609,9 @@ Sub2API supports TLS fingerprint simulation to make requests appear as if they c
 
 > **💡 Tip:** Visit **[tls.sub2api.org](https://tls.sub2api.org/)** to get TLS fingerprint information for different devices and browsers.
 
-### Default Behavior
+Turn it on for each account in the account's edit dialog, under **TLS Fingerprint
+Simulation**. The built-in default matches Claude Code on Node.js 24.x.
 
-- Built-in `claude_cli_v2` profile simulates Node.js 20.x + OpenSSL 3.x
-- JA3 Hash: `1a28e69016765d92e3b381168d68922c`
-- JA4: `t13d5911h1_a33745022dd6_1f22a2ca17c4`
-- Profile selection: `accountID % profileCount`
-
-### Configuration
-
-```yaml
-gateway:
-  tls_fingerprint:
-    enabled: true  # Global switch
-    profiles:
-      # Simple profile (uses default cipher suites)
-      profile_1:
-        name: "Profile 1"
-
-      # Profile with custom cipher suites (use compact array format)
-      profile_2:
-        name: "Profile 2"
-        cipher_suites: [4866, 4867, 4865, 49199, 49195, 49200, 49196]
-        curves: [29, 23, 24]
-        point_formats: 0
-
-      # Another custom profile
-      profile_3:
-        name: "Profile 3"
-        cipher_suites: [4865, 4866, 4867, 49199, 49200]
-        curves: [29, 23, 24, 25]
-```
-
-### Profile Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `name` | string | Display name (required) |
-| `cipher_suites` | []uint16 | Cipher suites in decimal. Empty = default |
-| `curves` | []uint16 | Elliptic curves in decimal. Empty = default |
-| `point_formats` | []uint8 | EC point formats. Empty = default |
-
-### Common Values Reference
-
-**Cipher Suites (TLS 1.3):** `4865` (AES_128_GCM), `4866` (AES_256_GCM), `4867` (CHACHA20)
-
-**Cipher Suites (TLS 1.2):** `49195`, `49196`, `49199`, `49200` (ECDHE variants)
-
-**Curves:** `29` (X25519), `23` (P-256), `24` (P-384), `25` (P-521)
+To use other values, open **Accounts > More Actions > TLS Fingerprint Profiles**,
+add a profile, then select it in the account. The `gateway.tls_fingerprint`
+settings in `config.yaml` have no effect.

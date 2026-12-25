@@ -51,6 +51,7 @@ account knowledge.
 
 ## Start Here
 
+- [Install and first request](deploy/README.md#install-rework)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development](docs/DEVELOPMENT.md)
 - [Roadmap](docs/ROADMAP.md)
@@ -59,11 +60,11 @@ account knowledge.
 - [Codex compatibility](docs/CODEX_COMPATIBILITY.md)
 - [Codex standalone search](docs/CODEX_STANDALONE_SEARCH.md)
 - [UI rework plan](docs/UI_REWORK.md)
-- [Upstream deployment documentation](deploy/README.md)
 
-The inherited deployment scripts and configuration remain available, but they
-have not all been qualified as rework releases. Review generated configuration
-and secrets before exposing an instance to a network.
+The inherited deployment scripts and image defaults install upstream Sub2API and
+have not all been qualified as rework releases. Follow the install guide to run
+Rework, and review the configuration and secrets before exposing an instance to a
+network.
 
 Fresh setup generates an administrator login email and password when absent.
 Generated credentials are stored in a private `admin-bootstrap.json` file in

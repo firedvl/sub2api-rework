@@ -1,53 +1,12 @@
-# Sub2API Docker Image
+# Sub2API Rework Container Image
 
-Sub2API is an AI API Gateway Platform for distributing and managing AI product subscription API quotas.
+Sub2API is an AI API gateway that shares subscription and API accounts through one set of API keys.
 
 ## Quick Start
 
-```bash
-docker run -d \
-  --name sub2api \
-  -p 8080:8080 \
-  -e DATABASE_URL="postgres://user:pass@host:5432/sub2api" \
-  -e REDIS_URL="redis://host:6379" \
-  weishaw/sub2api:latest
-```
-
-## Docker Compose
-
-```yaml
-version: '3.8'
-
-services:
-  sub2api:
-    image: weishaw/sub2api:latest
-    ports:
-      - "8080:8080"
-    environment:
-      - DATABASE_URL=postgres://postgres:postgres@db:5432/sub2api?sslmode=disable
-      - REDIS_URL=redis://redis:6379
-    depends_on:
-      - db
-      - redis
-
-  db:
-    image: postgres:15-alpine
-    environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
-      - POSTGRES_DB=sub2api
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-  redis:
-    image: redis:7-alpine
-    volumes:
-      - redis_data:/data
-
-volumes:
-  postgres_data:
-  redis_data:
-```
+Use the Compose files in the
+[deployment guide](https://github.com/firedvl/sub2api-rework/blob/main/deploy/README.md#install-rework).
+They include PostgreSQL, Redis and persistent storage.
 
 ## Startup and Database Recovery
 
@@ -65,26 +24,30 @@ Docker restores existing containers after a host restart.
 
 ## Environment Variables
 
-| Variable | Description | Required | Default |
-|----------|-------------|----------|---------|
-| `DATABASE_URL` | PostgreSQL connection string | Yes | - |
-| `REDIS_URL` | Redis connection string | Yes | - |
-| `PORT` | Server port | No | `8080` |
-| `GIN_MODE` | Gin framework mode (`debug`/`release`) | No | `release` |
+These variables configure a container that uses your own PostgreSQL and Redis.
+Mount a volume at `/app/data`: it holds the configuration and the install lock.
 
-## Supported Architectures
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AUTO_SETUP` | `false` | `true` configures the first start from these variables. Otherwise the setup wizard opens |
+| `DATABASE_HOST`, `DATABASE_PORT` | `localhost`, `5432` | PostgreSQL address |
+| `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_DBNAME` | `postgres`, empty, `sub2api` | PostgreSQL login and database |
+| `DATABASE_SSLMODE` | `disable` | PostgreSQL TLS mode |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | `localhost`, `6379`, empty | Redis connection |
+| `SERVER_PORT` | `8080` | Port inside the container |
 
-- `linux/amd64`
-- `linux/arm64`
+The backup page uses the PostgreSQL 18 tools in this image. Use PostgreSQL 17 or
+18; an older server cannot restore their backups.
 
-## Tags
+## Image Tags
 
-- `latest` - Latest stable release
-- `x.y.z` - Specific version
-- `x.y` - Latest patch of minor version
-- `x` - Latest minor of major version
+- `ghcr.io/firedvl/sub2api-rework:<version>` - one release, such as `0.2.3-rework.32`
+- `ghcr.io/firedvl/sub2api-rework:latest` - the newest release
+
+Releases with "(Simple)" in the title contain only `linux/amd64`. The others also
+contain `linux/arm64`.
 
 ## Links
 
-- [GitHub Repository](https://github.com/weishaw/sub2api)
-- [Documentation](https://github.com/weishaw/sub2api#readme)
+- [GitHub Repository](https://github.com/firedvl/sub2api-rework)
+- [Releases](https://github.com/firedvl/sub2api-rework/releases)
