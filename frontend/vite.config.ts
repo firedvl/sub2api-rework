@@ -237,7 +237,7 @@ export default defineConfig(({ mode }) => {
             }
 
             // UI 工具库（较大，单独分离）
-            if (id.includes('/@vueuse/') || id.includes('/xlsx/')) {
+            if (id.includes('/@vueuse/')) {
               return 'vendor-ui'
             }
 
@@ -256,8 +256,12 @@ export default defineConfig(({ mode }) => {
               return 'vendor-stripe'
             }
 
-            // 其他小型第三方库合并
-            return 'vendor-misc'
+            // The remaining libraries the app shell always loads. Name nothing else here: a named chunk
+            // is downloaded by every page that needs any part of it, so Excel export, payment and QR code
+            // libraries must stay with the views that import them.
+            if (id.includes('/axios/') || id.includes('/dompurify/') || id.includes('/marked/')) {
+              return 'vendor-misc'
+            }
           }
 
           // 应用代码：按入口点自动分包，不手动干预
