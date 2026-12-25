@@ -60,6 +60,18 @@ if printf '%s\n' "$normalized_config" | grep -Eiq '^flush_interval([[:space:]]|$
 	exit 1
 fi
 
+if printf '%s\n' "$normalized_config" | grep -Eq '^(health_uri|health_port|fail_duration|max_fails|unhealthy_)'; then
+	echo "Caddyfile has one backend, so health checks can only block every client" >&2
+	exit 1
+fi
+
+for client_ip_header in 'X-Real-IP {remote_host}' 'X-Forwarded-For {remote_host}' '-CF-Connecting-IP'; do
+	if ! printf '%s\n' "$normalized_config" | grep -Fqx "header_up $client_ip_header"; then
+		echo "Caddyfile must not pass on a client's own address header: missing header_up $client_ip_header" >&2
+		exit 1
+	fi
+done
+
 encode_directive_count=$(printf '%s\n' "$normalized_config" | awk '$1 == "encode" { count++ } END { print count + 0 }')
 if [ "$encode_directive_count" -ne 1 ]; then
 	echo "Caddyfile must contain exactly one explicit encode block" >&2
@@ -82,4 +94,4 @@ if [ "$actual_encode_block" != "$expected_encode_block" ]; then
 	exit 1
 fi
 
-echo "Caddyfile preserves backend cache policy, SSE streaming, and non-SSE compression"
+echo "Caddyfile preserves backend cache policy, client addresses, SSE streaming, and non-SSE compression"

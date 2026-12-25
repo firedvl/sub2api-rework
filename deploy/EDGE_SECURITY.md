@@ -99,7 +99,19 @@ server {
     large_client_header_buffers 4 16k;
     limit_conn sub2api_conn 40;
 
-    location ~ ^/(auth|api/auth)/ {
+    # Every location below inherits these headers. Nginx drops all of them for a
+    # location that sets one of its own, so repeat the full list if you do that.
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # Sub2API reads this header first. An empty value removes what a client sent.
+    proxy_set_header CF-Connecting-IP "";
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+
+    location ^~ /api/v1/auth/ {
         limit_req zone=sub2api_auth burst=10 nodelay;
         proxy_pass http://127.0.0.1:8080;
     }
@@ -112,13 +124,6 @@ server {
 
     location / {
         limit_req zone=sub2api_api burst=60 nodelay;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
         proxy_buffering off;
         proxy_request_buffering off;
         proxy_read_timeout 1800s;
@@ -148,11 +153,16 @@ processing is restricted to explicit trusted proxy CIDRs.
 ## Caddy and CDN
 
 The bundled `deploy/Caddyfile` sets a 64 KiB header limit, a 10-second header
-timeout, a 256 MiB absolute body limit, and overwrites forwarded addresses from
-the TCP peer. It is therefore a direct-to-Caddy baseline. Do not use its
-`{remote_host}` forwarding lines unchanged behind a CDN: all clients would be
-attributed to a CDN egress address, collapsing rejection aggregation and the
+timeout, a 256 MiB absolute body limit, overwrites forwarded addresses from the
+TCP peer, and removes `CF-Connecting-IP`. It is therefore a direct-to-Caddy
+baseline. Do not use its header lines unchanged behind a CDN: all clients would
+be attributed to a CDN egress address, collapsing rejection aggregation and the
 invalid-auth limiter onto unrelated users.
+
+It has one backend, so it uses no health checks and no passive failure counting.
+Without a second backend these can only block every client. Never add
+`unhealthy_status`: the gateway passes provider errors on as 5xx responses, and a
+few of them would take the whole site down.
 
 The bundled Caddy configuration leaves `flush_interval` unset so Caddy can
 automatically flush `text/event-stream` responses while still propagating
@@ -182,6 +192,7 @@ api.example.com {
 	reverse_proxy 127.0.0.1:8080 {
 		header_up X-Real-IP {client_ip}
 		header_up X-Forwarded-For {client_ip}
+		header_up CF-Connecting-IP {client_ip}
 	}
 }
 ```

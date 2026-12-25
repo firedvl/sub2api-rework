@@ -28,14 +28,12 @@ api.sub2api.com {
 	# 反向代理配置
 	# =========================================================================
 	reverse_proxy localhost:8080 {
-		# 健康检查
-		health_uri /health
-		health_interval 30s
-		health_timeout 10s
-		health_status 200
-
-		# 负载均衡策略（单节点可忽略，多节点时有用）
-		lb_policy round_robin
+		# One backend: wait up to 5 seconds for it, so a short restart delays requests instead of failing them.
+		#
+		# Health checks and passive failure counting are left out on purpose. With no second backend they
+		# can only block every client. The gateway passes provider errors on as 5xx, so "unhealthy_status"
+		# would take the whole site down after a few failed requests. With several backends, add
+		# "health_uri /health" and "fail_duration 30s", but still not "unhealthy_status".
 		lb_try_duration 5s
 		lb_try_interval 250ms
 
@@ -44,6 +42,9 @@ api.sub2api.com {
 		header_up X-Forwarded-For {remote_host}
 		header_up X-Forwarded-Proto {scheme}
 		header_up X-Forwarded-Host {host}
+		# The gateway reads this header before the ones above, so a client could fake its address.
+		# Behind Cloudflare, use the CDN setup in EDGE_SECURITY.md instead of this file as it is.
+		header_up -CF-Connecting-IP
 		# 连接池优化
 		transport http {
 			keepalive 120s
@@ -52,11 +53,6 @@ api.sub2api.com {
 			write_buffer 16KB
 			compression off
 		}
-
-		# 故障转移
-		fail_duration 30s
-		max_fails 3
-		unhealthy_status 500 502 503 504
 	}
 
 	# =========================================================================
