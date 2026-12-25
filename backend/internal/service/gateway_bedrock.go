@@ -145,8 +145,19 @@ func (s *GatewayService) forwardBedrock(
 	var firstTokenMs *int
 	var clientDisconnect bool
 	if reqStream {
-		streamResult, err := s.handleBedrockStreamingResponse(ctx, resp, c, account, startTime, reqModel)
+		readBedrockResponseAsSSE(resp)
+		writerSizeBeforeStream := c.Writer.Size()
+		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, reqModel, mappedModel, false)
 		if err != nil {
+			var sseErr *sseStreamErrorEventError
+			if errors.As(err, &sseErr) {
+				return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, mappedModel, c.Writer.Size() != writerSizeBeforeStream)
+			}
+			if partial := partialStreamUsageResult(c, resp, streamResult, reqModel, mappedModel, startTime, err); partial != nil {
+				// Bedrock's model IDs cannot be compared with the name in the answer.
+				partial.UpstreamResponseModel = ""
+				return partial, err
+			}
 			return nil, err
 		}
 		usage = streamResult.usage
