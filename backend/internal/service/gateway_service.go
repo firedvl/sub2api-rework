@@ -975,7 +975,13 @@ func (s *GatewayService) GenerateSessionHash(parsed *ParsedRequest) string {
 		_, _ = combined.WriteString(systemText)
 	}
 	contentStart := combined.Len()
-	appendMessageTextsFromRaw(&combined, parsed.MessagesRaw())
+	if parsed.protocol == "chat_completions" && s.isRewriteMessageCacheControlEnabled(context.Background()) {
+		// Claude's prompt cache belongs to one account, so every turn of a chat has to
+		// go there. The full text below changes with each turn.
+		appendResponsesSessionAnchorFromRaw(&combined, parsed.MessagesRaw())
+	} else {
+		appendMessageTextsFromRaw(&combined, parsed.MessagesRaw())
+	}
 	if combined.Len() == contentStart {
 		appendResponsesSessionAnchorFromRaw(&combined, parsed.InputRaw())
 	}

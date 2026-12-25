@@ -80,6 +80,10 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 	anthropicReq.Stream = true
 	reqStream := true
 
+	if marksPromptsForClaude(ctx, s.settingService, upstreamModel) {
+		anthropicReq.MarkForCaching()
+	}
+
 	logger.L().Debug("openai chat_completions: forwarding via native anthropic endpoint",
 		zap.Int64("account_id", account.ID),
 		zap.String("original_model", originalModel),

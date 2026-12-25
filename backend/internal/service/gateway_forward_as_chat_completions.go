@@ -66,6 +66,10 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	anthropicReq.Stream = true
 	reqStream := true
 
+	if marksPromptsForClaude(ctx, s.settingService, rulesModel) {
+		anthropicReq.MarkForCaching()
+	}
+
 	logger.L().Debug("gateway forward_as_chat_completions: model mapping applied",
 		zap.Int64("account_id", account.ID),
 		zap.String("original_model", originalModel),

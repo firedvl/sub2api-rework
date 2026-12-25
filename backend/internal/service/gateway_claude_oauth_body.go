@@ -413,13 +413,10 @@ func (s *GatewayService) applyClaudeCodeOAuthMimicryToBody(
 
 	body, _ = normalizeClaudeOAuthRequestBody(body, model, normalizeOpts)
 
-	// Phase D+E+F: messages cache 策略 + 工具名混淆 + tools[-1] 断点
-	// 对齐 Parrot transform_request 里剩余的字段级改写。顺序有语义约束：
-	//   1) messages cache：仅在配置开启时清除客户端断点并注入代理断点
-	//   2) tool rewrite：最后改 tools[*].name / tool_choice.name 并在 tools[-1]
-	//      上打断点；mapping 存入 gin.Context 供响应侧 bytes.Replace 还原。
-	body = s.rewriteMessageCacheControlIfEnabled(ctx, body)
-
+	// Phase E+F: 工具名混淆 + tools[-1] 断点
+	// 对齐 Parrot transform_request 里剩余的字段级改写：改 tools[*].name /
+	// tool_choice.name 并在 tools[-1] 上打断点；mapping 存入 gin.Context 供响应侧
+	// bytes.Replace 还原。messages 断点在格式转换时已经打好（marksPromptsForClaude）。
 	if rw := buildToolNameRewriteFromBody(body); rw != nil {
 		body = applyToolNameRewriteToBody(body, rw)
 		if c != nil {

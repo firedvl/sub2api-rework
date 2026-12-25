@@ -96,6 +96,14 @@ func (s *GatewayService) rewriteMessageCacheControlIfEnabled(ctx context.Context
 	return addMessageCacheBreakpoints(body)
 }
 
+// marksPromptsForClaude reports whether the gateway marks requests in an OpenAI format
+// for Claude's prompt cache. Other vendors' models behind Claude's format cache by
+// themselves, and some refuse the field.
+func marksPromptsForClaude(ctx context.Context, settings *SettingService, model string) bool {
+	_, isClaude := claude.ThinkingFor(model)
+	return isClaude && settings != nil && settings.IsRewriteMessageCacheControlEnabled(ctx)
+}
+
 func (s *GatewayService) isRewriteMessageCacheControlEnabled(ctx context.Context) bool {
 	if s == nil {
 		return false
