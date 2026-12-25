@@ -481,12 +481,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 	if err != nil {
 		return result, err
 	}
-	seenIdentities := make(map[string]struct{}, len(existingAccounts)+len(dataPayload.Accounts))
-	for i := range existingAccounts {
-		if identity := dataAccountIdentity(existingAccounts[i].Platform, existingAccounts[i].Type, existingAccounts[i].Credentials, existingAccounts[i].Extra); identity != "" {
-			seenIdentities[identity] = struct{}{}
-		}
-	}
+	known := newDataAccountIndex(existingAccounts)
 	for i := range dataPayload.Accounts {
 		item := normalizeDataAccount(dataPayload.Accounts[i])
 		index := item.SourceIndex
@@ -503,15 +498,13 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			result.Items = append(result.Items, DataImportRow{Index: index, Action: "failed", Name: item.Name, Message: safeValidationMessage(err)})
 			continue
 		}
-		identity := dataAccountIdentity(item.Platform, item.Type, item.Credentials, item.Extra)
-		if identity != "" {
-			if _, exists := seenIdentities[identity]; exists {
-				result.AccountSkipped++
-				result.Items = append(result.Items, DataImportRow{Index: index, Action: "skipped", Name: item.Name, Message: "duplicate account"})
-				continue
-			}
-			seenIdentities[identity] = struct{}{}
+		identity, part := dataAccountIdentity(item.Platform, item.Type, item.Credentials, item.Extra)
+		if known.find(identity, part) != nil {
+			result.AccountSkipped++
+			result.Items = append(result.Items, DataImportRow{Index: index, Action: "skipped", Name: item.Name, Message: "duplicate account"})
+			continue
 		}
+		known.add(identity, part, nil)
 
 		var proxyID *int64
 		if item.ProxyKey != nil && *item.ProxyKey != "" {
@@ -632,12 +625,7 @@ func (h *AccountHandler) previewData(ctx context.Context, req DataImportRequest)
 	if err != nil {
 		return DataPreviewResult{}, err
 	}
-	existingByIdentity := make(map[string]service.Account, len(existing))
-	for i := range existing {
-		if identity := dataAccountIdentity(existing[i].Platform, existing[i].Type, existing[i].Credentials, existing[i].Extra); identity != "" {
-			existingByIdentity[identity] = existing[i]
-		}
-	}
+	known := newDataAccountIndex(existing)
 	existingProxies, err := h.listAllProxies(ctx)
 	if err != nil {
 		return DataPreviewResult{}, err
@@ -659,7 +647,6 @@ func (h *AccountHandler) previewData(ctx context.Context, req DataImportRequest)
 		}
 		proxyKeys[key] = struct{}{}
 	}
-	seen := make(map[string]struct{}, len(payload.Accounts))
 	result := DataPreviewResult{Total: len(payload.Accounts), Items: make([]DataPreviewRow, 0, len(payload.Accounts))}
 	for i := range payload.Accounts {
 		item := normalizeDataAccount(payload.Accounts[i])
@@ -686,16 +673,15 @@ func (h *AccountHandler) previewData(ctx context.Context, req DataImportRequest)
 				continue
 			}
 		}
-		identity := dataAccountIdentity(item.Platform, item.Type, item.Credentials, item.Extra)
+		identity, part := dataAccountIdentity(item.Platform, item.Type, item.Credentials, item.Extra)
 		row.Identity = identityDisplay(identity)
 		row.CredentialHint = credentialHint(item.Credentials)
-		if identity != "" {
-			if account, ok := existingByIdentity[identity]; ok {
-				row.Status, row.DuplicateScope, row.ExistingAccountID, row.ExistingAccountName = "duplicate", "existing", account.ID, account.Name
-			} else if _, ok := seen[identity]; ok {
-				row.Status, row.DuplicateScope = "duplicate", "batch"
-			}
-			seen[identity] = struct{}{}
+		if match := known.find(identity, part); match == nil {
+			known.add(identity, part, nil)
+		} else if match.account == nil {
+			row.Status, row.DuplicateScope = "duplicate", "batch"
+		} else {
+			row.Status, row.DuplicateScope, row.ExistingAccountID, row.ExistingAccountName = "duplicate", "existing", match.account.ID, match.account.Name
 		}
 		switch row.Status {
 		case "duplicate":
@@ -772,23 +758,71 @@ func validateImportProxyOption(options *DataImportOptions, proxies []service.Pro
 	return infraerrors.BadRequest("IMPORT_PROXY_NOT_FOUND", "selected proxy is unavailable")
 }
 
-func dataAccountIdentity(platform, accountType string, credentials, extra map[string]any) string {
+// dataAccountIndex finds the accounts that a file would add a second time.
+type dataAccountIndex map[string][]dataAccountEntry
+
+type dataAccountEntry struct {
+	part    string
+	account *service.Account // nil when the account comes from the file itself
+}
+
+func newDataAccountIndex(existing []service.Account) dataAccountIndex {
+	index := make(dataAccountIndex, len(existing))
+	for i := range existing {
+		account := &existing[i]
+		identity, part := dataAccountIdentity(account.Platform, account.Type, account.Credentials, account.Extra)
+		index.add(identity, part, account)
+	}
+	return index
+}
+
+func (index dataAccountIndex) add(identity, part string, account *service.Account) {
+	if identity != "" {
+		index[identity] = append(index[identity], dataAccountEntry{part: part, account: account})
+	}
+}
+
+// find treats an unknown part as a match. A sign-in added twice breaks both copies as soon
+// as one of them refreshes its token.
+func (index dataAccountIndex) find(identity, part string) *dataAccountEntry {
+	for i, entry := range index[identity] {
+		if part == "" || entry.part == "" || part == entry.part {
+			return &index[identity][i]
+		}
+	}
+	return nil
+}
+
+// dataAccountIdentity returns the name that the provider knows an account by, and the part
+// that separates accounts with the same name: the members of a ChatGPT team, the
+// organizations of a Claude user, the projects and regions of a Google service account.
+func dataAccountIdentity(platform, accountType string, credentials, extra map[string]any) (identity, part string) {
 	platform, accountType = strings.ToLower(strings.TrimSpace(platform)), strings.ToLower(strings.TrimSpace(accountType))
 	if accountType == service.AccountTypeServiceAccount {
 		if email, err := service.VertexServiceAccountClientEmail(credentials); err == nil {
-			return identityKey(platform, "client_email", email)
+			vertex := &service.Account{Credentials: credentials}
+			return identityKey(platform, "client_email", email), vertex.VertexProjectID() + "/" + vertex.VertexLocation("")
 		}
 	}
-	for _, key := range []string{"crs_account_id", "chatgpt_account_id", "chatgpt_user_id", "account_uuid", "email", "client_email"} {
-		value := stringValue(extra, key)
-		if value == "" {
-			value = stringValue(credentials, key)
+	value := func(key string) string {
+		if v := stringValue(extra, key); v != "" {
+			return v
 		}
-		if value != "" {
-			return identityKey(platform, key, value)
+		return stringValue(credentials, key)
+	}
+	for _, key := range []struct{ name, part string }{
+		{name: "crs_account_id"},
+		{name: "chatgpt_account_id", part: "chatgpt_user_id"},
+		{name: "chatgpt_user_id"},
+		{name: "account_uuid", part: "org_uuid"},
+		{name: "email"},
+		{name: "client_email"},
+	} {
+		if name := value(key.name); name != "" {
+			return identityKey(platform, key.name, name), value(key.part)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func identityKey(platform, kind, value string) string {
@@ -1014,9 +1048,13 @@ func validateDataAccount(item DataAccount) error {
 	}
 	platform := strings.ToLower(strings.TrimSpace(item.Platform))
 	accountType := strings.ToLower(strings.TrimSpace(item.Type))
-	supported := map[string]bool{service.PlatformAnthropic: true, service.PlatformOpenAI: true, service.PlatformGemini: true, service.PlatformAntigravity: true, service.PlatformGrok: true, service.PlatformKimi: true, service.PlatformZhipu: true, service.PlatformDeepseek: true}
-	if !supported[platform] {
-		return errors.New("account platform is unsupported")
+	apiKeyOnly := service.IsMultiProtocolAPIKeyProvider(platform) || platform == service.PlatformTypeSafe
+	switch platform {
+	case service.PlatformAnthropic, service.PlatformOpenAI, service.PlatformGemini, service.PlatformAntigravity, service.PlatformGrok:
+	default:
+		if !apiKeyOnly {
+			return errors.New("account platform is unsupported")
+		}
 	}
 	switch accountType {
 	case service.AccountTypeOAuth, service.AccountTypeSetupToken, service.AccountTypeAPIKey, service.AccountTypeUpstream, service.AccountTypeBedrock, service.AccountTypeServiceAccount:
@@ -1035,13 +1073,14 @@ func validateDataAccount(item DataAccount) error {
 	if accountType == service.AccountTypeUpstream && platform != service.PlatformAntigravity {
 		return errors.New("upstream accounts require antigravity")
 	}
-	if (platform == service.PlatformKimi || platform == service.PlatformZhipu || platform == service.PlatformDeepseek) && accountType != service.AccountTypeAPIKey {
+	if apiKeyOnly && accountType != service.AccountTypeAPIKey {
 		return errors.New("this platform requires an api key")
 	}
 	if accountType == service.AccountTypeAPIKey && stringValue(item.Credentials, "api_key") == "" {
 		return errors.New("api_key is required")
 	}
-	if accountType == service.AccountTypeOAuth && stringValue(item.Credentials, "access_token") == "" && stringValue(item.Credentials, "refresh_token") == "" && stringValue(item.Credentials, "token") == "" {
+	// A Codex agent identity signs its requests with a private key and has no token.
+	if accountType == service.AccountTypeOAuth && stringValue(item.Credentials, "access_token") == "" && stringValue(item.Credentials, "refresh_token") == "" && stringValue(item.Credentials, "token") == "" && stringValue(item.Credentials, "agent_private_key") == "" {
 		return errors.New("oauth token is required")
 	}
 	if accountType == service.AccountTypeSetupToken && stringValue(item.Credentials, "setup_token") == "" && stringValue(item.Credentials, "access_token") == "" && stringValue(item.Credentials, "refresh_token") == "" && stringValue(item.Credentials, "token") == "" {
