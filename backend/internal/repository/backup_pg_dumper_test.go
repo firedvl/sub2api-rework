@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -154,4 +159,42 @@ func TestPgDumperRejectsNilDatabase(t *testing.T) {
 	reader, err := dumper.Dump(context.Background())
 	require.Nil(t, reader)
 	require.ErrorContains(t, err, "nil sql db")
+}
+
+// runTestRestore replaces psql with a shell that saves its input, and returns the arguments and that input.
+func runTestRestore(t *testing.T, data io.Reader, exitCode int) (args []string, input string, err error) {
+	t.Helper()
+	inputPath := filepath.Join(t.TempDir(), "input.sql")
+	dumper, _ := newTestPgDumper(t, func(ctx context.Context, name string, commandArgs ...string) *exec.Cmd {
+		require.Equal(t, "psql", name)
+		args = commandArgs
+		return exec.CommandContext(ctx, "sh", "-c",
+			`cat > "$1"; echo "CREATE TABLE"; if [ "$2" != 0 ]; then echo "ERROR: relation is missing" >&2; fi; exit "$2"`,
+			"psql", inputPath, strconv.Itoa(exitCode))
+	})
+	err = dumper.Restore(context.Background(), data)
+	saved, readErr := os.ReadFile(inputPath)
+	require.NoError(t, readErr)
+	return args, string(saved), err
+}
+
+func TestPgDumperRestoreCommitsCompleteInput(t *testing.T) {
+	args, input, err := runTestRestore(t, strings.NewReader("CREATE TABLE items (id int);\n"), 0)
+	require.NoError(t, err)
+	require.Equal(t, "BEGIN;\nCREATE TABLE items (id int);\n\nCOMMIT;\n", input)
+	require.Contains(t, strings.Join(args, " "), "-v ON_ERROR_STOP=1", "psql exits 0 after a failed statement without this")
+}
+
+func TestPgDumperRestoreNeverCommitsPartialInput(t *testing.T) {
+	broken := io.MultiReader(strings.NewReader("DROP TABLE items;\n"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	_, input, err := runTestRestore(t, broken, 0)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.Contains(t, input, "DROP TABLE items;")
+	require.NotContains(t, input, "COMMIT")
+}
+
+func TestPgDumperRestoreReportsOnlyTheSQLError(t *testing.T) {
+	_, _, err := runTestRestore(t, strings.NewReader("SELECT 1;\n"), 3)
+	require.ErrorContains(t, err, "ERROR: relation is missing")
+	require.NotContains(t, err.Error(), "CREATE TABLE", "progress lines hide the error in a real dump")
 }

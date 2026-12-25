@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,17 +107,26 @@ func discardSQLConnection(conn *sql.Conn) {
 	_ = conn.Close()
 }
 
-// Restore executes psql to restore from a streaming reader
+// Restore executes psql to restore from a streaming reader.
+//
+// psql treats the end of its input as success, even when the reader failed halfway, so
+// --single-transaction would commit half a database. COMMIT is therefore part of the input
+// and is only sent after data ended cleanly; without it psql exits and PostgreSQL rolls back.
 func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 	args := []string{
 		"-h", d.cfg.Host,
 		"-p", fmt.Sprintf("%d", d.cfg.Port),
 		"-U", d.cfg.User,
 		"-d", d.cfg.DBName,
-		"--single-transaction",
+		// Without this psql skips every statement after an error and still exits 0.
+		"-v", "ON_ERROR_STOP=1",
 	}
 
-	cmd := exec.CommandContext(ctx, "psql", args...)
+	commandContext := d.commandContext
+	if commandContext == nil {
+		commandContext = exec.CommandContext
+	}
+	cmd := commandContext(ctx, "psql", args...)
 	if d.cfg.Password != "" {
 		cmd.Env = append(cmd.Environ(), "PGPASSWORD="+d.cfg.Password)
 	}
@@ -123,11 +134,12 @@ func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 		cmd.Env = append(cmd.Environ(), "PGSSLMODE="+d.cfg.SSLMode)
 	}
 
-	cmd.Stdin = data
+	cmd.Stdin = io.MultiReader(strings.NewReader("BEGIN;\n"), data, strings.NewReader("\nCOMMIT;\n"))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, string(output))
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }

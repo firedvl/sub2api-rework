@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -716,6 +717,55 @@ func TestBackupService_RestoreBackup_Streaming(t *testing.T) {
 
 	// 验证 psql 收到的数据是否与原始 dump 内容一致
 	require.Equal(t, dumpContent, string(dumper.restored))
+}
+
+func TestBackupService_TruncatedDownloadNeverReachesDatabase(t *testing.T) {
+	restores := map[string]func(*BackupService, string) error{
+		"sync": func(svc *BackupService, id string) error {
+			return svc.RestoreBackup(context.Background(), id)
+		},
+		"async": func(svc *BackupService, id string) error {
+			if _, err := svc.StartRestore(context.Background(), id); err != nil {
+				return err
+			}
+			svc.wg.Wait()
+			final, err := svc.GetBackupRecord(context.Background(), id)
+			if err != nil {
+				return err
+			}
+			if final.RestoreStatus != "failed" {
+				return nil
+			}
+			return errors.New(final.RestoreError)
+		},
+	}
+	for name, restore := range restores {
+		t.Run(name, func(t *testing.T) {
+			repo := newMockSettingRepo()
+			seedS3Config(t, repo)
+			dumper := &restoreCallDumper{mockDumper: mockDumper{dumpData: entropyBackupFixture(4096)}}
+			store := newMockObjectStore()
+			svc := newTestBackupService(repo, dumper, store)
+			record, err := svc.CreateBackup(context.Background(), "manual", 14)
+			require.NoError(t, err)
+
+			archive := store.objects[record.S3Key]
+			store.objects[record.S3Key] = archive[:len(archive)/2]
+
+			require.ErrorContains(t, restore(svc, record.ID), "size mismatch")
+			require.Zero(t, dumper.restoreCalls, "psql drops tables as soon as it starts")
+		})
+	}
+}
+
+type restoreCallDumper struct {
+	mockDumper
+	restoreCalls int
+}
+
+func (d *restoreCallDumper) Restore(ctx context.Context, data io.Reader) error {
+	d.restoreCalls++
+	return d.mockDumper.Restore(ctx, data)
 }
 
 func TestBackupService_RestoreBackup_SplitParts(t *testing.T) {

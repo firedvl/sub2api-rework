@@ -912,7 +912,7 @@ func (s *BackupService) buildBackupPartKey(root string, index int) string {
 	return fmt.Sprintf("%s/payload.part-%06d", strings.TrimRight(root, "/"), index)
 }
 
-// RestoreBackup 从 S3 下载备份并流式恢复到数据库
+// RestoreBackup 从 S3 下载备份并恢复到数据库
 func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) error {
 	s.opMu.Lock()
 	if s.restoring {
@@ -944,35 +944,12 @@ func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) erro
 		return fmt.Errorf("init object store: %w", err)
 	}
 
-	if len(record.Parts) > 0 {
-		archivePath, err := s.downloadBackupParts(ctx, objectStore, record.Parts)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = cleanupBackupFiles(archivePath) }()
-		return s.restoreArchive(ctx, archivePath)
-	}
-
-	// 旧记录从 S3 流式下载
-	body, err := objectStore.Download(ctx, record.S3Key)
+	archivePath, err := s.downloadBackup(ctx, objectStore, record)
 	if err != nil {
-		return fmt.Errorf("S3 download failed: %w", err)
+		return err
 	}
-	defer func() { _ = body.Close() }()
-
-	// 流式解压 gzip -> psql（不将全部数据加载到内存）
-	gzReader, err := gzip.NewReader(body)
-	if err != nil {
-		return fmt.Errorf("gzip reader: %w", err)
-	}
-	defer func() { _ = gzReader.Close() }()
-
-	// 流式恢复
-	if err := s.dumper.Restore(ctx, gzReader); err != nil {
-		return fmt.Errorf("pg restore: %w", err)
-	}
-
-	return nil
+	defer func() { _ = cleanupBackupFiles(archivePath) }()
+	return s.restoreArchive(ctx, archivePath)
 }
 
 // StartRestore 异步恢复备份，立即返回
@@ -1053,50 +1030,14 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 	ctx, cancel := context.WithTimeout(s.bgCtx, 30*time.Minute)
 	defer cancel()
 
-	if len(record.Parts) > 0 {
-		archivePath, err := s.downloadBackupParts(ctx, objectStore, record.Parts)
-		if err != nil {
-			record.RestoreStatus = "failed"
-			record.RestoreError = err.Error()
-			_ = s.saveRestoreRecord(context.Background(), record)
-			return
-		}
+	archivePath, err := s.downloadBackup(ctx, objectStore, record)
+	if err == nil {
 		defer func() { _ = cleanupBackupFiles(archivePath) }()
-		if err := s.restoreArchive(ctx, archivePath); err != nil {
-			record.RestoreStatus = "failed"
-			record.RestoreError = fmt.Sprintf("pg restore: %v", err)
-			_ = s.saveRestoreRecord(context.Background(), record)
-			return
-		}
-		record.RestoreStatus = "completed"
-		record.RestoredAt = time.Now().Format(time.RFC3339)
-		if err := s.saveRestoreRecord(context.Background(), record); err != nil {
-			logger.LegacyPrintf("service.backup", "[Backup] 保存恢复记录失败: %v", err)
-		}
-		return
+		err = s.restoreArchive(ctx, archivePath)
 	}
-
-	body, err := objectStore.Download(ctx, record.S3Key)
 	if err != nil {
 		record.RestoreStatus = "failed"
-		record.RestoreError = fmt.Sprintf("S3 download failed: %v", err)
-		_ = s.saveRestoreRecord(context.Background(), record)
-		return
-	}
-	defer func() { _ = body.Close() }()
-
-	gzReader, err := gzip.NewReader(body)
-	if err != nil {
-		record.RestoreStatus = "failed"
-		record.RestoreError = fmt.Sprintf("gzip reader: %v", err)
-		_ = s.saveRestoreRecord(context.Background(), record)
-		return
-	}
-	defer func() { _ = gzReader.Close() }()
-
-	if err := s.dumper.Restore(ctx, gzReader); err != nil {
-		record.RestoreStatus = "failed"
-		record.RestoreError = fmt.Sprintf("pg restore: %v", err)
+		record.RestoreError = err.Error()
 		_ = s.saveRestoreRecord(context.Background(), record)
 		return
 	}
@@ -1106,6 +1047,16 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 	if err := s.saveRestoreRecord(context.Background(), record); err != nil {
 		logger.LegacyPrintf("service.backup", "[Backup] 保存恢复记录失败: %v", err)
 	}
+}
+
+// downloadBackup saves the complete archive to a local file and checks its size. A restore starts by
+// dropping tables, so it must not depend on a network stream that can stall or end early.
+func (s *BackupService) downloadBackup(ctx context.Context, objectStore BackupObjectStore, record *BackupRecord) (string, error) {
+	parts := record.Parts
+	if len(parts) == 0 {
+		parts = []BackupPart{{Index: 1, S3Key: record.S3Key, SizeBytes: record.SizeBytes}}
+	}
+	return s.downloadBackupParts(ctx, objectStore, parts)
 }
 
 func (s *BackupService) downloadBackupParts(ctx context.Context, objectStore BackupObjectStore, parts []BackupPart) (path string, err error) {
