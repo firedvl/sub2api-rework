@@ -141,6 +141,15 @@ const (
 	SSEPingFormatComment SSEPingFormat = ":\n\n"
 )
 
+// resolveSSEPingFormat sends Claude's JSON ping only to /v1/messages clients. OpenAI
+// clients read every data line as a part of the answer, and all clients skip comments.
+func resolveSSEPingFormat(c *gin.Context, configured SSEPingFormat) SSEPingFormat {
+	if configured == SSEPingFormatClaude && GetInboundEndpoint(c) != EndpointMessages {
+		return SSEPingFormatComment
+	}
+	return configured
+}
+
 // ConcurrencyError represents a concurrency limit error with context
 type ConcurrencyError struct {
 	SlotType  string
@@ -379,7 +388,8 @@ func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType 
 	}
 
 	// Determine if ping is needed (streaming + ping format defined)
-	needPing := isStream && h.pingFormat != ""
+	pingFormat := resolveSSEPingFormat(c, h.pingFormat)
+	needPing := isStream && pingFormat != ""
 
 	var flusher http.Flusher
 	if needPing {
@@ -422,7 +432,7 @@ func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType 
 				c.Header("X-Accel-Buffering", "no")
 				*streamStarted = true
 			}
-			written, err := fmt.Fprint(c.Writer, string(h.pingFormat))
+			written, err := fmt.Fprint(c.Writer, string(pingFormat))
 			if err != nil {
 				return nil, err
 			}

@@ -149,7 +149,9 @@ const claudeAnswer = "event: message_start\n" +
 // a part of the answer, and an error after them must reach the program.
 func TestClaudeAccountsServeClientsThatWaited(t *testing.T) {
 	requests := map[string]string{
-		"/v1/messages": `{"model":"claude-sonnet-4-6","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+		"/v1/messages":         `{"model":"claude-sonnet-4-6","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+		"/v1/chat/completions": `{"model":"claude-sonnet-4-6","stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+		"/v1/responses":        `{"model":"claude-sonnet-4-6","stream":true,"input":"hi"}`,
 	}
 	const overloaded = `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
 	const refused = `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long"}}`

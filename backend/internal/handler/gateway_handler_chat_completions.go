@@ -426,7 +426,8 @@ func (h *GatewayHandler) handleCCFailoverExhausted(c *gin.Context, lastErr *serv
 			return
 		}
 	}
-	if streamStarted {
+	// A client that got nothing but pings still needs the error.
+	if streamStarted && !gatewayStreamHasOnlyHeartbeats(c) {
 		return
 	}
 	if lastErr != nil {
