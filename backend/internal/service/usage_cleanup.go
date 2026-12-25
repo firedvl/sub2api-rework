@@ -36,6 +36,11 @@ type UsageCleanupFilters struct {
 	RequestType *int16    `json:"request_type,omitempty"`
 	Stream      *bool     `json:"stream,omitempty"`
 	BillingType *int8     `json:"billing_type,omitempty"`
+
+	// RecomputeFrom is not a filter: from this day on, the task may recompute the
+	// dashboard totals. It is stored with the filters, so that a task that was
+	// interrupted and goes on later still knows it.
+	RecomputeFrom time.Time `json:"recompute_from,omitzero"`
 }
 
 // UsageCleanupTask 表示使用记录清理任务

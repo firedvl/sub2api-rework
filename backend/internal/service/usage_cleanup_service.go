@@ -139,6 +139,11 @@ func (s *UsageCleanupService) CreateTask(ctx context.Context, filters UsageClean
 		logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] create_task rejected: operator=%d err=%v %s", createdBy, err, describeUsageCleanupFilters(filters))
 		return nil, err
 	}
+	recomputeFrom, err := s.dashboard.recomputableFrom(ctx, filters.StartTime)
+	if err != nil {
+		return nil, fmt.Errorf("create cleanup task: %w", err)
+	}
+	filters.RecomputeFrom = recomputeFrom
 
 	task := &UsageCleanupTask{
 		Status:    UsageCleanupStatusPending,
@@ -197,6 +202,16 @@ func (s *UsageCleanupService) executeTask(ctx context.Context, task *UsageCleanu
 	logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] task started: task=%d batch_size=%d deleted_rows=%d %s", task.ID, batchSize, deletedTotal, describeUsageCleanupFilters(task.Filters))
 	var batchNum int
 
+	recomputeFrom := task.Filters.RecomputeFrom
+	if recomputeFrom.IsZero() { // created by an older version
+		var err error
+		recomputeFrom, err = s.dashboard.recomputableFrom(ctx, task.Filters.StartTime)
+		if err != nil {
+			s.markTaskFailed(task.ID, deletedTotal, err)
+			return
+		}
+	}
+
 	for {
 		if ctx != nil && ctx.Err() != nil {
 			logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] task interrupted: task=%d err=%v", task.ID, ctx.Err())
@@ -248,10 +263,12 @@ func (s *UsageCleanupService) executeTask(ctx context.Context, task *UsageCleanu
 	}
 
 	if s.dashboard != nil {
-		if err := s.dashboard.TriggerRecomputeRange(task.Filters.StartTime, task.Filters.EndTime); err != nil {
+		if !task.Filters.EndTime.After(recomputeFrom) {
+			logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] dashboard totals kept, their logs were deleted earlier: task=%d complete_from=%s", task.ID, recomputeFrom.UTC().Format(time.RFC3339))
+		} else if err := s.dashboard.TriggerRecomputeRange(recomputeFrom, task.Filters.EndTime); err != nil {
 			logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] trigger dashboard recompute failed: task=%d err=%v", task.ID, err)
 		} else {
-			logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] trigger dashboard recompute: task=%d start=%s end=%s", task.ID, task.Filters.StartTime.UTC().Format(time.RFC3339), task.Filters.EndTime.UTC().Format(time.RFC3339))
+			logger.LegacyPrintf("service.usage_cleanup", "[UsageCleanup] trigger dashboard recompute: task=%d start=%s end=%s", task.ID, recomputeFrom.UTC().Format(time.RFC3339), task.Filters.EndTime.UTC().Format(time.RFC3339))
 		}
 	}
 }

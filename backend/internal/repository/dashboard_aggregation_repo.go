@@ -112,23 +112,16 @@ func (r *dashboardAggregationRepository) RecomputeRange(ctx context.Context, sta
 	if r == nil || r.sql == nil {
 		return nil
 	}
-	loc := timezone.Location()
-	startLocal := start.In(loc)
-	endLocal := end.In(loc)
-	if !endLocal.After(startLocal) {
+	if !end.After(start) {
 		return nil
 	}
 
-	hourStart := startLocal.Truncate(time.Hour)
-	hourEnd := endLocal.Truncate(time.Hour)
-	if endLocal.After(hourEnd) {
-		hourEnd = hourEnd.Add(time.Hour)
-	}
-
-	dayStart := truncateToDay(startLocal)
-	dayEnd := truncateToDay(endLocal)
-	if endLocal.After(dayEnd) {
-		dayEnd = dayEnd.Add(24 * time.Hour)
+	// Rebuild whole days. A daily total is the sum of its hours, and of old days
+	// only the hours rebuilt here are left.
+	dayStart := truncateToDay(start)
+	dayEnd := truncateToDay(end)
+	if end.After(dayEnd) {
+		dayEnd = dayEnd.AddDate(0, 0, 1)
 	}
 
 	// 尽量使用事务保证范围内的一致性（允许在非 *sql.DB 的情况下退化为非事务执行）。
@@ -146,7 +139,7 @@ func (r *dashboardAggregationRepository) RecomputeRange(ctx context.Context, sta
 			return err
 		}
 		txRepo := newDashboardAggregationRepositoryWithSQL(tx)
-		if err := txRepo.recomputeRangeInTx(ctx, hourStart, hourEnd, dayStart, dayEnd); err != nil {
+		if err := txRepo.recomputeRangeInTx(ctx, dayStart, dayEnd); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
@@ -156,15 +149,15 @@ func (r *dashboardAggregationRepository) RecomputeRange(ctx context.Context, sta
 		}
 		return tx.Commit()
 	}
-	return r.recomputeRangeInTx(ctx, hourStart, hourEnd, dayStart, dayEnd)
+	return r.recomputeRangeInTx(ctx, dayStart, dayEnd)
 }
 
-func (r *dashboardAggregationRepository) recomputeRangeInTx(ctx context.Context, hourStart, hourEnd, dayStart, dayEnd time.Time) error {
+func (r *dashboardAggregationRepository) recomputeRangeInTx(ctx context.Context, dayStart, dayEnd time.Time) error {
 	// 先清空范围内桶，再重建（避免仅增量插入导致活跃用户等指标无法回退）。
-	if _, err := r.sql.ExecContext(ctx, "DELETE FROM usage_dashboard_hourly WHERE bucket_start >= $1 AND bucket_start < $2", hourStart, hourEnd); err != nil {
+	if _, err := r.sql.ExecContext(ctx, "DELETE FROM usage_dashboard_hourly WHERE bucket_start >= $1 AND bucket_start < $2", dayStart, dayEnd); err != nil {
 		return err
 	}
-	if _, err := r.sql.ExecContext(ctx, "DELETE FROM usage_dashboard_hourly_users WHERE bucket_start >= $1 AND bucket_start < $2", hourStart, hourEnd); err != nil {
+	if _, err := r.sql.ExecContext(ctx, "DELETE FROM usage_dashboard_hourly_users WHERE bucket_start >= $1 AND bucket_start < $2", dayStart, dayEnd); err != nil {
 		return err
 	}
 	if _, err := r.sql.ExecContext(ctx, "DELETE FROM usage_dashboard_daily WHERE bucket_date >= $1::date AND bucket_date < $2::date", dayStart, dayEnd); err != nil {
@@ -174,19 +167,48 @@ func (r *dashboardAggregationRepository) recomputeRangeInTx(ctx context.Context,
 		return err
 	}
 
-	if err := r.insertHourlyActiveUsers(ctx, hourStart, hourEnd); err != nil {
+	if err := r.insertHourlyActiveUsers(ctx, dayStart, dayEnd); err != nil {
 		return err
 	}
-	if err := r.insertDailyActiveUsers(ctx, hourStart, hourEnd); err != nil {
+	if err := r.insertDailyActiveUsers(ctx, dayStart, dayEnd); err != nil {
 		return err
 	}
-	if err := r.upsertHourlyAggregates(ctx, hourStart, hourEnd); err != nil {
+	if err := r.upsertHourlyAggregates(ctx, dayStart, dayEnd); err != nil {
 		return err
 	}
 	if err := r.upsertDailyAggregates(ctx, dayStart, dayEnd); err != nil {
 		return err
 	}
 	return nil
+}
+
+// FirstCompleteUsageDay returns the start of the first day that still has all its
+// usage logs. Logs are removed from the oldest on, so only the day of the oldest
+// one can have lost some; its total then counts more requests than are left.
+func (r *dashboardAggregationRepository) FirstCompleteUsageDay(ctx context.Context) (time.Time, error) {
+	var oldest sql.NullTime
+	if err := scanSingleRow(ctx, r.sql, "SELECT MIN(created_at) FROM usage_logs", nil, &oldest); err != nil {
+		return time.Time{}, err
+	}
+	if !oldest.Valid {
+		return truncateToDay(r.now()).AddDate(0, 0, 1), nil
+	}
+	day := truncateToDay(oldest.Time)
+	nextDay := day.AddDate(0, 0, 1)
+	var logsMissing bool
+	if err := scanSingleRow(ctx, r.sql, `
+		SELECT COALESCE((
+			SELECT total_requests FROM usage_dashboard_daily WHERE bucket_date = $1::date
+		), 0) > (
+			SELECT COUNT(*) FROM usage_logs WHERE created_at >= $2 AND created_at < $3
+		)
+	`, []any{day, day, nextDay}, &logsMissing); err != nil {
+		return time.Time{}, err
+	}
+	if logsMissing {
+		return nextDay, nil
+	}
+	return day, nil
 }
 
 func (r *dashboardAggregationRepository) GetAggregationWatermark(ctx context.Context) (time.Time, error) {

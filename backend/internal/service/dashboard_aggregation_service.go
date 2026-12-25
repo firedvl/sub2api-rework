@@ -52,6 +52,12 @@ type DashboardAggregationRepository interface {
 	EnsureUsageLogsPartitions(ctx context.Context, now time.Time) error
 }
 
+// UsageLogCoverageRepository is an optional capability of the aggregation repository.
+type UsageLogCoverageRepository interface {
+	// FirstCompleteUsageDay returns the start of the first day that still has all its usage logs.
+	FirstCompleteUsageDay(ctx context.Context) (time.Time, error)
+}
+
 // DashboardAggregationService 负责定时聚合与回填。
 type DashboardAggregationService struct {
 	repo                 DashboardAggregationRepository
@@ -184,6 +190,28 @@ func (s *DashboardAggregationService) TriggerRecomputeRange(start, end time.Time
 		logger.LegacyPrintf("service.dashboard_aggregation", "[DashboardAggregation] 重新计算放弃: 聚合作业持续占用")
 	}()
 	return nil
+}
+
+// recomputableFrom moves start to the first day that can be recomputed. Retention
+// deletes old usage logs but keeps their totals, and a recompute would replace
+// those totals with the logs that are left. Ask before deleting logs: afterwards
+// nothing tells whose requests the totals should still contain.
+func (s *DashboardAggregationService) recomputableFrom(ctx context.Context, start time.Time) (time.Time, error) {
+	if s == nil || !s.cfg.Enabled {
+		return start, nil
+	}
+	repo, ok := s.repo.(UsageLogCoverageRepository)
+	if !ok {
+		return start, nil
+	}
+	first, err := repo.FirstCompleteUsageDay(ctx)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("find the first day with all usage logs: %w", err)
+	}
+	if first.After(start) {
+		return first, nil
+	}
+	return start, nil
 }
 
 func (s *DashboardAggregationService) recomputeRecentDays() {
