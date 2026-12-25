@@ -10,9 +10,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -425,6 +427,77 @@ func TestFrontendServer_ServeIndexHTML(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Header().Get("Content-Type"), "text/html")
 	})
+}
+
+var inlineScriptTag = regexp.MustCompile(`<script\b[^>]*>`)
+
+// The default policy blocks an inline script without the request's nonce.
+func TestEveryInlineScriptIsAllowedByTheRequestPolicy(t *testing.T) {
+	working := &mockSettingsProvider{settings: map[string]string{"test": "value"}}
+	failing := &mockSettingsProvider{err: context.DeadlineExceeded}
+
+	for name, frontend := range map[string]func() gin.HandlerFunc{
+		"settings_injected":    func() gin.HandlerFunc { return newTestFrontend(t, working) },
+		"settings_unavailable": func() gin.HandlerFunc { return newTestFrontend(t, failing) },
+		"setup_wizard":         ServeEmbeddedFrontend,
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := gin.New()
+			router.Use(middleware.SecurityHeaders(config.CSPConfig{Enabled: true}, nil), frontend())
+
+			// The second request comes from the page cache.
+			for range 2 {
+				for _, path := range []string{"/", "/login"} {
+					w := httptest.NewRecorder()
+					router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+
+					policy := w.Header().Get("Content-Security-Policy")
+					nonce := regexp.MustCompile(`'nonce-([^']+)'`).FindStringSubmatch(policy)
+					require.Len(t, nonce, 2, "policy has no nonce: %s", policy)
+
+					inline := 0
+					for _, tag := range inlineScriptTag.FindAllString(w.Body.String(), -1) {
+						if strings.Contains(tag, " src=") {
+							continue
+						}
+						inline++
+						assert.Contains(t, tag, `nonce="`+nonce[1]+`"`, path)
+					}
+					assert.NotZero(t, inline, "the page applies the saved theme inline")
+				}
+			}
+		})
+	}
+}
+
+// A browser keeps the stored page after a 304. A policy with a new nonce would no longer match it.
+func TestNotModifiedPageKeepsItsStoredPolicy(t *testing.T) {
+	router := gin.New()
+	router.Use(
+		middleware.SecurityHeaders(config.CSPConfig{Enabled: true}, nil),
+		newTestFrontend(t, &mockSettingsProvider{settings: map[string]string{"test": "value"}}),
+	)
+
+	first := httptest.NewRecorder()
+	router.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.NotEmpty(t, first.Header().Get("Content-Security-Policy"))
+
+	revalidate := httptest.NewRequest(http.MethodGet, "/", nil)
+	revalidate.Header.Set("If-None-Match", first.Header().Get("ETag"))
+	second := httptest.NewRecorder()
+	router.ServeHTTP(second, revalidate)
+
+	require.Equal(t, http.StatusNotModified, second.Code)
+	assert.Empty(t, second.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, first.Header().Get("ETag"), second.Header().Get("ETag"))
+	assert.Equal(t, "no-cache", second.Header().Get("Cache-Control"))
+}
+
+func newTestFrontend(t *testing.T, settings PublicSettingsProvider) gin.HandlerFunc {
+	t.Helper()
+	server, err := NewFrontendServer(settings)
+	require.NoError(t, err)
+	return server.Middleware()
 }
 
 func TestFrontendServer_InvalidateCache(t *testing.T) {

@@ -32,6 +32,8 @@ describe('operator identity', () => {
     expect(html).toContain('<html lang="en">')
     expect(html).toContain('<title data-operator-brand>Gateway</title>')
     expect(html).toContain('href="/logo.svg"')
+    // The default Content-Security-Policy blocks an inline script without the server's nonce.
+    expect(html.match(/<script(?![^>]*\bsrc=)[^>]*>/g)).toEqual(['<script nonce="__CSP_NONCE_VALUE__">'])
     expect(logo).toContain('<title id="title">Gateway</title>')
     expect(logo.match(/#[\da-f]{6}/gi)).toEqual(['#111111', '#ffffff'])
     expect(logo).not.toMatch(/gradient/i)
