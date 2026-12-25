@@ -194,6 +194,12 @@ export default {
   setup: {
     title: 'Gateway 安装向导',
     description: '配置 Sub2API Rework',
+    steps: {
+      database: '数据库',
+      redis: 'Redis',
+      admin: '管理员',
+      review: '确认'
+    },
     database: {
       title: '数据库配置',
       description: '连接到您的 PostgreSQL 数据库',
@@ -202,6 +208,7 @@ export default {
       username: '用户名',
       password: '密码',
       databaseName: '数据库名称',
+      databaseNameHint: '不存在时会自动创建',
       sslMode: 'SSL 模式',
       passwordPlaceholder: '密码',
       ssl: {
@@ -239,18 +246,19 @@ export default {
       description: '检查您的配置并完成安装',
       database: '数据库',
       redis: 'Redis',
-      adminEmail: '管理员邮箱'
+      adminEmail: '管理员邮箱',
+      timezone: '时区',
+      timezoneHint: '用量统计以该时区的零点作为新一天的开始'
     },
     status: {
       testing: '测试中...',
-      success: '连接成功',
-      testConnection: '测试连接',
       installing: '安装中...',
       completeInstallation: '完成安装',
       completed: '安装完成！',
       redirecting: '正在跳转到登录页面...',
       restarting: '服务正在重启，请稍候...',
-      timeout: '服务重启时间超出预期，请手动刷新页面。'
+      timeout: '服务重启时间超出预期，请手动刷新页面。',
+      failed: '出现错误，请重试。'
     }
   },
 

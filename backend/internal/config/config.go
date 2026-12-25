@@ -3829,6 +3829,12 @@ func generateJWTSecret(byteLength int) (string, error) {
 // such as during setup wizard startup.
 // Priority: environment variables > config file > defaults.
 func GetServerAddress() string {
+	host, port := GetServerHostPort()
+	return fmt.Sprintf("%s:%d", host, port)
+}
+
+// GetServerHostPort returns the same address as GetServerAddress in two parts.
+func GetServerHostPort() (string, int) {
 	v := viper.New()
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
@@ -3843,9 +3849,7 @@ func GetServerAddress() string {
 	// Try to read config file (ignore errors if not found)
 	_ = v.ReadInConfig()
 
-	host := v.GetString("server.host")
-	port := v.GetInt("server.port")
-	return fmt.Sprintf("%s:%d", host, port)
+	return v.GetString("server.host"), v.GetInt("server.port")
 }
 
 // ValidateAbsoluteHTTPURL 验证是否为有效的绝对 HTTP(S) URL

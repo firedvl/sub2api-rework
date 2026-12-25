@@ -2528,7 +2528,8 @@
     font-size: 0.875rem;
   }
 
-  .auth-codex-shell .input {
+  .auth-codex-shell .input,
+  .auth-codex-shell button.select-trigger {
     min-height: 2.5rem;
   }
 

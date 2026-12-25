@@ -41,17 +41,12 @@ export interface AdminConfig {
   password: string
 }
 
-export interface ServerConfig {
-  host: string
-  port: number
-  mode: string
-}
-
 export interface InstallRequest {
   database: DatabaseConfig
   redis: RedisConfig
   admin: AdminConfig
-  server: ServerConfig
+  /** IANA name, such as America/New_York */
+  timezone: string
 }
 
 export interface InstallResponse {
@@ -82,9 +77,9 @@ export async function testRedis(config: RedisConfig): Promise<void> {
 }
 
 /**
- * Perform installation
+ * Perform installation. The server allows the database migrations alone 60 seconds.
  */
 export async function install(config: InstallRequest): Promise<InstallResponse> {
-  const response = await setupClient.post('/setup/install', config)
+  const response = await setupClient.post('/setup/install', config, { timeout: 90000 })
   return response.data.data
 }

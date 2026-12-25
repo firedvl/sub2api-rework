@@ -33,6 +33,7 @@ const (
 	defaultUserConcurrency     = 5
 	simpleModeAdminConcurrency = 30
 	defaultMigrationTimeout    = 60 * time.Second
+	defaultTimezone            = "Asia/Shanghai"
 )
 
 func setupDefaultAdminConcurrency() int {
@@ -181,11 +182,49 @@ func NeedsSetup() bool {
 	return true
 }
 
+// databaseConfig lets setup build connection strings exactly like the gateway does.
+func (cfg *DatabaseConfig) databaseConfig(dbName string) *config.DatabaseConfig {
+	return &config.DatabaseConfig{
+		Host:     cfg.Host,
+		Port:     cfg.Port,
+		User:     cfg.User,
+		Password: cfg.Password,
+		DBName:   dbName,
+		SSLMode:  cfg.SSLMode,
+	}
+}
+
 func buildPostgresDSN(cfg *DatabaseConfig, dbName string) string {
-	return fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		cfg.Host, cfg.Port, cfg.User, cfg.Password, dbName, cfg.SSLMode,
-	)
+	return cfg.databaseConfig(dbName).DSN()
+}
+
+// postgresDSN includes the time zone, so a zone PostgreSQL does not know fails
+// during setup and not at the first start.
+func (cfg *SetupConfig) postgresDSN() string {
+	return cfg.Database.databaseConfig(cfg.Database.DBName).DSNWithTimezone(cfg.timezone())
+}
+
+func (cfg *SetupConfig) timezone() string {
+	if cfg.Timezone == "" {
+		return defaultTimezone
+	}
+	return cfg.Timezone
+}
+
+// withDefaults keeps the address the wizard is served on. The browser cannot
+// know it: a proxy, a tunnel or a container port mapping may sit in between.
+func (s ServerConfig) withDefaults() ServerConfig {
+	host, port := config.GetServerHostPort()
+	if s.Host == "" {
+		s.Host = host
+	}
+	if s.Port == 0 {
+		s.Port = port
+	}
+	if s.Mode == "" {
+		s.Mode = "release"
+	}
+	return s
 }
 
 func openAndPingPostgresDatabase(cfg *DatabaseConfig, dbName string) (*sql.DB, error) {
@@ -351,13 +390,7 @@ func createInstallLock() error {
 }
 
 func initializeDatabase(cfg *SetupConfig) error {
-	dsn := fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		cfg.Database.Host, cfg.Database.Port, cfg.Database.User,
-		cfg.Database.Password, cfg.Database.DBName, cfg.Database.SSLMode,
-	)
-
-	db, err := sql.Open("postgres", dsn)
+	db, err := sql.Open("postgres", cfg.postgresDSN())
 	if err != nil {
 		return err
 	}
@@ -381,13 +414,7 @@ func (cfg *SetupConfig) migrationTimeout() time.Duration {
 }
 
 func createAdminUser(cfg *SetupConfig) (bool, string, error) {
-	dsn := fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		cfg.Database.Host, cfg.Database.Port, cfg.Database.User,
-		cfg.Database.Password, cfg.Database.DBName, cfg.Database.SSLMode,
-	)
-
-	db, err := sql.Open("postgres", dsn)
+	db, err := sql.Open("postgres", cfg.postgresDSN())
 	if err != nil {
 		return false, "", err
 	}
@@ -524,12 +551,6 @@ func saveBootstrapCredentials(credentials AdminConfig) error {
 }
 
 func writeConfigFile(cfg *SetupConfig) error {
-	// Ensure timezone has a default value
-	tz := cfg.Timezone
-	if tz == "" {
-		tz = "Asia/Shanghai"
-	}
-
 	// Prepare config for YAML (exclude sensitive data and admin config)
 	yamlConfig := struct {
 		Server   ServerConfig   `yaml:"server"`
@@ -568,7 +589,7 @@ func writeConfigFile(cfg *SetupConfig) error {
 			APIKeyPrefix:    "sk-",
 			RateMultiplier:  1.0,
 		},
-		Timezone: tz,
+		Timezone: cfg.timezone(),
 	}
 
 	data, err := yaml.Marshal(&yamlConfig)
@@ -624,7 +645,7 @@ func AutoSetupFromEnv() error {
 	// Get timezone from TZ or TIMEZONE env var (TZ is standard for Docker)
 	tz := getEnvOrDefault("TZ", "")
 	if tz == "" {
-		tz = getEnvOrDefault("TIMEZONE", "Asia/Shanghai")
+		tz = getEnvOrDefault("TIMEZONE", defaultTimezone)
 	}
 
 	// Build config from environment variables

@@ -123,6 +123,9 @@ func runSetupServer() {
 	// Register setup routes
 	setup.RegisterRoutes(r)
 
+	// Open the wizard directly. The sign-in page would flash first and log failed requests.
+	r.GET("/", func(c *gin.Context) { c.Redirect(http.StatusFound, "/setup") })
+
 	// Serve embedded frontend if available
 	if web.HasEmbeddedFrontend() {
 		r.Use(web.ServeEmbeddedFrontend())

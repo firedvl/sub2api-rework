@@ -244,6 +244,7 @@ type InstallRequest struct {
 	Redis    RedisConfig    `json:"redis" binding:"required"`
 	Admin    AdminConfig    `json:"admin" binding:"required"`
 	Server   ServerConfig   `json:"server"`
+	Timezone string         `json:"timezone"`
 }
 
 // install performs the installation
@@ -324,6 +325,12 @@ func install(c *gin.Context) {
 		return
 	}
 
+	// "Local" loads in Go, but PostgreSQL does not know it.
+	if _, err := time.LoadLocation(req.Timezone); err != nil || req.Timezone == "Local" {
+		response.Error(c, http.StatusBadRequest, "Unknown time zone: "+req.Timezone)
+		return
+	}
+
 	// ========== SET DEFAULTS ==========
 	if req.Database.SSLMode == "" {
 		req.Database.SSLMode = "disable"
@@ -332,15 +339,7 @@ func install(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, "Invalid SSL mode")
 		return
 	}
-	if req.Server.Host == "" {
-		req.Server.Host = "0.0.0.0"
-	}
-	if req.Server.Port == 0 {
-		req.Server.Port = 8080
-	}
-	if req.Server.Mode == "" {
-		req.Server.Mode = "release"
-	}
+	req.Server = req.Server.withDefaults()
 	// Validate server mode
 	if req.Server.Mode != "release" && req.Server.Mode != "debug" {
 		response.Error(c, http.StatusBadRequest, "Invalid server mode (must be 'release' or 'debug')")
@@ -355,6 +354,7 @@ func install(c *gin.Context) {
 		JWT: JWTConfig{
 			ExpireHour: 24,
 		},
+		Timezone: req.Timezone,
 	}
 
 	if err := Install(cfg); err != nil {

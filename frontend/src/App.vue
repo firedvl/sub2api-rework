@@ -146,8 +146,9 @@ onMounted(async () => {
   // Check if setup is needed
   try {
     const status = await getSetupStatus()
-    if (status.needs_setup && route.path !== '/setup') {
-      router.replace('/setup')
+    if (status.needs_setup) {
+      // The settings API does not exist until setup is complete.
+      if (route.path !== '/setup') router.replace('/setup')
       return
     }
   } catch {

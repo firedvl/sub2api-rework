@@ -194,6 +194,12 @@ export default {
   setup: {
     title: 'Gateway Setup',
     description: 'Configure Sub2API Rework',
+    steps: {
+      database: 'Database',
+      redis: 'Redis',
+      admin: 'Admin',
+      review: 'Review'
+    },
     database: {
       title: 'Database Configuration',
       description: 'Connect to your PostgreSQL database',
@@ -202,6 +208,7 @@ export default {
       username: 'Username',
       password: 'Password',
       databaseName: 'Database Name',
+      databaseNameHint: 'Created for you if it does not exist',
       sslMode: 'SSL Mode',
       passwordPlaceholder: 'Password',
       ssl: {
@@ -239,18 +246,19 @@ export default {
       description: 'Review your configuration and complete setup',
       database: 'Database',
       redis: 'Redis',
-      adminEmail: 'Admin Email'
+      adminEmail: 'Admin Email',
+      timezone: 'Time zone',
+      timezoneHint: 'A new day of usage starts at midnight in this time zone'
     },
     status: {
       testing: 'Testing...',
-      success: 'Connection Successful',
-      testConnection: 'Test Connection',
       installing: 'Installing...',
       completeInstallation: 'Complete Installation',
       completed: 'Installation completed!',
       redirecting: 'Redirecting to login page...',
       restarting: 'Service is restarting, please wait...',
-      timeout: 'Service restart is taking longer than expected. Please refresh the page manually.'
+      timeout: 'Service restart is taking longer than expected. Please refresh the page manually.',
+      failed: 'Something went wrong. Please try again.'
     }
   },
 
