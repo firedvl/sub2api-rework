@@ -739,6 +739,12 @@ func openAIWSRawPayloadHasToolCallOutput(payload []byte) bool {
 	return false
 }
 
+func isOpenAIWSModelItem(item json.RawMessage) bool {
+	fields := gjson.GetManyBytes(item, "type", "role")
+	itemType := fields[0].String()
+	return fields[1].String() == "assistant" || itemType == "reasoning" || strings.HasSuffix(itemType, "_call")
+}
+
 // buildOpenAIWSReplayInputSequenceFromItems 基于已解析的当前 turn input 构建
 // replay 序列。返回序列的正文与 previousFullInput/currentItems 共享所有权
 // （见 combineOpenAIWSReplayItems 上方的所有权不变式），头数组可能直接转移自
@@ -757,7 +763,13 @@ func buildOpenAIWSReplayInputSequenceFromItems(
 	if !currentExists || len(currentItems) == 0 {
 		return previousFullInput, true
 	}
-	if openAIWSRawItemsHasPrefix(currentItems, previousFullInput) {
+	// A client that repeats the whole chat has its own copy of the last answer,
+	// so only what came before that answer has to match.
+	sent := len(previousFullInput)
+	for sent > 0 && isOpenAIWSModelItem(previousFullInput[sent-1]) {
+		sent--
+	}
+	if sent > 0 && len(currentItems) > sent && openAIWSRawItemsHasPrefix(currentItems, previousFullInput[:sent]) {
 		return currentItems, true
 	}
 	merged := make([]json.RawMessage, 0, len(previousFullInput)+len(currentItems))

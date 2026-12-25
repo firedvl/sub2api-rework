@@ -237,7 +237,7 @@ func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t 
 		require.Contains(t, input.Raw, "first")
 		require.Contains(t, input.Raw, "first-ok")
 		require.Contains(t, input.Raw, "second")
-		require.Equal(t, 1, strings.Count(input.Raw, `"id":"fc_1"`))
+		require.Equal(t, 1, strings.Count(input.Raw, `"name":"inspect"`))
 		require.Equal(t, 2, strings.Count(input.Raw, `"call_id":"call_1"`))
 		require.Equal(t, "client-session", gjson.GetBytes(retryPayload, "client_metadata.session_id").String())
 		require.Equal(t, "client-thread", gjson.GetBytes(retryPayload, "client_metadata.thread_id").String())

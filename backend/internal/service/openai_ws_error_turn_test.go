@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -15,15 +16,16 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 )
 
 // Set once for the whole test binary, because sessions of earlier tests may
 // still read it while they shut down.
 func init() { openAIWSErrorFollowUpWait = 200 * time.Millisecond }
 
-// scriptedWSUpstream is a real WebSocket server. It answers each request with
-// the next entry of the script and then stays silent with the socket open,
-// which is what OpenAI does after it rejected a request.
+// scriptedWSUpstream is a real server. It answers each request with the next
+// entry of the script. A WebSocket then stays open and silent, which is what
+// OpenAI does after it rejected a request. Plain HTTP requests get an SSE stream.
 type scriptedWSUpstream struct {
 	url string
 
@@ -42,6 +44,14 @@ func newScriptedWSUpstream(t *testing.T, script ...[]string) *scriptedWSUpstream
 	upstream := &scriptedWSUpstream{script: script}
 	conns := atomic.Int32{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") == "" {
+			payload, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, event := range upstream.answer(0, payload) {
+				_, _ = io.WriteString(w, "data: "+event+"\n\n")
+			}
+			return
+		}
 		conn, err := coderws.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -75,6 +85,14 @@ func (u *scriptedWSUpstream) answer(conn int, payload []byte) []string {
 	events := u.script[0]
 	u.script = u.script[1:]
 	return events
+}
+
+func (u *scriptedWSUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func (u *scriptedWSUpstream) DoWithTLS(req *http.Request, _ string, _ int64, _ int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 func (u *scriptedWSUpstream) received() []scriptedWSRequest {
@@ -111,7 +129,7 @@ func openErrorTurnSession(t *testing.T, mode string, upstream *scriptedWSUpstrea
 	account.Extra["openai_apikey_responses_websockets_v2_mode"] = mode
 	svc := &OpenAIGatewayService{
 		cfg:              cfg,
-		httpUpstream:     &httpUpstreamRecorder{},
+		httpUpstream:     upstream,
 		cache:            &stubGatewayCache{},
 		openaiWSResolver: NewOpenAIWSProtocolResolver(cfg),
 		toolCorrector:    NewCodexToolCorrector(),
@@ -139,6 +157,7 @@ func errorTurnConfig() *config.Config {
 	cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 4
 	cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 4
 	cfg.Gateway.OpenAIWS.QueueLimitPerConn = 8
+	cfg.Gateway.OpenAIWS.IngressPreviousResponseRecoveryEnabled = true
 	return cfg
 }
 

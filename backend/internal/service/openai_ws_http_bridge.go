@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 const (
@@ -257,77 +258,44 @@ func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, er
 	return json.Marshal(body)
 }
 
-type openAIWSToolCallReplayCollector struct {
-	items    []json.RawMessage
-	seen     map[string]struct{}
-	allItems []json.RawMessage
-	allSeen  map[string]struct{}
+// openAIWSReplayCollector gathers the model's answer to one request, so that
+// the gateway can send the chat so far when the provider no longer has it.
+type openAIWSReplayCollector struct {
+	items         []json.RawMessage
+	seen          map[string]struct{}
+	lostReasoning bool
 }
 
-func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []byte) {
+func (c *openAIWSReplayCollector) AddEvent(eventType string, message []byte) {
 	switch strings.TrimSpace(eventType) {
 	case "response.output_item.done":
-		item := gjson.GetBytes(message, "item")
-		c.addAllItem(item)
-		c.addItem(item)
+		c.addItem(gjson.GetBytes(message, "item"))
 	case "response.completed", "response.done":
 		output := gjson.GetBytes(message, "response.output")
 		if !output.IsArray() {
 			return
 		}
 		for _, item := range output.Array() {
-			c.addAllItem(item)
 			c.addItem(item)
 		}
 	}
 }
 
-// Items/AllItems 返回浅拷贝头数组；正文由 collector 独立分配且此后不可变，
+// Items 返回浅拷贝头数组；正文由 collector 独立分配且此后不可变，
 // 调用方按 replay 所有权不变式共享持有。
-func (c *openAIWSToolCallReplayCollector) Items() []json.RawMessage {
+func (c *openAIWSReplayCollector) Items() []json.RawMessage {
 	return slices.Clone(c.items)
 }
 
-func (c *openAIWSToolCallReplayCollector) AllItems() []json.RawMessage {
-	return slices.Clone(c.allItems)
-}
-
-func (c *openAIWSToolCallReplayCollector) addAllItem(item gjson.Result) {
-	if !item.Exists() || item.Type != gjson.JSON {
+// addItem keeps an output item in the form in which Codex sends it back. An ID
+// only helps a provider that has stored the item. OpenAI also rejects an item
+// with an ID when the reasoning before it is missing.
+func (c *openAIWSReplayCollector) addItem(item gjson.Result) {
+	itemType := strings.TrimSpace(item.Get("type").String())
+	if !item.IsObject() || itemType == "" {
 		return
 	}
-	raw := strings.TrimSpace(item.Raw)
-	if raw == "" || !strings.HasPrefix(raw, "{") || strings.TrimSpace(item.Get("type").String()) == "" {
-		return
-	}
-	key := strings.TrimSpace(item.Get("id").String())
-	if key == "" {
-		key = strings.TrimSpace(item.Get("call_id").String())
-	}
-	if key == "" {
-		key = raw
-	}
-	if c.allSeen == nil {
-		c.allSeen = make(map[string]struct{})
-	}
-	if _, ok := c.allSeen[key]; ok {
-		return
-	}
-	c.allSeen[key] = struct{}{}
-	c.allItems = append(c.allItems, json.RawMessage(raw))
-}
-
-func (c *openAIWSToolCallReplayCollector) addItem(item gjson.Result) {
-	if !item.Exists() || item.Type != gjson.JSON {
-		return
-	}
-	raw := strings.TrimSpace(item.Raw)
-	if raw == "" || !strings.HasPrefix(raw, "{") {
-		return
-	}
-	if !isCodexToolCallContextItemType(item.Get("type").String()) {
-		return
-	}
+	raw := item.Raw
 	key := strings.TrimSpace(item.Get("id").String())
 	if key == "" {
 		key = strings.TrimSpace(item.Get("call_id").String())
@@ -342,6 +310,19 @@ func (c *openAIWSToolCallReplayCollector) addItem(item gjson.Result) {
 		return
 	}
 	c.seen[key] = struct{}{}
+
+	switch {
+	case itemType == "reasoning" && strings.TrimSpace(item.Get("encrypted_content").String()) == "":
+		c.lostReasoning = true
+		return
+	case itemType == "reasoning", itemType == "message", itemType == "web_search_call", isCodexToolCallContextItemType(itemType):
+		if portable, err := sjson.Delete(raw, "id"); err == nil {
+			raw = portable
+		}
+	case c.lostReasoning:
+		// Items of other types need their ID.
+		return
+	}
 	c.items = append(c.items, json.RawMessage(raw))
 }
 
@@ -628,7 +609,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	eventCount := 0
 	tokenEventCount := 0
 	terminalEventCount := 0
-	replayCollector := &openAIWSToolCallReplayCollector{}
+	replayCollector := &openAIWSReplayCollector{}
 	firstEventType := ""
 	lastEventType := ""
 	upstreamTerminalEvent := ""
@@ -677,7 +658,6 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			result.wsReplayInput = replayInput
 			result.wsReplayInputExists = true
 		}
-		result.wsAccountFailoverReplayInput = replayCollector.AllItems()
 		if imageCount > 0 {
 			result.ImageCount = imageCount
 			result.ImageSize = imageSizeTier

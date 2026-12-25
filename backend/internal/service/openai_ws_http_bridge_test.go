@@ -503,7 +503,7 @@ func TestOpenAIWSHTTPBridgeAPIKeyReusesClientToolMappingWhenFollowupOmitsTools(t
 	require.Len(t, secondInput, 3)
 	require.Equal(t, "run pwd", secondInput[0].String())
 	require.Equal(t, "function_call", secondInput[1].Get("type").String())
-	require.Equal(t, "fc_custom_1", secondInput[1].Get("id").String())
+	require.False(t, secondInput[1].Get("id").Exists())
 	require.JSONEq(t, `{"input":"pwd"}`, secondInput[1].Get("arguments").String())
 	require.False(t, secondInput[1].Get("input").Exists())
 	require.Equal(t, "function_call_output", secondInput[2].Get("type").String())
