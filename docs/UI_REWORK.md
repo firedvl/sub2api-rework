@@ -61,7 +61,7 @@ provider, and account behavior unless a separately tested change replaces it.
   that meet WCAG AA on both themes, so `text-gray-400` or `text-green-600` stay
   readable without per-component fixes.
 - **Type.** Geist Sans for interface text and JetBrains Mono for code and
-  identifiers, both bundled under `public/fonts`. Numbers in tables and metrics
+  identifiers, both bundled under `src/assets/fonts`. Numbers in tables and metrics
   use tabular figures.
 - **Shape and depth.** 6 px chips, 8 px controls, 12 px panels, 14 px dialogs.
   Shadow utilities resolve to four ordered elevation tokens: control, card hover,
