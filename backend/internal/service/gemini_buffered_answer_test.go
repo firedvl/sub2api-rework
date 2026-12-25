@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
@@ -112,4 +113,29 @@ func TestGeminiBufferedAnswerKeepsEveryPart(t *testing.T) {
 			require.Equal(t, int64(9), message.Get("usage.output_tokens").Int())
 		})
 	}
+}
+
+// Claude clients add up the three input counts to see how full the context is.
+func TestGeminiAnswerReportsCachedInputToClaudeClients(t *testing.T) {
+	const chunk = `{"candidates":[{"content":{"parts":[{"text":"Hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"cachedContentTokenCount":900,"candidatesTokenCount":5}}`
+	const want = `{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":5}`
+
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(chunk), &parsed))
+	message, _ := convertGeminiToClaudeMessage(parsed, "claude-opus-5-6", []byte(chunk), false)
+	encoded, err := json.Marshal(message["usage"])
+	require.NoError(t, err)
+	require.JSONEq(t, want, string(encoded))
+
+	stream := runGeminiStream(t, "data: "+chunk+"\n\n", func(c *gin.Context, resp *http.Response) error {
+		_, err := (&GeminiMessagesCompatService{}).handleStreamingResponse(c, resp, time.Now(), "claude-opus-5-6")
+		return err
+	})
+	var usage string
+	for _, event := range sseTestData(stream) {
+		if event.Get("type").String() == "message_delta" {
+			usage = event.Get("usage").Raw
+		}
+	}
+	require.JSONEq(t, want, usage)
 }
