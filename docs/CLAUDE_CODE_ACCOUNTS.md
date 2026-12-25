@@ -4,12 +4,12 @@ The gateway supports Claude account groups on its normal Messages route, with au
 
 ## Use the existing gateway account group from Claude Code
 
-The normal `/v1/messages` gateway route supports the Claude OAuth accounts already configured on the server. Your two accounts belong to `anthropic-default`; use one downstream gateway API key assigned to that group. The key selects the group, and the scheduler selects an eligible upstream account. Never use an upstream account’s OAuth access token as the downstream key.
+The normal `/v1/messages` gateway route supports the Claude OAuth accounts configured on the server. Put them in one Anthropic group, such as `anthropic-default` in simple mode, and use one downstream gateway API key assigned to that group. In the examples, replace `https://gateway.example.com` with your own gateway address. The key selects the group, and the scheduler selects an eligible upstream account. Never use an upstream account’s OAuth access token as the downstream key.
 
 For a terminal session, load the gateway key into `SUB2API_KEY` from your secret source, then run:
 
 ```sh
-export ANTHROPIC_BASE_URL=https://gateway.fdvl.net
+export ANTHROPIC_BASE_URL=https://gateway.example.com
 export ANTHROPIC_AUTH_TOKEN="${SUB2API_KEY:?Load your gateway key first}"
 unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
 unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
@@ -120,7 +120,7 @@ Configure in a disposable staging environment first:
 
 ```sh
 # SUB2API_KEY comes from your secret source; it is a downstream gateway key.
-export ANTHROPIC_BASE_URL=https://gateway.fdvl.net/anthropic-api
+export ANTHROPIC_BASE_URL=https://gateway.example.com/anthropic-api
 export ANTHROPIC_API_KEY="$SUB2API_KEY"
 unset ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
 unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
@@ -133,7 +133,7 @@ claude --bare --model claude-sonnet-4-6
 PowerShell:
 
 ```powershell
-$env:ANTHROPIC_BASE_URL = 'https://gateway.fdvl.net/anthropic-api'
+$env:ANTHROPIC_BASE_URL = 'https://gateway.example.com/anthropic-api'
 $env:ANTHROPIC_API_KEY = $env:SUB2API_KEY
 'ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN','CLAUDE_CODE_USE_BEDROCK',
   'CLAUDE_CODE_USE_VERTEX','CLAUDE_CODE_USE_FOUNDRY','CLAUDE_CODE_USE_ANTHROPIC_AWS' | ForEach-Object {
@@ -168,7 +168,7 @@ Use the shell block above in a subshell so gateway variables leave your normal t
 
 ```sh
 (
-  export ANTHROPIC_BASE_URL=https://gateway.fdvl.net/anthropic-api
+  export ANTHROPIC_BASE_URL=https://gateway.example.com/anthropic-api
   export ANTHROPIC_API_KEY="${SUB2API_KEY:?Load your downstream key from your secret source first}"
   unset ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
   unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY

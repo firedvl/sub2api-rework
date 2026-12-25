@@ -107,5 +107,5 @@ Browser coverage is not a formal whole-application WCAG audit. Existing build
 warnings, conditional network guards, and bounded XLSX exceptions remain limits.
 
 Detailed logs, immutable review receipts, scanner dispositions, and screenshots
-remain in `/Users/ryanlb/.codex/reconciliation/sub2api-v0214/`. The final baseline
+remain in a private folder outside the repository. The final baseline
 metadata change is reviewed and qualified separately from implementation.
