@@ -7,6 +7,7 @@
 package proxyurl
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -18,6 +19,21 @@ var allowedSchemes = map[string]bool{
 	"https":   true,
 	"socks5":  true,
 	"socks5h": true,
+}
+
+var errInvalid = errors.New("invalid proxy URL: check the protocol, host, port, username and password")
+
+// Redacted returns the proxy for log lines, without its password.
+func Redacted(raw string) string {
+	_, parsed, err := Parse(raw)
+	switch {
+	case err != nil:
+		return err.Error()
+	case parsed == nil:
+		return "direct"
+	default:
+		return parsed.Redacted()
+	}
 }
 
 // Parse 解析并验证代理 URL。
@@ -41,8 +57,8 @@ func Parse(raw string) (trimmed string, parsed *url.URL, err error) {
 
 	parsed, err = url.Parse(trimmed)
 	if err != nil {
-		// 不使用 %w 包装，避免 url.Parse 的底层错误消息泄漏原始 URL（可能含凭据）
-		return "", nil, fmt.Errorf("invalid proxy URL: %v", err)
+		// 不返回 url.Parse 的错误消息：它会重复原始 URL 或其中的密码片段。
+		return "", nil, errInvalid
 	}
 
 	if parsed.Host == "" || parsed.Hostname() == "" {

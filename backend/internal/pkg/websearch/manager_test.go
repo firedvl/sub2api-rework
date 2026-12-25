@@ -302,6 +302,12 @@ func TestNewHTTPClient_InvalidProxy(t *testing.T) {
 	require.Contains(t, err.Error(), "invalid proxy URL")
 }
 
+func TestNewHTTPClient_InvalidProxyErrorHidesThePassword(t *testing.T) {
+	_, err := newHTTPClient("http://operator:s3cret-pass@proxy example.com:3128")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "s3cret")
+}
+
 func TestNewHTTPClient_ValidHTTPProxy(t *testing.T) {
 	c, err := newHTTPClient("http://proxy.example.com:8080")
 	require.NoError(t, err)
