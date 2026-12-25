@@ -650,6 +650,69 @@ func TestClaude55ResponsesSignedThinkingBufferedAndStreamed(t *testing.T) {
 	}
 }
 
+// Codex sends an effort with every request and never a token limit.
+func TestBridgeSendsTheEffortInTheFormTheModelAccepts(t *testing.T) {
+	tests := []struct {
+		model, effort                string
+		wantThinking, wantEffort     string
+		wantBudget, wantMaxTokens    int64
+		refusedBecauseItAlwaysThinks bool
+	}{
+		{model: "claude-opus-5-6", effort: "high", wantThinking: "adaptive", wantEffort: "high", wantMaxTokens: 64000},
+		{model: "claude-fable-5-1", effort: "xhigh", wantThinking: "adaptive", wantEffort: "xhigh", wantMaxTokens: 64000},
+		{model: "claude-sonnet-5", effort: "medium", wantThinking: "adaptive", wantEffort: "medium", wantMaxTokens: 64000},
+		{model: "claude-opus-4-8", effort: "max", wantThinking: "adaptive", wantEffort: "max", wantMaxTokens: 64000},
+		{model: "claude-sonnet-4-6", effort: "xhigh", wantThinking: "adaptive", wantEffort: "max", wantMaxTokens: 64000},
+		{model: "claude-opus-4-5-20251101", effort: "xhigh", wantThinking: "enabled", wantEffort: "high", wantBudget: 32768, wantMaxTokens: 40960},
+		{model: "claude-haiku-4-5-20251001", effort: "high", wantThinking: "enabled", wantBudget: 10240, wantMaxTokens: 18432},
+		{model: "claude-haiku-4-5-20251001", effort: "low", wantMaxTokens: 8192},
+		{model: "claude-opus-4-8", effort: "none", wantThinking: "disabled", wantMaxTokens: 8192},
+		{model: "claude-opus-5-6", effort: "none", refusedBecauseItAlwaysThinks: true},
+	}
+	accounts := map[string]*Account{
+		"api key": {ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "fixture-key"}},
+		"oauth":   {ID: 2, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "fixture-token"}},
+	}
+	for _, tt := range tests {
+		for accountType, account := range accounts {
+			for _, chat := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s %s %s chat=%v", tt.model, tt.effort, accountType, chat), func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					body := `{"model":"` + tt.model + `","input":"hello","reasoning":{"effort":"` + tt.effort + `"}}`
+					if chat {
+						body = `{"model":"` + tt.model + `","messages":[{"role":"user","content":"hello"}],"reasoning_effort":"` + tt.effort + `"}`
+					}
+					c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+					upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(namespaceToolAnthropicStream()))}}
+					svc := &GatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+
+					var err error
+					if chat {
+						_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, []byte(body), nil)
+					} else {
+						_, err = svc.ForwardAsResponses(context.Background(), c, account, []byte(body), nil)
+					}
+
+					if tt.refusedBecauseItAlwaysThinks {
+						require.Error(t, err)
+						require.Nil(t, upstream.lastReq)
+						require.Equal(t, http.StatusBadRequest, rec.Code)
+						require.Contains(t, rec.Body.String(), "does not support reasoning effort")
+						return
+					}
+					require.NoError(t, err)
+					sent := gjson.ParseBytes(upstream.lastBody)
+					require.Equal(t, tt.wantThinking, sent.Get("thinking.type").String())
+					require.Equal(t, tt.wantBudget, sent.Get("thinking.budget_tokens").Int())
+					require.Equal(t, tt.wantEffort, sent.Get("output_config.effort").String())
+					require.Equal(t, tt.wantMaxTokens, sent.Get("max_tokens").Int())
+				})
+			}
+		}
+	}
+}
+
 func TestClaude55BridgeUsesMappedModelBeforeThinkingConversion(t *testing.T) {
 	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
 		for _, chat := range []bool{false, true} {

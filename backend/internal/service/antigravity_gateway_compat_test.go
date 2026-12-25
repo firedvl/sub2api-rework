@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -194,6 +195,51 @@ func TestAntigravityCompatOAuthUsesNativeTokenAndRoute(t *testing.T) {
 				require.Equal(t, int64(3), gjson.Get(recorder.Body.String(), "usage.completion_tokens").Int())
 			}
 		})
+	}
+}
+
+// Google answers these requests, so the effort stays a token budget, whatever
+// Claude model the client named.
+func TestAntigravityCompatTurnsEffortIntoABudget(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		effort            string
+		budget, maxTokens int64
+	}{
+		{"low", 0, 8192},
+		{"medium", 4096, 8192},
+		{"high", 10240, 11240},
+		{"xhigh", 32768, 33768},
+	}
+	for _, model := range []string{"claude-opus-4-8", "claude-fable-5-1", "claude-sonnet-4-5"} {
+		for _, tt := range tests {
+			for _, chat := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s %s chat=%v", model, tt.effort, chat), func(t *testing.T) {
+					upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+					svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+					account := newAntigravityCompatAccount(AccountTypeOAuth)
+					account.Credentials["model_mapping"] = map[string]any{model: model}
+
+					var err error
+					if chat {
+						body := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"` + tt.effort + `"}`)
+						c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+						_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, nil)
+					} else {
+						body := []byte(`{"model":"` + model + `","input":"hi","reasoning":{"effort":"` + tt.effort + `"}}`)
+						c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/responses", body)
+						_, err = svc.ForwardAsResponses(context.Background(), c, account, body, nil)
+					}
+
+					require.NoError(t, err)
+					require.Len(t, upstream.requestBodies, 1)
+					generation := gjson.GetBytes(upstream.requestBodies[0], "request.generationConfig")
+					require.Equal(t, tt.budget, generation.Get("thinkingConfig.thinkingBudget").Int(), generation.Raw)
+					require.Equal(t, tt.maxTokens, generation.Get("maxOutputTokens").Int(), generation.Raw)
+				})
+			}
+		}
 	}
 }
 

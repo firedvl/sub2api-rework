@@ -39,6 +39,9 @@ func EffortLevelsForModel(model string) []string {
 			return append([]string(nil), entry.levels...)
 		}
 	}
+	if thinking, isClaude := ThinkingFor(model); isClaude && !thinking.NeedsBudget {
+		return append([]string(nil), effortLowMediumHighXHighMax...) // newer than this list
+	}
 	return nil
 }
 

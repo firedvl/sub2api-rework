@@ -40,7 +40,8 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 	if req.MaxOutputTokens != nil && *req.MaxOutputTokens > 0 {
 		out.MaxTokens = *req.MaxOutputTokens
 	}
-	if out.MaxTokens == 0 {
+	clientLimit := out.MaxTokens > 0
+	if !clientLimit {
 		// Anthropic requires max_tokens; default to a sensible value.
 		out.MaxTokens = 8192
 	}
@@ -101,6 +102,11 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 			out.OutputConfig.Effort = "low"
 			return out, nil
 		}
+		if isHaiku55 && effort == "none" {
+			out.Thinking = &AnthropicThinking{Type: "disabled"}
+			out.OutputConfig = &AnthropicOutputConfig{Effort: "low"}
+			return out, nil
+		}
 		switch effort {
 		case "low", "medium", "high", "xhigh", "max":
 		default:
@@ -113,14 +119,8 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 
 	// reasoning.effort → output_config.effort + thinking
 	if req.Reasoning != nil && req.Reasoning.Effort != "" {
-		effort := mapResponsesEffortToAnthropic(req.Reasoning.Effort)
-		out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
-		// Enable thinking for non-low efforts
-		if effort != "low" {
-			out.Thinking = &AnthropicThinking{
-				Type:         "enabled",
-				BudgetTokens: defaultThinkingBudget(effort),
-			}
+		if err := applyReasoningEffort(out, req.Reasoning.Effort, clientLimit); err != nil {
+			return nil, err
 		}
 	}
 

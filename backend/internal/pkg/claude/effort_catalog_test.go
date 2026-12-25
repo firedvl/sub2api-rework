@@ -21,6 +21,7 @@ func TestEffortLevelsForModel(t *testing.T) {
 		{model: "us.anthropic.claude-sonnet-5-5", want: []string{"low", "medium", "high", "xhigh", "max"}},
 		{model: "claude-opus-4-5-20251101", want: []string{"low", "medium", "high"}},
 		{model: "claude-haiku-4-5-20251001", want: nil},
+		{model: "claude-opus-6", want: []string{"low", "medium", "high", "xhigh", "max"}},
 		{model: "gpt-5.6", want: nil},
 	}
 	for _, tt := range tests {
