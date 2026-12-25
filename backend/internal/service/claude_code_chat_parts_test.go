@@ -223,3 +223,46 @@ func TestEveryPartOfAClaudeCodeChatReachesTheModel(t *testing.T) {
 		})
 	}
 }
+
+// The line differs from chat to chat and stands at the very start. Behind it no provider
+// can reuse the tools and the system prompt that it read for another chat.
+func TestClaudeCodesBillingLineStaysOut(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const line = "x-anthropic-billing-header: cc_version=2.1.358.a1b; cc_entrypoint=cli;"
+	forms := map[string]string{
+		"blocks":     `[{"type":"text","text":"` + line + `"},{"type":"text","text":"You are Claude Code."},{"type":"text","text":"House rules."}]`,
+		"one block":  `[{"type":"text","text":"` + line + `\nYou are Claude Code.\nHouse rules."}]`,
+		"one string": `"` + line + `\r\nYou are Claude Code.\nHouse rules."`,
+	}
+	accounts := map[string]*Account{
+		"OpenAI": rawGPT56ResponsesAPIKeyAccount("gpt-5.6", "gpt-5.6"),
+		"chat only": {ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Concurrency: 1,
+			Credentials: map[string]any{"api_key": "k", "base_url": "https://chat.example.com"}, Extra: map[string]any{"openai_responses_mode": "force_chat_completions"}},
+		"Gemini":      {ID: 1, Platform: PlatformGemini, Type: AccountTypeAPIKey, Status: StatusActive, Concurrency: 1, Credentials: map[string]any{"api_key": "k"}},
+		"Antigravity": newAntigravityCompatAccount(AccountTypeOAuth),
+	}
+	for name, account := range accounts {
+		for form, system := range forms {
+			t.Run(name+"/"+form, func(t *testing.T) {
+				model := map[string]string{PlatformOpenAI: "gpt-5.6", PlatformGemini: "gemini-3.8-flash", PlatformAntigravity: "gemini-3.1-pro-high"}[account.Platform]
+				body := []byte(`{"model":"` + model + `","max_tokens":100,"system":` + system + `,"messages":[{"role":"user","content":"hi"}]}`)
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+				upstream := &partsUpstream{}
+
+				var err error
+				switch account.Platform {
+				case PlatformGemini:
+					_, err = (&GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}).Forward(context.Background(), c, account, body)
+				case PlatformAntigravity:
+					_, err = newAntigravityCompatService(config.GatewayConfig{}, upstream).Forward(context.Background(), c, account, body, false)
+				default:
+					_, err = (&OpenAIGatewayService{httpUpstream: upstream, cfg: rawChatCompletionsTestConfig()}).ForwardAsAnthropic(context.Background(), c, account, body, "", "")
+				}
+				require.NoError(t, err)
+				require.NotContains(t, string(upstream.body), "x-anthropic-billing-header")
+				require.Contains(t, string(upstream.body), "House rules.")
+			})
+		}
+	}
+}

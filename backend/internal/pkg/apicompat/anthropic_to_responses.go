@@ -145,12 +145,11 @@ func convertAnthropicToResponsesInput(system json.RawMessage, msgs []AnthropicMe
 }
 
 // parseAnthropicSystemContentParts handles the Anthropic system field which can
-// be a plain string or an array of text blocks. Claude Code may include an
-// x-anthropic-billing-header block; airgate drops it before sending to Codex.
+// be a plain string or an array of text blocks.
 func parseAnthropicSystemContentParts(raw json.RawMessage) ([]ResponsesContentPart, error) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		if isAnthropicBillingHeaderText(s) || s == "" {
+		if s = WithoutBillingHeader(s); s == "" {
 			return nil, nil
 		}
 		return []ResponsesContentPart{{Type: "input_text", Text: s}}, nil
@@ -161,15 +160,25 @@ func parseAnthropicSystemContentParts(raw json.RawMessage) ([]ResponsesContentPa
 	}
 	var parts []ResponsesContentPart
 	for _, b := range blocks {
-		if b.Type == "text" && b.Text != "" && !isAnthropicBillingHeaderText(b.Text) {
-			parts = append(parts, ResponsesContentPart{Type: "input_text", Text: b.Text})
+		if text := WithoutBillingHeader(b.Text); b.Type == "text" && text != "" {
+			parts = append(parts, ResponsesContentPart{Type: "input_text", Text: text})
 		}
 	}
 	return parts, nil
 }
 
-func isAnthropicBillingHeaderText(text string) bool {
-	return strings.HasPrefix(text, "x-anthropic-billing-header: ")
+// WithoutBillingHeader removes the line that Claude Code puts in front of its system
+// prompt for Anthropic. It differs from chat to chat, so another provider could not reuse
+// what it cached of the tools and the system prompt.
+func WithoutBillingHeader(system string) string {
+	if !strings.HasPrefix(system, "x-anthropic-billing-header: ") {
+		return system
+	}
+	end := strings.IndexAny(system, "\r\n")
+	if end < 0 {
+		return ""
+	}
+	return strings.TrimLeft(system[end:], "\r\n")
 }
 
 // anthropicMsgToResponsesItems converts a single Anthropic message into one

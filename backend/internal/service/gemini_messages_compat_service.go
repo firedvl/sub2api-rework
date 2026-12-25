@@ -3293,7 +3293,7 @@ func stripGeminiFunctionIDs(req map[string]any) {
 func extractClaudeSystemText(system any) string {
 	switch v := system.(type) {
 	case string:
-		return strings.TrimSpace(v)
+		return strings.TrimSpace(apicompat.WithoutBillingHeader(v))
 	case []any:
 		var parts []string
 		for _, p := range v {
@@ -3304,7 +3304,8 @@ func extractClaudeSystemText(system any) string {
 			if t, _ := pm["type"].(string); t != "text" {
 				continue
 			}
-			if text, ok := pm["text"].(string); ok && strings.TrimSpace(text) != "" {
+			text, _ := pm["text"].(string)
+			if text = apicompat.WithoutBillingHeader(text); strings.TrimSpace(text) != "" {
 				parts = append(parts, text)
 			}
 		}
