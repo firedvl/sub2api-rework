@@ -38,6 +38,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	startTime := time.Now()
 
 	// 1. Parse Anthropic request
+	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{URLs: true})
 	var anthropicReq apicompat.AnthropicRequest
 	if err := json.Unmarshal(body, &anthropicReq); err != nil {
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")

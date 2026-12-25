@@ -80,6 +80,11 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	startTime := time.Now()
 
 	// 1. Parse Anthropic request
+	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{
+		PDF:            account.Platform != PlatformGrok,
+		URLs:           true,
+		SystemMessages: true,
+	})
 	var anthropicReq apicompat.AnthropicRequest
 	if err := json.Unmarshal(body, &anthropicReq); err != nil {
 		return nil, fmt.Errorf("parse anthropic request: %w", err)

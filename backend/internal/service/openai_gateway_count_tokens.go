@@ -221,6 +221,7 @@ func EstimateGrokCountTokens(body []byte) (int, error) {
 // estimateAnthropicCountTokensLocally 走 Anthropic→Responses→tiktoken 链本地估算
 // count_tokens，不发任何上游请求（上游无兼容端点的平台使用）。
 func estimateAnthropicCountTokensLocally(body []byte) (int, error) {
+	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{URLs: true, SystemMessages: true})
 	var anthropicReq apicompat.AnthropicRequest
 	if err := json.Unmarshal(body, &anthropicReq); err != nil {
 		return 0, fmt.Errorf("parse anthropic count_tokens request: %w", err)
@@ -395,6 +396,7 @@ func prepareOpenAIInputTokensCountRequest(
 	account *Account,
 	defaultMappedModel string,
 ) (*openAIInputTokensCountPrepared, error) {
+	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{PDF: true, URLs: true, SystemMessages: true})
 	var anthropicReq apicompat.AnthropicRequest
 	if err := json.Unmarshal(body, &anthropicReq); err != nil {
 		return nil, fmt.Errorf("parse anthropic count_tokens request: %w", err)

@@ -180,6 +180,16 @@ func anthropicMsgToResponsesItems(m AnthropicMessage) ([]ResponsesInputItem, err
 		return anthropicUserToResponses(m.Content)
 	case "assistant":
 		return anthropicAssistantToResponses(m.Content)
+	case "system":
+		// Mid-conversation system turns (e.g. hook output) keep system-level
+		// authority: Responses uses developer for them, not user.
+		items, err := anthropicUserToResponses(m.Content)
+		for i := range items {
+			if items[i].Role == "user" {
+				items[i].Role = "developer"
+			}
+		}
+		return items, err
 	default:
 		return anthropicUserToResponses(m.Content)
 	}
@@ -187,7 +197,8 @@ func anthropicMsgToResponsesItems(m AnthropicMessage) ([]ResponsesInputItem, err
 
 // anthropicUserToResponses handles an Anthropic user message. Content can be a
 // plain string or an array of blocks. tool_result blocks are extracted into
-// function_call_output items. Image blocks are converted to input_image parts.
+// function_call_output items. Image blocks are converted to input_image parts,
+// PDF documents to input_file parts.
 func anthropicUserToResponses(raw json.RawMessage) ([]ResponsesInputItem, error) {
 	// Try plain string.
 	var s string
@@ -206,26 +217,26 @@ func anthropicUserToResponses(raw json.RawMessage) ([]ResponsesInputItem, error)
 	}
 
 	var out []ResponsesInputItem
-	var toolResultImageParts []ResponsesContentPart
+	var toolResultMediaParts []ResponsesContentPart
 
 	// Extract tool_result blocks → function_call_output items.
-	// Images inside tool_results are extracted separately because the
+	// Images and PDFs inside tool_results are extracted separately because the
 	// Responses API function_call_output.output only accepts strings.
 	for _, b := range blocks {
 		if b.Type != "tool_result" {
 			continue
 		}
-		outputText, imageParts := convertToolResultOutput(b)
+		outputText, mediaParts := convertToolResultOutput(b)
 		out = append(out, ResponsesInputItem{
 			Type:   "function_call_output",
 			CallID: toResponsesCallID(b.ToolUseID),
 			Output: outputText,
 		})
-		toolResultImageParts = append(toolResultImageParts, imageParts...)
+		toolResultMediaParts = append(toolResultMediaParts, mediaParts...)
 	}
 
-	// Remaining text + image blocks → user message with content parts.
-	// Also include images extracted from tool_results so the model can see them.
+	// Remaining text + media blocks → user message with content parts.
+	// Also include media extracted from tool_results so the model can see them.
 	var parts []ResponsesContentPart
 	for _, b := range blocks {
 		switch b.Type {
@@ -233,13 +244,13 @@ func anthropicUserToResponses(raw json.RawMessage) ([]ResponsesInputItem, error)
 			if b.Text != "" {
 				parts = append(parts, ResponsesContentPart{Type: "input_text", Text: b.Text})
 			}
-		case "image":
-			if uri := anthropicImageToDataURI(b.Source); uri != "" {
-				parts = append(parts, ResponsesContentPart{Type: "input_image", ImageURL: uri})
+		case "image", "document":
+			if part, ok := anthropicMediaToResponsesPart(b); ok {
+				parts = append(parts, part)
 			}
 		}
 	}
-	parts = append(parts, toolResultImageParts...)
+	parts = append(parts, toolResultMediaParts...)
 
 	if len(parts) > 0 {
 		content, err := json.Marshal(parts)
@@ -347,10 +358,16 @@ func fromResponsesCallID(id string) string {
 	return id
 }
 
-// anthropicImageToDataURI converts an AnthropicImageSource to a data URI string.
-// Returns "" if the source is nil or has no data.
+// anthropicImageToDataURI returns a URL source unchanged or encodes base64 data
+// as a data URI. Returns "" if the source is nil or has no image data.
 func anthropicImageToDataURI(src *AnthropicImageSource) string {
-	if src == nil || src.Data == "" {
+	if src == nil {
+		return ""
+	}
+	if src.Type == "url" {
+		return src.URL
+	}
+	if src.Data == "" {
 		return ""
 	}
 	mediaType := src.MediaType
@@ -360,10 +377,26 @@ func anthropicImageToDataURI(src *AnthropicImageSource) string {
 	return "data:" + mediaType + ";base64," + src.Data
 }
 
-// convertToolResultOutput extracts text and image content from a tool_result
+// anthropicMediaToResponsesPart converts an image or a PDF document. The result is
+// false for a block without data.
+func anthropicMediaToResponsesPart(b AnthropicContentBlock) (ResponsesContentPart, bool) {
+	uri := anthropicImageToDataURI(b.Source)
+	switch {
+	case uri == "":
+		return ResponsesContentPart{}, false
+	case b.Type == "image":
+		return ResponsesContentPart{Type: "input_image", ImageURL: uri}, true
+	case b.Source.Type == "url":
+		return ResponsesContentPart{Type: "input_file", FileURL: uri}, true
+	default:
+		return ResponsesContentPart{Type: "input_file", Filename: pdfFileName(b.Title), FileData: uri}, true
+	}
+}
+
+// convertToolResultOutput extracts the text and the media of a tool_result
 // block. Returns the text as a string for the function_call_output Output
-// field, plus any image parts that must be sent in a separate user message
-// (the Responses API output field only accepts strings).
+// field, plus any image and PDF parts that must be sent in a separate user
+// message (the Responses API output field only accepts strings).
 func convertToolResultOutput(b AnthropicContentBlock) (string, []ResponsesContentPart) {
 	if len(b.Content) == 0 {
 		return "(empty)", nil
@@ -378,24 +411,24 @@ func convertToolResultOutput(b AnthropicContentBlock) (string, []ResponsesConten
 		return s, nil
 	}
 
-	// Array of content blocks — may contain text and/or images.
+	// Array of content blocks — may contain text, images and PDFs.
 	var inner []AnthropicContentBlock
 	if err := json.Unmarshal(b.Content, &inner); err != nil {
 		return "(empty)", nil
 	}
 
-	// Separate text (for function_call_output) from images (for user message).
+	// Separate text (for function_call_output) from media (for user message).
 	var textParts []string
-	var imageParts []ResponsesContentPart
+	var mediaParts []ResponsesContentPart
 	for _, ib := range inner {
 		switch ib.Type {
 		case "text":
 			if ib.Text != "" {
 				textParts = append(textParts, ib.Text)
 			}
-		case "image":
-			if uri := anthropicImageToDataURI(ib.Source); uri != "" {
-				imageParts = append(imageParts, ResponsesContentPart{Type: "input_image", ImageURL: uri})
+		case "image", "document":
+			if part, ok := anthropicMediaToResponsesPart(ib); ok {
+				mediaParts = append(mediaParts, part)
 			}
 		}
 	}
@@ -404,7 +437,7 @@ func convertToolResultOutput(b AnthropicContentBlock) (string, []ResponsesConten
 	if text == "" {
 		text = "(empty)"
 	}
-	return text, imageParts
+	return text, mediaParts
 }
 
 // extractAnthropicTextFromBlocks joins all text blocks, ignoring thinking/

@@ -188,6 +188,9 @@ func anthropicUserToChatMessages(raw json.RawMessage) ([]ChatMessage, error) {
 			ToolCallID: b.ToolUseID,
 		})
 		for _, ip := range imageParts {
+			if ip.ImageURL == "" {
+				continue // a PDF; PlainClaudeRequest replaced it by a note
+			}
 			toolResultImageParts = append(toolResultImageParts, ChatContentPart{
 				Type:     "image_url",
 				ImageURL: &ChatImageURL{URL: ip.ImageURL},
