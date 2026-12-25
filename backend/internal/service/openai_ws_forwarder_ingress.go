@@ -1001,7 +1001,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
+	retryAfterRejection := false
 	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string) (*OpenAIForwardResult, error) {
+		mayReadOldFailure := retryAfterRejection
+		retryAfterRejection = false
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
 			return nil, errors.New("upstream websocket lease is nil")
@@ -1111,6 +1114,15 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 
 			eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
+			if mayReadOldFailure {
+				if eventType == "response.failed" {
+					// It belongs to the rejected try. A server that sends it after
+					// an error would have sent an error for this try first.
+					mayReadOldFailure = false
+					continue
+				}
+				mayReadOldFailure = eventType != "error" && !strings.HasPrefix(eventType, "response.")
+			}
 			responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
 			if responseID == "" && eventResponseID != "" {
 				responseID = eventResponseID
@@ -1149,6 +1161,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 							truncateOpenAIWSLogValue(lease.ConnID(), openAIWSIDValueMaxLen),
 							truncateOpenAIWSLogValue(retryReason, openAIWSLogValueMaxLen),
 						)
+						retryAfterRejection = true
 						return nil, &openAIWSRejectedFieldRetryError{
 							body:   append([]byte(nil), retryBody...),
 							reason: retryReason,

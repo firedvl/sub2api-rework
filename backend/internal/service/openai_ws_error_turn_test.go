@@ -278,3 +278,48 @@ func TestOpenAIWSPassthroughErrorBetweenTurnsIsNotATurn(t *testing.T) {
 	session.receive("response.completed")
 	require.Equal(t, "resp_2", session.turnFinished(2).RequestID)
 }
+
+// The gateway repeats a request without the field that the provider rejected.
+// The response.failed of the first try must not end the second one, or every
+// later answer would go to the wrong request.
+func TestOpenAIWSRetryIgnoresTheFailureOfTheFirstTry(t *testing.T) {
+	const (
+		rejected = `{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"unsupported_parameter","message":"Unsupported parameter: 'max_output_tokens'","param":"max_output_tokens"}}`
+		leftover = `{"type":"response.failed","response":{"id":"resp_rejected","error":{"code":"unsupported_parameter","message":"Unsupported parameter: 'max_output_tokens'"}}}`
+		request  = `{"type":"response.create","model":"gpt-5.1","max_output_tokens":100,"input":[{"type":"input_text","text":"hi"}]}`
+	)
+	for _, tt := range []struct {
+		name  string
+		first []string
+	}{
+		{"error event alone", []string{rejected}},
+		{"error event and response.failed", []string{rejected, leftover}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream := newScriptedWSUpstream(t, tt.first, []string{wsCompleted("resp_1")}, []string{wsCompleted("resp_2")})
+			session := openErrorTurnSession(t, OpenAIWSIngressModeCtxPool, upstream, request)
+			require.Equal(t, "resp_1", session.receive("response.completed").Get("response.id").String())
+			require.True(t, session.turnFinished(1).SucceededForScheduling())
+
+			session.send(wsRequest)
+			require.Equal(t, "resp_2", session.receive("response.completed").Get("response.id").String())
+			require.True(t, session.turnFinished(2).SucceededForScheduling())
+
+			requests := upstream.received()
+			require.Len(t, requests, 3)
+			require.False(t, gjson.Get(requests[1].payload, "max_output_tokens").Exists())
+			require.Equal(t, requests[0].conn, requests[1].conn, "a rejected field does not cost a new connection")
+		})
+	}
+
+	t.Run("a second failure still counts", func(t *testing.T) {
+		upstream := newScriptedWSUpstream(t,
+			[]string{rejected, leftover},
+			[]string{`{"type":"response.created","response":{"id":"resp_1"}}`, `{"type":"response.failed","response":{"id":"resp_1","error":{"code":"server_error","message":"broken"}}}`},
+		)
+		session := openErrorTurnSession(t, OpenAIWSIngressModeCtxPool, upstream, request)
+		session.receive("response.created")
+		require.Equal(t, "resp_1", session.receive("response.failed").Get("response.id").String())
+		require.False(t, session.turnFinished(1).SucceededForScheduling())
+	})
+}
