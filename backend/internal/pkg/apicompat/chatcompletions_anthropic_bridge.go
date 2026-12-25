@@ -469,16 +469,9 @@ func chatMessageToAnthropicBlocks(message ChatMessage) []AnthropicContentBlock {
 	}
 
 	for _, toolCall := range message.ToolCalls {
-		arguments := toolCall.Function.Arguments
-		if strings.TrimSpace(arguments) == "" {
-			arguments = "{}"
+		if block, ok := anthropicToolUseBlock(toolCall.ID, toolCall.Function.Name, toolCall.Function.Arguments); ok {
+			blocks = append(blocks, block)
 		}
-		blocks = append(blocks, AnthropicContentBlock{
-			Type:  "tool_use",
-			ID:    fromResponsesCallID(toolCall.ID),
-			Name:  toolCall.Function.Name,
-			Input: sanitizeAnthropicToolUseInput(toolCall.Function.Name, arguments),
-		})
 	}
 
 	return blocks
@@ -487,18 +480,15 @@ func chatMessageToAnthropicBlocks(message ChatMessage) []AnthropicContentBlock {
 // chatFinishReasonToAnthropicStopReason maps Chat Completions finish_reason to
 // Anthropic stop_reason.
 //
-//	"length"     → "max_tokens"
-//	"tool_calls" → "tool_use"
-//	other        → "end_turn" (or "tool_use" if tool_use blocks present)
+//	"length" → "max_tokens"
+//	other    → "tool_use" if tool_use blocks are present, else "end_turn"
 //
-// "stop", "content_filter", and unknown reasons all map to a completed response
-// in the double-conversion path, which then derives stop_reason from the blocks.
+// "tool_calls", "stop", "content_filter", and unknown reasons all map to a completed
+// response in the double-conversion path, which derives stop_reason from the blocks.
 func chatFinishReasonToAnthropicStopReason(reason string, blocks []AnthropicContentBlock) string {
 	switch reason {
 	case "length":
 		return "max_tokens"
-	case "tool_calls":
-		return "tool_use"
 	default:
 		if containsAnthropicToolUseBlock(blocks) {
 			return "tool_use"

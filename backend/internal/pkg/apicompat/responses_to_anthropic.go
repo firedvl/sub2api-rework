@@ -53,12 +53,9 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 				}
 			}
 		case "function_call":
-			blocks = append(blocks, AnthropicContentBlock{
-				Type:  "tool_use",
-				ID:    fromResponsesCallID(item.CallID),
-				Name:  item.Name,
-				Input: sanitizeAnthropicToolUseInput(item.Name, item.Arguments),
-			})
+			if block, ok := anthropicToolUseBlock(item.CallID, item.Name, item.Arguments); ok {
+				blocks = append(blocks, block)
+			}
 		case "web_search_call":
 			toolUseID := "srvtoolu_" + item.ID
 			query := ""
@@ -142,6 +139,24 @@ func containsAnthropicToolUseBlock(blocks []AnthropicContentBlock) bool {
 		}
 	}
 	return false
+}
+
+// anthropicToolUseBlock reports false for arguments that are not valid JSON, such
+// as a call cut off by the output limit. One such block makes the whole response
+// unencodable, and "{}" could run the tool without its arguments.
+func anthropicToolUseBlock(callID, name, arguments string) (AnthropicContentBlock, bool) {
+	if strings.TrimSpace(arguments) == "" {
+		arguments = "{}"
+	}
+	if !json.Valid([]byte(arguments)) {
+		return AnthropicContentBlock{}, false
+	}
+	return AnthropicContentBlock{
+		Type:  "tool_use",
+		ID:    fromResponsesCallID(callID),
+		Name:  name,
+		Input: sanitizeAnthropicToolUseInput(name, arguments),
+	}, true
 }
 
 func sanitizeAnthropicToolUseInput(name string, raw string) json.RawMessage {

@@ -196,10 +196,12 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 			}
 
 		case item.Type == "function_call":
-			// function_call → assistant message with tool_use block
-			input := json.RawMessage("{}")
-			if item.Arguments != "" {
-				input = json.RawMessage(item.Arguments)
+			// function_call → assistant message with tool_use block. A call that was
+			// cut off is left out, and its output with it, so that one bad item in
+			// the history does not make every later request fail.
+			input, ok := anthropicToolUseInputFromHistory(item.Arguments)
+			if !ok {
+				continue
 			}
 			block := AnthropicContentBlock{
 				Type:  "tool_use",
@@ -317,6 +319,20 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 	}
 
 	return system, messages, nil
+}
+
+// anthropicToolUseInputFromHistory returns the arguments of an earlier call as the
+// JSON object Anthropic requires. It reports false when there is no such object.
+func anthropicToolUseInputFromHistory(arguments string) (json.RawMessage, bool) {
+	arguments = strings.TrimSpace(arguments)
+	if arguments == "" || arguments == "null" {
+		return json.RawMessage("{}"), true
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(arguments), &object); err != nil {
+		return nil, false
+	}
+	return json.RawMessage(arguments), true
 }
 
 func responsesFunctionOutputToAnthropicContent(item ResponsesInputItem) json.RawMessage {
