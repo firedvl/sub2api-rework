@@ -192,16 +192,20 @@ func (s *antigravityCompatStreamSession) writePreContentKeepalive(now time.Time)
 	}
 }
 
-func (s *antigravityCompatStreamSession) finish() (*antigravityStreamResult, error) {
+func (s *antigravityCompatStreamSession) finish(c *gin.Context) (*antigravityStreamResult, error) {
 	finalEvents, usage := s.processor.Finish()
 	mergeAntigravityCompatUsage(s.usage, usage)
 	s.consumeClaudeEvents(finalEvents)
-	if !s.hasMeaningfulData() && !s.writer.Disconnected() {
-		if s.preContentKeepaliveSent {
-			s.adapter.WriteError(s.writer, "empty_stream")
-			return s.result(false), errors.New("empty Antigravity compatibility stream after keepalive")
-		}
-		return nil, antigravityCompatEmptyStreamError()
+
+	empty := !s.hasMeaningfulData() && !s.writer.Disconnected()
+	failure := s.processor.Failure()
+	switch {
+	case empty && (failure == nil || failure.Reason == ""):
+		return handleAntigravityCompatEmptyStream(c, s)
+	case empty && !s.preContentKeepaliveSent:
+		return nil, geminiAnswerFailover(failure)
+	case failure != nil:
+		s.adapter.Emit(geminiStreamFailure(c, failure), s.writer)
 	}
 	s.adapter.Finalize(s.writer)
 	return s.result(s.writer.Disconnected()), nil
@@ -286,7 +290,8 @@ func isMeaningfulAntigravityCompatEvent(event *apicompat.AnthropicStreamEvent) b
 		delta := event.Delta
 		return delta.Text != "" ||
 			delta.PartialJSON != "" ||
-			delta.Thinking != ""
+			delta.Thinking != "" ||
+			delta.StopReason == "refusal"
 	}
 	return false
 }
@@ -372,10 +377,7 @@ func (s *AntigravityGatewayService) handleAntigravityCompatStreamWithKeepaliveIn
 				return preContentTimeout()
 			}
 			if !open {
-				if !session.hasMeaningfulData() && !writer.Disconnected() {
-					return handleAntigravityCompatEmptyStream(c, session)
-				}
-				return session.finish()
+				return session.finish(c)
 			}
 			if event.err != nil {
 				return s.handleAntigravityCompatReadError(c, session, event.err, maxLineSize, prefix)

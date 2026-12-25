@@ -5,12 +5,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 )
 
 // TransformGeminiToClaude 将 Gemini 响应转换为 Claude 格式（非流式）
+//
+// If Google broke the answer off, the error is a *gemini.AnswerError.
 func TransformGeminiToClaude(geminiResp []byte, originalModel string) ([]byte, *ClaudeUsage, error) {
 	// 解包 v1internal 响应
 	var v1Resp V1InternalResponse
@@ -37,6 +42,16 @@ func TransformGeminiToClaude(geminiResp []byte, originalModel string) ([]byte, *
 	// 使用处理器转换
 	processor := NewNonStreamingProcessor()
 	claudeResp := processor.Process(&v1Resp.Response, v1Resp.ResponseID, originalModel)
+	has := func(blockType string) bool {
+		return slices.ContainsFunc(claudeResp.Content, func(block ClaudeContentItem) bool { return block.Type == blockType })
+	}
+	var end gemini.AnswerEnd
+	end.Read(geminiResp)
+	stop, failure := end.Stop(has("text"), has("tool_use"))
+	if failure != nil {
+		return nil, nil, failure
+	}
+	claudeResp.StopReason, claudeResp.StopDetails = stop.Reason, stop.Details
 
 	// 序列化
 	respBytes, err := json.Marshal(claudeResp)
@@ -54,7 +69,6 @@ type NonStreamingProcessor struct {
 	thinkingBuilder   string
 	thinkingSignature string
 	trailingSignature string
-	hasToolCall       bool
 }
 
 // NewNonStreamingProcessor 创建非流式响应处理器
@@ -118,8 +132,6 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 			})
 			p.trailingSignature = ""
 		}
-
-		p.hasToolCall = true
 
 		// 生成 tool_use id
 		toolID := part.FunctionCall.ID
@@ -273,13 +285,6 @@ func (p *NonStreamingProcessor) buildResponse(geminiResp *GeminiResponse, respon
 		}
 	}
 
-	stopReason := "end_turn"
-	if p.hasToolCall {
-		stopReason = "tool_use"
-	} else if finishReason == "MAX_TOKENS" {
-		stopReason = "max_tokens"
-	}
-
 	// 注意：Gemini 的 promptTokenCount 包含 cachedContentTokenCount，
 	// 但 Claude 的 input_tokens 不包含 cache_read_input_tokens，需要减去
 	usage := ClaudeUsage{}
@@ -301,13 +306,12 @@ func (p *NonStreamingProcessor) buildResponse(geminiResp *GeminiResponse, respon
 	}
 
 	return &ClaudeResponse{
-		ID:         respID,
-		Type:       "message",
-		Role:       "assistant",
-		Model:      originalModel,
-		Content:    p.contentBlocks,
-		StopReason: stopReason,
-		Usage:      usage,
+		ID:      respID,
+		Type:    "message",
+		Role:    "assistant",
+		Model:   originalModel,
+		Content: p.contentBlocks,
+		Usage:   usage,
 	}
 }
 

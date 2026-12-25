@@ -86,7 +86,8 @@ func TestGeminiBufferedAnswerKeepsEveryPart(t *testing.T) {
 			require.NoError(t, err)
 			raw, err := json.Marshal(answer)
 			require.NoError(t, err)
-			message, _ := convertGeminiToClaudeMessage(answer, "claude-opus-5-6", raw, false)
+			message, _, err := convertGeminiToClaudeMessage(answer, "claude-opus-5-6", raw, false, false)
+			require.NoError(t, err)
 			encoded, err := json.Marshal(message)
 			require.NoError(t, err)
 			return gjson.ParseBytes(encoded)
@@ -122,7 +123,8 @@ func TestGeminiAnswerReportsCachedInputToClaudeClients(t *testing.T) {
 
 	var parsed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(chunk), &parsed))
-	message, _ := convertGeminiToClaudeMessage(parsed, "claude-opus-5-6", []byte(chunk), false)
+	message, _, err := convertGeminiToClaudeMessage(parsed, "claude-opus-5-6", []byte(chunk), false, true)
+	require.NoError(t, err)
 	encoded, err := json.Marshal(message["usage"])
 	require.NoError(t, err)
 	require.JSONEq(t, want, string(encoded))

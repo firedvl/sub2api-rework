@@ -41,7 +41,7 @@ func TestGeminiResponseToChatCompletionsPreservesInlineData(t *testing.T) {
 			rawData, err := json.Marshal(geminiResp)
 			require.NoError(t, err)
 
-			got, _, err := geminiResponseToChatCompletions(geminiResp, "gemini-test", rawData, nil)
+			got, _, err := geminiResponseToChatCompletions(geminiResp, "gemini-test", rawData, nil, true)
 			require.NoError(t, err)
 			require.Len(t, got.Choices, 1)
 
@@ -83,7 +83,7 @@ func TestGeminiResponseToChatCompletionsOmitsInvalidInlineData(t *testing.T) {
 			rawData, err := json.Marshal(geminiResp)
 			require.NoError(t, err)
 
-			got, _, err := geminiResponseToChatCompletions(geminiResp, "gemini-test", rawData, nil)
+			got, _, err := geminiResponseToChatCompletions(geminiResp, "gemini-test", rawData, nil, true)
 			require.NoError(t, err)
 
 			var content string
@@ -108,7 +108,8 @@ func TestConvertGeminiToClaudeMessageOmitsInlineDataForAnthropicMessages(t *test
 	rawData, err := json.Marshal(geminiResp)
 	require.NoError(t, err)
 
-	withInlineData, _ := convertGeminiToClaudeMessage(geminiResp, "gemini-test", rawData, true)
+	withInlineData, _, err := convertGeminiToClaudeMessage(geminiResp, "gemini-test", rawData, true, true)
+	require.NoError(t, err)
 	contentWithInlineData, ok := withInlineData["content"].([]any)
 	require.True(t, ok)
 	require.Len(t, contentWithInlineData, 4)
@@ -120,7 +121,8 @@ func TestConvertGeminiToClaudeMessageOmitsInlineDataForAnthropicMessages(t *test
 	require.Equal(t, "get_weather", toolUse["name"])
 	require.Equal(t, map[string]any{"type": "text", "text": "after"}, contentWithInlineData[3])
 
-	withoutInlineData, _ := convertGeminiToClaudeMessage(geminiResp, "gemini-test", rawData, false)
+	withoutInlineData, _, err := convertGeminiToClaudeMessage(geminiResp, "gemini-test", rawData, false, true)
+	require.NoError(t, err)
 	contentWithoutInlineData, ok := withoutInlineData["content"].([]any)
 	require.True(t, ok)
 	require.Len(t, contentWithoutInlineData, 3)
@@ -148,7 +150,7 @@ func TestGeminiResponseToChatCompletionsRetainsTextAndToolBehavior(t *testing.T)
 	rawData, err := json.Marshal(geminiResp)
 	require.NoError(t, err)
 
-	got, _, err := geminiResponseToChatCompletions(geminiResp, "gemini-test", rawData, nil)
+	got, _, err := geminiResponseToChatCompletions(geminiResp, "gemini-test", rawData, nil, true)
 	require.NoError(t, err)
 	require.Len(t, got.Choices, 1)
 

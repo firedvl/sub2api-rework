@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
@@ -254,9 +255,9 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 			return nil, s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", "Failed to read upstream stream")
 		}
 		collectedBytes, _ := json.Marshal(collected)
-		chatResp, usageObj2, err := geminiResponseToChatCompletions(collected, originalModel, collectedBytes, usageObj)
+		chatResp, usageObj2, err := geminiResponseToChatCompletions(collected, originalModel, collectedBytes, usageObj, false)
 		if err != nil {
-			return nil, s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
+			return nil, err
 		}
 		c.JSON(http.StatusOK, chatResp)
 		usage = usageObj2
@@ -460,9 +461,9 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsNonStreamingResponseF
 		return nil, s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
 	}
 
-	chatResp, usage, err := geminiResponseToChatCompletions(geminiResp, originalModel, respBody, nil)
+	chatResp, usage, err := geminiResponseToChatCompletions(geminiResp, originalModel, respBody, nil, true)
 	if err != nil {
-		return nil, s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
+		return nil, err
 	}
 
 	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
@@ -475,8 +476,12 @@ func geminiResponseToChatCompletions(
 	originalModel string,
 	rawData []byte,
 	usageOverride *ClaudeUsage,
+	whole bool,
 ) (*apicompat.ChatCompletionsResponse, *ClaudeUsage, error) {
-	claudeRespMap, usage := convertGeminiToClaudeMessage(geminiResp, originalModel, rawData, true)
+	claudeRespMap, usage, err := convertGeminiToClaudeMessage(geminiResp, originalModel, rawData, true, whole)
+	if err != nil {
+		return nil, nil, err
+	}
 	if usageOverride != nil && (usageOverride.InputTokens > 0 || usageOverride.OutputTokens > 0 || usageOverride.CacheReadInputTokens > 0) {
 		usage = usageOverride
 		if usageMap, ok := claudeRespMap["usage"].(map[string]any); ok {
@@ -572,8 +577,8 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 		return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 	}
 
-	finishReason := ""
-	sawToolUse := false
+	var end gemini.AnswerEnd
+	sawText, sawToolUse := false, false
 	nextBlockIndex := 0
 	openBlockIndex := -1
 	openBlockType := ""
@@ -625,9 +630,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 							ms := int(time.Since(startTime).Milliseconds())
 							firstTokenMs = &ms
 						}
-						if fr := extractGeminiFinishReason(geminiResp); fr != "" {
-							finishReason = fr
-						}
+						end.Read(rawBytes)
 						if u := extractGeminiUsage(rawBytes); u != nil {
 							usage = *u
 						}
@@ -649,6 +652,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 								if delta == "" {
 									continue
 								}
+								sawText = sawText || blockType == "text"
 								if openBlockType != blockType {
 									if closeOpenBlock() {
 										return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
@@ -748,17 +752,19 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 		return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 	}
 
-	stopReason := mapGeminiFinishReasonToClaudeStopReason(finishReason)
-	if sawToolUse {
-		stopReason = "tool_use"
-	}
 	anthState.InputTokens = usage.InputTokens
+	anthState.OutputTokens = usage.OutputTokens
 	anthState.CacheReadInputTokens = usage.CacheReadInputTokens
+	stop, failure := end.Stop(sawText, sawToolUse)
+	if failure != nil && emitAnthropicEvent(geminiStreamFailure(c, failure)) {
+		return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
+	}
 	if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
 		Type: "message_delta",
 		Delta: &apicompat.AnthropicDelta{
-			Type:       "message_delta",
-			StopReason: stopReason,
+			Type:        "message_delta",
+			StopReason:  stop.Reason,
+			StopDetails: (*apicompat.AnthropicStopDetails)(stop.Details),
 		},
 		Usage: &apicompat.AnthropicUsage{
 			InputTokens:          usage.InputTokens,

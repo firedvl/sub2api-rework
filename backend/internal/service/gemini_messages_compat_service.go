@@ -1095,7 +1095,10 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			collectedBytes, _ := json.Marshal(collected)
 			upstreamResponseModelObserverFromContext(c).ObserveGemini(collectedBytes)
 			observeGeminiImageOutputs(c, collectedBytes)
-			claudeResp, usageObj2 := convertGeminiToClaudeMessage(collected, originalModel, collectedBytes, false)
+			claudeResp, usageObj2, err := convertGeminiToClaudeMessage(collected, originalModel, collectedBytes, false, false)
+			if err != nil {
+				return nil, err
+			}
 			c.JSON(http.StatusOK, claudeResp)
 			usage = usageObj2
 			if usageObj != nil && (usageObj.InputTokens > 0 || usageObj.OutputTokens > 0) {
@@ -2090,7 +2093,10 @@ func (s *GeminiMessagesCompatService) handleNonStreamingResponse(c *gin.Context,
 		return nil, s.writeClaudeError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
 	}
 
-	claudeResp, usage := convertGeminiToClaudeMessage(geminiResp, originalModel, unwrappedBody, false)
+	claudeResp, usage, err := convertGeminiToClaudeMessage(geminiResp, originalModel, unwrappedBody, false, true)
+	if err != nil {
+		return nil, err
+	}
 	c.JSON(http.StatusOK, claudeResp)
 
 	return usage, nil
@@ -2131,8 +2137,8 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 
 	var firstTokenMs *int
 	var usage ClaudeUsage
-	finishReason := ""
-	sawToolUse := false
+	var end gemini.AnswerEnd
+	sawText, sawToolUse := false, false
 
 	nextBlockIndex := 0
 	openBlockIndex := -1
@@ -2180,10 +2186,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 			continue
 		}
 
-		if fr := extractGeminiFinishReason(geminiResp); fr != "" {
-			finishReason = fr
-		}
-
+		end.Read(unwrappedBytes)
 		parts := extractGeminiParts(geminiResp)
 		repeatedToolCalls := repeatedGeminiToolCalls(sentToolCalls, parts)
 		for _, part := range parts {
@@ -2212,6 +2215,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 				if delta == "" {
 					continue
 				}
+				sawText = sawText || blockType == "text"
 
 				if openBlockType != blockType {
 					if openBlockIndex >= 0 {
@@ -2333,9 +2337,11 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 		})
 	}
 
-	stopReason := mapGeminiFinishReasonToClaudeStopReason(finishReason)
-	if sawToolUse {
-		stopReason = "tool_use"
+	stop, failure := end.StreamStop(sawText, sawToolUse)
+	if failure != nil {
+		writeSSE(c.Writer, "error", geminiStreamFailure(c, failure))
+		flusher.Flush()
+		return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 	}
 
 	usageObj := map[string]any{
@@ -2348,11 +2354,8 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 		usageObj["cache_read_input_tokens"] = usage.CacheReadInputTokens
 	}
 	writeSSE(c.Writer, "message_delta", map[string]any{
-		"type": "message_delta",
-		"delta": map[string]any{
-			"stop_reason":   stopReason,
-			"stop_sequence": nil,
-		},
+		"type":  "message_delta",
+		"delta": stop,
 		"usage": usageObj,
 	})
 	writeSSE(c.Writer, "message_stop", map[string]any{
@@ -2817,14 +2820,16 @@ func unwrapGeminiResponse(raw []byte) ([]byte, error) {
 	return raw, nil
 }
 
-func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel string, rawData []byte, includeInlineData bool) (map[string]any, *ClaudeUsage) {
+// convertGeminiToClaudeMessage converts an answer that Google sent in one piece (whole) or
+// that was put together from a stream.
+func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel string, rawData []byte, includeInlineData, whole bool) (map[string]any, *ClaudeUsage, error) {
 	usage := extractGeminiUsage(rawData)
 	if usage == nil {
 		usage = &ClaudeUsage{}
 	}
 
 	contentBlocks := make([]any, 0)
-	sawToolUse := false
+	sawText, sawToolUse := false, false
 	if candidates, ok := geminiResp["candidates"].([]any); ok && len(candidates) > 0 {
 		if cand, ok := candidates[0].(map[string]any); ok {
 			if content, ok := cand["content"].(map[string]any); ok {
@@ -2840,6 +2845,7 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 							continue
 						}
 						if text, ok := pm["text"].(string); ok && text != "" {
+							sawText = true
 							contentBlocks = append(contentBlocks, map[string]any{
 								"type": "text",
 								"text": text,
@@ -2849,6 +2855,7 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 							mimeType, _ := inlineData["mimeType"].(string)
 							data, _ := inlineData["data"].(string)
 							if isGeminiInlineImageMIMEType(mimeType) && isValidBase64(data) {
+								sawText = true
 								contentBlocks = append(contentBlocks, map[string]any{
 									"type": "text",
 									"text": fmt.Sprintf("![image](data:%s;base64,%s)", mimeType, data),
@@ -2878,9 +2885,11 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 		}
 	}
 
-	stopReason := mapGeminiFinishReasonToClaudeStopReason(extractGeminiFinishReason(geminiResp))
-	if sawToolUse {
-		stopReason = "tool_use"
+	end := gemini.AnswerEnd{Whole: whole}
+	end.Read(rawData)
+	stop, failure := end.Stop(sawText, sawToolUse)
+	if failure != nil {
+		return nil, nil, geminiAnswerFailover(failure)
 	}
 
 	resp := map[string]any{
@@ -2889,7 +2898,7 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 		"role":          "assistant",
 		"model":         originalModel,
 		"content":       contentBlocks,
-		"stop_reason":   stopReason,
+		"stop_reason":   stop.Reason,
 		"stop_sequence": nil,
 		"usage": map[string]any{
 			"input_tokens":            usage.InputTokens,
@@ -2897,8 +2906,11 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 			"output_tokens":           usage.OutputTokens,
 		},
 	}
+	if stop.Details != nil {
+		resp["stop_details"] = stop.Details
+	}
 
-	return resp, usage
+	return resp, usage, nil
 }
 
 // appendGeminiThought adds a thought to the content of an answer. A streamed thought
@@ -3198,17 +3210,6 @@ func extractGeminiParts(geminiResp map[string]any) []map[string]any {
 		}
 	}
 	return nil
-}
-
-func mapGeminiFinishReasonToClaudeStopReason(finishReason string) string {
-	switch strings.ToUpper(strings.TrimSpace(finishReason)) {
-	case "MAX_TOKENS":
-		return "max_tokens"
-	case "STOP":
-		return "end_turn"
-	default:
-		return "end_turn"
-	}
 }
 
 func convertClaudeMessagesToGeminiGenerateContent(body []byte, model string) ([]byte, error) {

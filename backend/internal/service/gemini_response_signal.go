@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -97,7 +98,7 @@ func detectGeminiResponseSignal(payload []byte) (geminiResponseSignal, bool) {
 
 	blockReason := strings.ToUpper(strings.TrimSpace(gjson.GetBytes(payload, "promptFeedback.blockReason").String()))
 	switch blockReason {
-	case "", "BLOCKED_REASON_UNSPECIFIED":
+	case "", "BLOCK_REASON_UNSPECIFIED", "BLOCKED_REASON_UNSPECIFIED":
 	default:
 		return geminiResponseSignal{
 			Kind:    geminiSignalPromptBlocked,
@@ -109,12 +110,12 @@ func detectGeminiResponseSignal(payload []byte) (geminiResponseSignal, bool) {
 
 	candidate := geminiPrimaryCandidate(payload)
 	finishReason := strings.ToUpper(strings.TrimSpace(candidate.Get("finishReason").String()))
-	if !isGeminiContentFilterFinishReason(finishReason) {
+	detail, filtered := gemini.FilterText(finishReason)
+	if !filtered {
 		return geminiResponseSignal{}, false
 	}
-	detail := strings.TrimSpace(candidate.Get("finishMessage").String())
-	if detail == "" {
-		detail = geminiFinishReasonText(finishReason)
+	if finishMessage := strings.TrimSpace(candidate.Get("finishMessage").String()); finishMessage != "" {
+		detail = finishMessage
 	}
 	detail = truncateString(detail, 512)
 	return geminiResponseSignal{
@@ -201,42 +202,6 @@ func isGeminiEmptyResponseObject(item gjson.Result) bool {
 	}
 	candidates := item.Get("candidates")
 	return candidates.IsArray() && len(candidates.Array()) == 0 && !item.Get("promptFeedback").Exists()
-}
-
-// isGeminiContentFilterFinishReason 的集合与 gemini-cli 遥测的 CONTENT_FILTER 归类一致，并纳入同语义的图片枚举。
-func isGeminiContentFilterFinishReason(reason string) bool {
-	switch reason {
-	case "SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
-		"IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
-		return true
-	default:
-		return false
-	}
-}
-
-// geminiFinishReasonText 是 finishMessage 缺失时的兜底描述；列出的枚举沿用 gemini-cli 的
-// 用户提示文案，其余枚举用通用兜底。
-func geminiFinishReasonText(reason string) string {
-	switch reason {
-	case "SAFETY":
-		return "Response stopped due to safety reasons."
-	case "RECITATION":
-		return "Response stopped due to recitation policy."
-	case "LANGUAGE":
-		return "Response stopped due to unsupported language."
-	case "BLOCKLIST":
-		return "Response stopped due to forbidden terms."
-	case "PROHIBITED_CONTENT":
-		return "Response stopped due to prohibited content."
-	case "SPII":
-		return "Response stopped due to sensitive personally identifiable information."
-	case "IMAGE_SAFETY":
-		return "Response stopped due to image safety violations."
-	case "IMAGE_PROHIBITED_CONTENT":
-		return "Response stopped due to prohibited image content."
-	default:
-		return "Response stopped."
-	}
 }
 
 // geminiGoogleStatusToHTTPStatus 把 google.rpc.Code 名称映射为 HTTP 状态；未知取 502。

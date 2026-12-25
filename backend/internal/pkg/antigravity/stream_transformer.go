@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 )
 
 // BlockType 内容块类型
@@ -41,6 +43,11 @@ type StreamingProcessor struct {
 	cacheReadTokens   int
 	imageOutputTokens int
 	hasContent        bool
+	hasText           bool
+
+	end          gemini.AnswerEnd
+	failure      *gemini.AnswerError
+	claudeClient bool
 }
 
 // NewStreamingProcessor 创建流式响应处理器
@@ -49,6 +56,17 @@ func NewStreamingProcessor(originalModel string) *StreamingProcessor {
 		blockType:     BlockTypeNone,
 		originalModel: originalModel,
 	}
+}
+
+// SetClaudeClient is for events that a client of Claude's format reads itself. See
+// gemini.AnswerEnd.StreamStop.
+func (p *StreamingProcessor) SetClaudeClient() {
+	p.claudeClient = true
+}
+
+// Failure returns why Google broke the answer off. There is no closing event then.
+func (p *StreamingProcessor) Failure() *gemini.AnswerError {
+	return p.failure
 }
 
 // SetUsageMapHook sets an optional hook that modifies usage maps before they are emitted.
@@ -99,6 +117,7 @@ func (p *StreamingProcessor) ProcessLine(line string) []byte {
 	}
 
 	geminiResp := &v1Resp.Response
+	p.end.Read([]byte(data))
 
 	var result bytes.Buffer
 
@@ -141,7 +160,7 @@ func (p *StreamingProcessor) ProcessLine(line string) []byte {
 			}
 		}
 		if finishReason != "" {
-			_, _ = result.Write(p.emitFinish(finishReason))
+			_, _ = result.Write(p.emitFinish())
 		}
 	}
 
@@ -165,7 +184,7 @@ func (p *StreamingProcessor) Finish() ([]byte, *ClaudeUsage) {
 
 	var result bytes.Buffer
 	if !p.messageStopSent {
-		_, _ = result.Write(p.emitFinish(""))
+		_, _ = result.Write(p.emitFinish())
 	}
 
 	return result.Bytes(), usage
@@ -335,6 +354,8 @@ func (p *StreamingProcessor) processText(text, signature string) []byte {
 		p.trailingSignature = ""
 	}
 
+	p.hasText = true
+
 	// 非空 text 带签名 - 特殊处理
 	if signature != "" {
 		_, _ = result.Write(p.startBlock(BlockTypeText, map[string]any{
@@ -490,7 +511,16 @@ func (p *StreamingProcessor) emitEmptyThinkingWithSignature(signature string) []
 }
 
 // emitFinish 发送结束事件
-func (p *StreamingProcessor) emitFinish(finishReason string) []byte {
+func (p *StreamingProcessor) emitFinish() []byte {
+	getStop := p.end.Stop
+	if p.claudeClient {
+		getStop = p.end.StreamStop
+	}
+	stop, failure := getStop(p.hasText, p.usedTool)
+	if p.failure = failure; failure != nil {
+		return nil
+	}
+
 	var result bytes.Buffer
 
 	// 关闭最后一个块
@@ -519,14 +549,6 @@ func (p *StreamingProcessor) emitFinish(finishReason string) []byte {
 		}
 	}
 
-	// 确定 stop_reason
-	stopReason := "end_turn"
-	if p.usedTool {
-		stopReason = "tool_use"
-	} else if finishReason == "MAX_TOKENS" {
-		stopReason = "max_tokens"
-	}
-
 	usage := ClaudeUsage{
 		InputTokens:          p.inputTokens,
 		OutputTokens:         p.outputTokens,
@@ -542,11 +564,8 @@ func (p *StreamingProcessor) emitFinish(finishReason string) []byte {
 	}
 
 	deltaEvent := map[string]any{
-		"type": "message_delta",
-		"delta": map[string]any{
-			"stop_reason":   stopReason,
-			"stop_sequence": nil,
-		},
+		"type":  "message_delta",
+		"delta": stop,
 		"usage": usageValue,
 	}
 

@@ -3,6 +3,8 @@ package antigravity
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 )
 
 // Claude 请求/响应类型定义
@@ -103,6 +105,7 @@ type ClaudeResponse struct {
 	Content      []ClaudeContentItem `json:"content"`
 	StopReason   string              `json:"stop_reason,omitempty"`   // end_turn, tool_use, max_tokens
 	StopSequence *string             `json:"stop_sequence,omitempty"` // null 或具体值
+	StopDetails  *gemini.StopDetails `json:"stop_details,omitempty"`
 	Usage        ClaudeUsage         `json:"usage"`
 }
 
