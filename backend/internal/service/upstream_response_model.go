@@ -282,7 +282,8 @@ func upstreamModelMismatch(sentModel, responseModel string) *bool {
 }
 
 func upstreamModelsMatchForAudit(sentModel, responseModel string) bool {
-	if strings.EqualFold(sentModel, responseModel) {
+	// Vertex takes claude-haiku-4-5@20251001 and answers as claude-haiku-4-5-20251001.
+	if strings.EqualFold(strings.Replace(sentModel, "@", "-", 1), responseModel) {
 		return true
 	}
 

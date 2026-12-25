@@ -270,3 +270,13 @@ func TestObservedUpstreamResponseServiceTierFromContext(t *testing.T) {
 	observer.ObserveOpenAI([]byte(`{"type":"response.completed","response":{"id":"resp_1","model":"gpt-5.6-sol","service_tier":"default"}}`), "response.completed")
 	require.Equal(t, "default", observedUpstreamResponseServiceTier(c))
 }
+
+func TestUpstreamModelMismatchKnowsVertexSpelling(t *testing.T) {
+	same := upstreamModelMismatch("claude-haiku-4-5@20251001", "claude-haiku-4-5-20251001")
+	require.NotNil(t, same)
+	require.False(t, *same)
+
+	other := upstreamModelMismatch("claude-opus-4-5@20251101", "claude-opus-4-1-20250805")
+	require.NotNil(t, other)
+	require.True(t, *other)
+}
