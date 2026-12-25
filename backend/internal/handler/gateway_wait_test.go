@@ -49,17 +49,24 @@ func serveClaudeAfterWait(t *testing.T, path, body string, upstream *cannedUpstr
 
 func serveClaude(t *testing.T, path, body string, upstream *cannedUpstream, passthrough bool, userSlot ...func(context.Context, int64, int, string) (bool, error)) *httptest.ResponseRecorder {
 	t.Helper()
+	return serveClaudeHandler(t, path, body, upstream, service.Account{
+		Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey,
+		Credentials: map[string]any{"api_key": "sk-test", "base_url": "https://upstream.example"},
+		Extra:       map[string]any{"anthropic_passthrough": passthrough},
+	}, userSlot...)
+}
+
+// serveClaudeHandler sends a request to a group with this one account, on the routes
+// that Claude, Bedrock, Vertex, Gemini and Antigravity accounts use.
+func serveClaudeHandler(t *testing.T, path, body string, upstream *cannedUpstream, account service.Account, userSlot ...func(context.Context, int64, int, string) (bool, error)) *httptest.ResponseRecorder {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	groupID := int64(70)
-	group := &service.Group{ID: groupID, Hydrated: true, Platform: service.PlatformAnthropic, Status: service.StatusActive, RateMultiplier: 1}
-	accounts := []*service.Account{{
-		ID: 81, Name: "claude", Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey,
-		Status: service.StatusActive, Schedulable: true, Concurrency: 1,
-		Credentials:   map[string]any{"api_key": "sk-test", "base_url": "https://upstream.example"},
-		Extra:         map[string]any{"anthropic_passthrough": passthrough},
-		AccountGroups: []service.AccountGroup{{AccountID: 81, GroupID: groupID}},
-	}}
+	group := &service.Group{ID: groupID, Hydrated: true, Platform: account.Platform, Status: service.StatusActive, RateMultiplier: 1}
+	account.ID, account.Name, account.Status, account.Schedulable, account.Concurrency = 81, "account", service.StatusActive, true, 1
+	account.AccountGroups = []service.AccountGroup{{AccountID: 81, GroupID: groupID}}
+	accounts := []*service.Account{&account}
 	repo := waitTestAccounts{&claudeOAuthPoolRepo{&anthropicAPIHandlerAccountRepo{accounts: accounts}}}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	gateway := service.NewGatewayService(repo, &fakeGroupRepo{group: group}, nil, nil, nil, nil, nil, nil, cfg,
@@ -72,6 +79,9 @@ func serveClaude(t *testing.T, path, body string, upstream *cannedUpstream, pass
 		acquireUserSlotFn: append(userSlot, free)[0], acquireAccountSlotFn: free,
 	})
 	h := NewGatewayHandler(gateway, nil, nil, nil, nil, slots, billingCache, nil, nil, newUsageRecordTestPool(t), nil, nil, nil, cfg, nil)
+	limits := service.NewRateLimitService(repo, nil, cfg, nil, nil)
+	h.geminiCompatService = service.NewGeminiMessagesCompatService(repo, nil, nil, nil, nil, limits, upstream, nil, cfg)
+	h.antigravityGatewayService = service.NewAntigravityGatewayService(repo, nil, nil, nil, limits, upstream, nil, nil)
 	h.maxAccountSwitches = 0
 	h.concurrencyHelper.pingInterval = 30 * time.Millisecond
 

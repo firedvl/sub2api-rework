@@ -1,0 +1,84 @@
+package service
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
+
+// promptTooLongPattern finds the words for a full context that isOpenAIContextWindowError
+// does not know from OpenAI itself. The text must be in lower case.
+var promptTooLongPattern = regexp.MustCompile(strings.Join([]string{
+	`prompt is too long|prompt_too_long`,                          // Claude
+	`input is too long for requested model`,                       // Bedrock
+	`maximum prompt length is \d`,                                 // xAI
+	`exceeded model token limit`,                                  // Kimi
+	`prompt (?:too long|exceeds max length)`,                      // Zhipu
+	`token count.*exceeds the (?:limit|maximum number of tokens)`, // Gemini, Copilot
+	`range of input length should be`,                             // Qwen
+	`exceeds the maximum allowed input length`,                    // Poolside
+	`(?:longer|greater) than the (?:model's )?context length`,     // Together, LM Studio
+	`exceeds the available context size`,                          // llama.cpp
+	`reduce the length of the messages or completion`,             // Groq, Cerebras
+}, "|"))
+
+var (
+	promptTokenLimitPattern = regexp.MustCompile(`(?i)\b(?:limit|maximum|allowed|available|context length)\b[^\d.;]{0,40}\b(\d[\d,]{3,})\b|\b(\d[\d,]{3,}) maximum context length`)
+	tokenCountPattern       = regexp.MustCompile(`\b\d[\d,]{3,}\b`)
+)
+
+// ClaudePromptTooLong turns the error reply of a provider whose context is full into the
+// one Claude gives. Claude Code then shortens the chat by itself and goes on. It knows
+// no other words: a chat too long for a GPT, Gemini or Kimi model would be stuck for good.
+func ClaudePromptTooLong(reply []byte) ([]byte, bool) {
+	message, tooLong := claudePromptTooLongMessage(extractUpstreamErrorMessage(reply))
+	if !tooLong || !gjson.ValidBytes(reply) {
+		return nil, false
+	}
+	// Other fields stay, such as the request ID.
+	for _, field := range [][2]string{{"type", "error"}, {"error.type", "invalid_request_error"}, {"error.message", message}} {
+		next, err := sjson.SetBytes(reply, field[0], field[1])
+		if err != nil {
+			return nil, false
+		}
+		reply = next
+	}
+	return reply, true
+}
+
+func claudePromptTooLongMessage(message string) (string, bool) {
+	if !isOpenAIContextWindowError(message, nil) {
+		return "", false
+	}
+	const words = "prompt is too long"
+	lower := strings.ToLower(message)
+	for _, known := range []string{words, "input is too long for requested model", "capability_rejected: prompt_too_long"} {
+		if strings.Contains(lower, known) {
+			return message, true
+		}
+	}
+	// Claude Code works out from the two numbers how much it has to drop.
+	if m := promptTokenLimitPattern.FindStringSubmatch(message); m != nil {
+		limit, sent := tokenCount(m[1]+m[2]), 0
+		for _, number := range tokenCountPattern.FindAllString(message, -1) {
+			sent = max(sent, tokenCount(number))
+		}
+		if sent > limit {
+			return fmt.Sprintf("%s: %d tokens > %d maximum", words, sent, limit), true
+		}
+	}
+	return words + ": " + message, true
+}
+
+// tokenCount reads a number of tokens. Longer numbers are IDs or times.
+func tokenCount(text string) int {
+	n, err := strconv.Atoi(strings.ReplaceAll(text, ",", ""))
+	if err != nil || n > 99_999_999 {
+		return 0
+	}
+	return n
+}

@@ -521,7 +521,7 @@ func isPassthroughErrorMessage(msg string) bool {
 			return true
 		}
 	}
-	return false
+	return isOpenAIContextWindowError(msg, nil)
 }
 
 // getPassthroughOrDefault 若消息在白名单内则返回原始消息，否则返回默认消息

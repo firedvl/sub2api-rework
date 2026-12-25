@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -45,17 +46,46 @@ func (w *streamErrorWriter) WriteHeader(status int) {
 }
 
 func (w *streamErrorWriter) Write(body []byte) (int, error) {
-	if !w.failed.CompareAndSwap(true, false) {
-		return w.ResponseWriter.Write(body)
+	if w.failed.CompareAndSwap(true, false) {
+		if err := w.writeErrorEvent(body); err != nil {
+			return 0, err
+		}
+		return len(body), nil
 	}
-	if err := w.writeErrorEvent(body); err != nil {
-		return 0, err
+	if told, ok := w.tellPromptTooLong(body); ok {
+		if _, err := w.ResponseWriter.Write(told); err != nil {
+			return 0, err
+		}
+		return len(body), nil
 	}
-	return len(body), nil
+	return w.ResponseWriter.Write(body)
 }
 
 func (w *streamErrorWriter) WriteString(body string) (int, error) {
 	return w.Write([]byte(body))
+}
+
+// tellPromptTooLong rewrites the error for a Claude client whose chat no longer fits,
+// whichever provider refused it.
+func (w *streamErrorWriter) tellPromptTooLong(body []byte) ([]byte, bool) {
+	const name = "event: error\ndata: "
+	reply, isEvent := bytes.CutPrefix(body, []byte(name))
+	if !isEvent && (!bytes.HasPrefix(body, []byte("{")) || w.Status() < http.StatusBadRequest || w.Written()) {
+		return nil, false
+	}
+	if GetInboundEndpoint(w.c) != EndpointMessages {
+		return nil, false
+	}
+	if isEvent {
+		data, rest, _ := bytes.Cut(reply, []byte("\n"))
+		data, tooLong := service.ClaudePromptTooLong(data)
+		return slices.Concat([]byte(name), data, []byte("\n"), rest), tooLong
+	}
+	reply, tooLong := service.ClaudePromptTooLong(reply)
+	if tooLong {
+		w.ResponseWriter.WriteHeader(http.StatusBadRequest)
+	}
+	return reply, tooLong
 }
 
 func (w *streamErrorWriter) writeErrorEvent(body []byte) error {
@@ -77,7 +107,7 @@ func (w *streamErrorWriter) writeErrorEvent(body []byte) error {
 		return err
 	}
 	event.WriteString("\n\n")
-	_, err := w.ResponseWriter.Write(event.Bytes())
+	_, err := w.Write(event.Bytes())
 	w.Flush()
 	return err
 }

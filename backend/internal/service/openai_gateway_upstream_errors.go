@@ -212,9 +212,10 @@ func isOpenAIContextWindowError(upstreamMsg string, upstreamBody []byte) bool {
 		if strings.Contains(lower, "context length") && hasExceeded {
 			return true
 		}
-		return strings.Contains(lower, "token limit") &&
-			strings.Contains(lower, "context") &&
-			hasExceeded
+		if strings.Contains(lower, "token limit") && strings.Contains(lower, "context") && hasExceeded {
+			return true
+		}
+		return promptTooLongPattern.MatchString(lower)
 	}
 
 	if match(upstreamMsg) {
