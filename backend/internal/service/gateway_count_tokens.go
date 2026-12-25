@@ -113,7 +113,10 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 
 	// Antigravity 账户不支持 count_tokens，返回 404 让客户端 fallback 到本地估算。
 	// 返回 nil 避免 handler 层记录为错误，也不设置 ops 上游错误上下文。
-	if account.Platform == PlatformAntigravity {
+	//
+	// Vertex accounts take the same exit: this path calls api.anthropic.com, which would receive the
+	// account's Google token, and the 401 it returns would disable the account.
+	if account.Platform == PlatformAntigravity || account.Type == AccountTypeServiceAccount {
 		s.countTokensError(c, http.StatusNotFound, "not_found_error", "count_tokens endpoint is not supported for this platform")
 		return nil
 	}
