@@ -31,4 +31,12 @@ assert_line deploy/Dockerfile 'COPY --from=backend-builder --chown=sub2api:sub2a
 assert_count .goreleaser.yaml '      - backend/resources' 4
 assert_count .goreleaser.simple.yaml '      - backend/resources' 1
 
+for compose_file in deploy/docker-compose*.yml; do
+  services=$(grep -Ec '^  (sub2api|postgres|redis):$' "$compose_file")
+  assert_count "$compose_file" '    stop_grace_period: 30s' 1
+  assert_count "$compose_file" '        max-size: "50m"' 1
+  limited=$(grep -Ec '^    logging:( [&*]logging)?$' "$compose_file" || true)
+  [ "$limited" -eq "$services" ] || fail "$compose_file limits the logs of $limited of $services services"
+done
+
 printf 'docker runtime resources test passed\n'

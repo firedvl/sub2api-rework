@@ -27,6 +27,14 @@ services:
     image: ${SUB2API_IMAGE:-weishaw/sub2api:latest}
     container_name: sub2api
     restart: unless-stopped
+    # Time to close requests and save usage. Docker's default is 10 seconds.
+    stop_grace_period: 30s
+    # Keep at most 250 MB of logs. Docker has no limit of its own.
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
     security_opt:
       - no-new-privileges:true
     ulimits:
@@ -229,6 +237,9 @@ services:
     image: postgres:18-alpine
     container_name: sub2api-postgres
     restart: unless-stopped
+    # Time for a clean shutdown. Being cut off means crash recovery on the next start.
+    stop_grace_period: 90s
+    logging: *logging
     ulimits:
       nofile:
         soft: 100000
@@ -260,6 +271,7 @@ services:
     image: redis:8-alpine
     container_name: sub2api-redis
     restart: unless-stopped
+    logging: *logging
     ulimits:
       nofile:
         soft: 100000

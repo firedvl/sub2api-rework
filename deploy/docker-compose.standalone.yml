@@ -15,6 +15,14 @@ services:
     image: ${SUB2API_IMAGE:-weishaw/sub2api:latest}
     container_name: sub2api
     restart: unless-stopped
+    # Time to close requests and save usage. Docker's default is 10 seconds.
+    stop_grace_period: 30s
+    # Keep at most 250 MB of logs. Docker has no limit of its own.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
     security_opt:
       - no-new-privileges:true
     ulimits:

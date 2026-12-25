@@ -378,6 +378,10 @@ Historical manifests retain their original minimum-version semantics.
 
 ### Two-Stage Destructive Recovery
 
+Recovery needs the Compose files and `.env` (apart from `SUB2API_IMAGE`) exactly as
+they were at the last install. If you edit one of them, recovery from that backup is
+refused until you undo the edit. The next install makes a new backup.
+
 Stage 1 accepts only the recorded source version and `PREPARE RECOVERY <version>`.
 Under the operation lock it validates the pre-update backup, quiesces the
 application and verifies shutdown, then creates a new custom-format dump of the

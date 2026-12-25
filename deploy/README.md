@@ -282,10 +282,11 @@ and a fixed `TOTP_ENCRYPTION_KEY`.
 Every setting in [.env.example](./.env.example) reaches the gateway. After a
 change, run `docker compose -f docker-compose.local.yml up -d sub2api`.
 
-Compose files from before December 2026 pass only the settings they list. To pass
-the rest, add the `env_file` block from the current file to the `sub2api` service.
-Your `.env` may hold values that had no effect until now, such as
-`SERVER_H2C_ENABLED=true` and `LOG_FORMAT=json`. Check it first.
+Compose files from before December 2026 pass only the settings they list, and
+their logs grow without a limit. To change that, copy `env_file`, `logging` and
+`stop_grace_period` from the current file. Your `.env` may hold values that had no
+effect until now, such as `SERVER_H2C_ENABLED=true` and `LOG_FORMAT=json`. Check it
+first.
 
 [config.example.yaml](./config.example.yaml) lists more options. Set those in
 `data/config.yaml` and restart Sub2API. A setting in `.env` wins over the file.
