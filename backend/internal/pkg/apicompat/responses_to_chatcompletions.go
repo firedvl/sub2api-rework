@@ -208,11 +208,26 @@ func FinalizeResponsesChatStream(state *ResponsesEventToChatState) []ChatComplet
 
 // ChatChunkToSSE formats a ChatCompletionsChunk as an SSE data line.
 func ChatChunkToSSE(chunk ChatCompletionsChunk) (string, error) {
-	data, err := json.Marshal(chunk)
+	var payload any = chunk
+	if chunk.Error != nil {
+		// The error travels alone, like the errors of the other Chat paths.
+		payload = map[string]any{"error": chatStreamError{
+			Type:    chunk.Error.Code,
+			Code:    chunk.Error.Code,
+			Message: chunk.Error.Message,
+		}}
+	}
+	data, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("data: %s\n\n", data), nil
+}
+
+type chatStreamError struct {
+	Type    string `json:"type"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // --- internal handlers ---
@@ -363,7 +378,11 @@ func resToChatHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventTo
 	}
 
 	var chunks []ChatCompletionsChunk
-	chunks = append(chunks, makeChatFinishChunk(state, finishReason))
+	if evt.Response != nil && evt.Response.Error != nil {
+		chunks = append(chunks, ChatCompletionsChunk{Error: evt.Response.Error})
+	} else {
+		chunks = append(chunks, makeChatFinishChunk(state, finishReason))
+	}
 
 	if state.IncludeUsage && state.Usage != nil {
 		chunks = append(chunks, ChatCompletionsChunk{

@@ -391,6 +391,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 	// Accumulate the final Anthropic response from streaming events
 	var finalResp *apicompat.AnthropicResponse
 	var usage ClaudeUsage
+	var outcome apicompat.AnthropicStreamOutcome
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -409,8 +410,8 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 			continue
 		}
 
-		var event apicompat.AnthropicStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		event, err := decodeAnthropicStreamEvent(payload)
+		if err != nil {
 			logger.L().Warn("forward_as_responses buffered: failed to parse event",
 				zap.Error(err),
 				zap.String("request_id", requestID),
@@ -418,6 +419,8 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 			)
 			continue
 		}
+
+		outcome.Observe(&event)
 
 		// message_start carries the initial response structure
 		if event.Type == "message_start" && event.Message != nil {
@@ -465,6 +468,29 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		}
 	}
 
+	resultWithUsage := func() *ForwardResult {
+		return &ForwardResult{
+			RequestID:       requestID,
+			UpstreamHeaders: resp.Header,
+			Usage:           usage,
+			Model:           originalModel,
+			UpstreamModel:   mappedModel,
+			ReasoningEffort: reasoningEffort,
+			Stream:          false,
+			Duration:        time.Since(startTime),
+		}
+	}
+	if failure := outcome.Failure(); failure != nil {
+		writeResponsesError(c, anthropicBridgeFailureStatus(c), failure.Code, failure.Message)
+		if finalResp == nil {
+			return nil, fmt.Errorf("upstream response failed: %s", failure.Message)
+		}
+		// The upstream counted these tokens, and the handler records usage only
+		// for a request without an error.
+		result := resultWithUsage()
+		result.UsageObservationComplete = new(bool)
+		return result, nil
+	}
 	if finalResp == nil {
 		writeResponsesError(c, http.StatusBadGateway, "server_error", "Upstream stream ended without a response")
 		return nil, fmt.Errorf("upstream stream ended without response")
@@ -507,16 +533,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		c.JSON(http.StatusOK, responsesResp)
 	}
 
-	return &ForwardResult{
-		RequestID:       requestID,
-		UpstreamHeaders: resp.Header,
-		Usage:           usage,
-		Model:           originalModel,
-		UpstreamModel:   mappedModel,
-		ReasoningEffort: reasoningEffort,
-		Stream:          false,
-		Duration:        time.Since(startTime),
-	}, nil
+	return resultWithUsage(), nil
 }
 
 // handleResponsesStreamingResponse reads Anthropic SSE events from upstream,
@@ -624,12 +641,22 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	}
 
 	finalizeStream := func() (*ForwardResult, error) {
+		result := resultWithUsage()
+		if anthropicBridgeClientGone(c) {
+			return result, nil
+		}
 		emitEvents(apicompat.FinalizeAnthropicResponsesStream(state))
-		return resultWithUsage(), nil
+		if state.Error != nil {
+			// The client has the error. The handler records usage only for a
+			// request without an error.
+			result.UsageObservationComplete = new(bool)
+			reportAnthropicStreamFailure(c, state.Error, requestID)
+		}
+		return result, nil
 	}
 
 	// Read Anthropic SSE events
-	for scanner.Scan() {
+	for state.Error == nil && scanner.Scan() {
 		line := scanner.Text()
 		eventType, ok := parseAnthropicSSEField(line, "event")
 		if !ok {
@@ -646,8 +673,8 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 			continue
 		}
 
-		var event apicompat.AnthropicStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		event, err := decodeAnthropicStreamEvent(payload)
+		if err != nil {
 			logger.L().Warn("forward_as_responses stream: failed to parse event",
 				zap.Error(err),
 				zap.String("request_id", requestID),

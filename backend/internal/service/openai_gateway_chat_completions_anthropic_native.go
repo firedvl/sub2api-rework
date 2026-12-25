@@ -165,6 +165,7 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 
 	var finalResp *apicompat.AnthropicResponse
 	var usage ClaudeUsage
+	var outcome apicompat.AnthropicStreamOutcome
 
 	// 读间隔上限：上游挂住 SSE 时中止组装（缓冲路径尚未提交响应头，可回 502）。
 	streamInterval := s.anthropicNativeStreamInterval()
@@ -217,10 +218,12 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 			continue
 		}
 
-		var event apicompat.AnthropicStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		event, err := decodeAnthropicStreamEvent(payload)
+		if err != nil {
 			continue
 		}
+
+		outcome.Observe(&event)
 
 		if event.Type == "message_start" && event.Message != nil {
 			finalResp = event.Message
@@ -252,6 +255,28 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 		}
 	}
 
+	resultWithUsage := func() *OpenAIForwardResult {
+		return &OpenAIForwardResult{
+			RequestID:        requestID,
+			UpstreamHeaders:  resp.Header,
+			Usage:            claudeUsageToOpenAIUsage(&usage),
+			Model:            originalModel,
+			BillingModel:     billingModel,
+			UpstreamModel:    upstreamModel,
+			UpstreamEndpoint: "/v1/messages",
+			ReasoningEffort:  reasoningEffort,
+			Stream:           false,
+			Duration:         time.Since(startTime),
+		}
+	}
+	if failure := outcome.Failure(); failure != nil {
+		writeChatCompletionsError(c, anthropicBridgeFailureStatus(c), failure.Code, failure.Message)
+		err := fmt.Errorf("upstream response failed: %s", failure.Message)
+		if finalResp == nil {
+			return nil, err
+		}
+		return resultWithUsage(), err
+	}
 	if finalResp == nil {
 		writeChatCompletionsError(c, http.StatusBadGateway, "server_error", "Upstream stream ended without a response")
 		return nil, fmt.Errorf("upstream stream ended without response")
@@ -281,18 +306,7 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 		c.JSON(http.StatusOK, ccResp)
 	}
 
-	return &OpenAIForwardResult{
-		RequestID:        requestID,
-		UpstreamHeaders:  resp.Header,
-		Usage:            claudeUsageToOpenAIUsage(&usage),
-		Model:            originalModel,
-		BillingModel:     billingModel,
-		UpstreamModel:    upstreamModel,
-		UpstreamEndpoint: "/v1/messages",
-		ReasoningEffort:  reasoningEffort,
-		Stream:           false,
-		Duration:         time.Since(startTime),
-	}, nil
+	return resultWithUsage(), nil
 }
 
 // handleCCStreamingFromNativeAnthropic reads Anthropic SSE events, converts each
@@ -431,7 +445,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 		return false
 	}
 
-	for {
+	for anthState.Error == nil {
 		line, rerr := pump.next()
 		if rerr != nil {
 			if errors.Is(rerr, errAnthropicNativeStreamIdle) {
@@ -458,8 +472,8 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 			continue
 		}
 
-		var event apicompat.AnthropicStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		event, err := decodeAnthropicStreamEvent(payload)
+		if err != nil {
 			continue
 		}
 
@@ -468,6 +482,8 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 			return resultWithUsage(), nil
 		}
 	}
+
+	clientDisconnected = clientDisconnected || anthropicBridgeClientGone(c)
 
 	// Finalize both state machines（客户端已断开时仍执行，保证 usage 汇总完整）。
 	finalResEvents := apicompat.FinalizeAnthropicResponsesStream(anthState)
@@ -487,5 +503,9 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 		c.Writer.Flush()
 	}
 
+	if anthState.Error != nil && !clientDisconnected {
+		reportAnthropicStreamFailure(c, anthState.Error, requestID)
+		return resultWithUsage(), fmt.Errorf("upstream response failed: %s", anthState.Error.Message)
+	}
 	return resultWithUsage(), nil
 }

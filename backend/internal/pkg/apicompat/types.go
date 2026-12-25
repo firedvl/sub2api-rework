@@ -198,6 +198,16 @@ type AnthropicStreamEvent struct {
 
 	// message_delta
 	Usage *AnthropicUsage `json:"usage,omitempty"`
+
+	// error
+	Error *AnthropicStreamError `json:"error,omitempty"`
+}
+
+// AnthropicStreamError is the reason an upstream gives when it breaks off a
+// stream that has already started.
+type AnthropicStreamError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
 }
 
 // AnthropicDelta carries incremental content in streaming events.
@@ -814,6 +824,9 @@ type ChatCompletionsChunk struct {
 	Usage             *ChatUsage        `json:"usage,omitempty"`
 	SystemFingerprint string            `json:"system_fingerprint,omitempty"`
 	ServiceTier       string            `json:"service_tier,omitempty"`
+
+	// Error marks a failed answer. ChatChunkToSSE sends it on its own.
+	Error *ResponsesError `json:"-"`
 }
 
 // ChatChunkChoice is a single choice in a streaming chunk.

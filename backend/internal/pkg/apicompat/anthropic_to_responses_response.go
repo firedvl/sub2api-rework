@@ -220,6 +220,9 @@ type AnthropicEventToResponsesState struct {
 	CacheCreationInputTokens int
 
 	StopReason string
+
+	// Error is set when the stream broke off before the answer was finished.
+	Error *ResponsesError
 }
 
 // NewAnthropicEventToResponsesState returns an initialised stream state.
@@ -248,16 +251,25 @@ func AnthropicEventToResponsesEvents(
 		return anthToResHandleMessageDelta(evt, state)
 	case "message_stop":
 		return anthToResHandleMessageStop(state)
+	case "error":
+		if state.StopReason != "" {
+			return nil // The answer was already finished.
+		}
+		return failResponsesStream(state, anthropicStreamFailure(evt.Error))
 	default:
 		return nil
 	}
 }
 
 // FinalizeAnthropicResponsesStream emits synthetic termination events if the
-// stream ended without a proper message_stop.
+// stream ended without a proper message_stop. Only a stop reason proves that the
+// answer was finished; without one the response is reported as failed.
 func FinalizeAnthropicResponsesStream(state *AnthropicEventToResponsesState) []ResponsesStreamEvent {
-	if !state.CreatedSent || state.CompletedSent {
+	if state.CompletedSent {
 		return nil
+	}
+	if !state.CreatedSent || state.StopReason == "" {
+		return failResponsesStream(state, anthropicStreamFailure(nil))
 	}
 
 	var events []ResponsesStreamEvent
@@ -555,6 +567,77 @@ func anthToResHandleMessageStop(state *AnthropicEventToResponsesState) []Respons
 
 // --- helper functions ---
 
+// anthropicStreamFailure describes a broken stream with the error codes that
+// Responses clients know. A nil cause means the stream just stopped.
+func anthropicStreamFailure(cause *AnthropicStreamError) *ResponsesError {
+	failure := &ResponsesError{Code: "server_error", Message: "Upstream response stream ended before completion"}
+	if cause == nil {
+		return failure
+	}
+	if cause.Type == "rate_limit_error" {
+		failure.Code = "rate_limit_exceeded"
+	}
+	if cause.Message != "" {
+		failure.Message = cause.Message
+	}
+	return failure
+}
+
+// AnthropicStreamOutcome tells callers that collect a whole Anthropic stream
+// whether the answer was finished. It follows the same rules as the converter
+// for streaming clients.
+type AnthropicStreamOutcome struct {
+	finished bool
+	failure  *ResponsesError
+}
+
+// Observe has to see every event of the stream.
+func (o *AnthropicStreamOutcome) Observe(evt *AnthropicStreamEvent) {
+	switch evt.Type {
+	case "message_stop":
+		o.finished = true
+	case "message_delta":
+		o.finished = o.finished || (evt.Delta != nil && evt.Delta.StopReason != "")
+	case "error":
+		if o.failure == nil {
+			o.failure = anthropicStreamFailure(evt.Error)
+		}
+	}
+}
+
+// Failure returns why the answer cannot be used, or nil when it was finished.
+func (o *AnthropicStreamOutcome) Failure() *ResponsesError {
+	if o.finished {
+		return nil
+	}
+	if o.failure == nil {
+		return anthropicStreamFailure(nil)
+	}
+	return o.failure
+}
+
+// failResponsesStream ends the stream with response.failed. The open item stays
+// open, because clients act on finished items: a tool call that was cut off must
+// not run. A tool call whose arguments are complete is still delivered.
+func failResponsesStream(state *AnthropicEventToResponsesState, failure *ResponsesError) []ResponsesStreamEvent {
+	if state.CompletedSent {
+		return nil
+	}
+	state.CompletedSent = true
+	state.Error = failure
+	if state.ResponseID == "" {
+		state.ResponseID = generateResponsesID()
+	}
+
+	var events []ResponsesStreamEvent
+	if state.CurrentItemType == "function_call" && json.Valid([]byte(state.CurrentArgs+state.PendingToolInput)) {
+		events = closeCurrentResponsesItem(state)
+	}
+	failed := makeResponsesCompletedEvent(state, "failed", nil)
+	failed.Response.Error = failure
+	return append(events, failed)
+}
+
 func anthropicResponsesStreamTerminalState(stopReason string) (string, *ResponsesIncompleteDetails) {
 	if stopReason == "max_tokens" {
 		return "incomplete", &ResponsesIncompleteDetails{Reason: "max_output_tokens"}
@@ -692,10 +775,7 @@ func makeResponsesCompletedEvent(
 		}
 	}
 
-	eventType := "response.completed"
-	if status == "incomplete" {
-		eventType = "response.incomplete"
-	}
+	eventType := "response." + status
 
 	// Carry the output items accumulated over the stream. The SDK's
 	// get_final_response() reads them straight from the terminal event, so an

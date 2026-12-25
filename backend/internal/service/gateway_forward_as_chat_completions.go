@@ -238,6 +238,7 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 
 	var finalResp *apicompat.AnthropicResponse
 	var usage ClaudeUsage
+	var outcome apicompat.AnthropicStreamOutcome
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -255,10 +256,12 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 			continue
 		}
 
-		var event apicompat.AnthropicStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		event, err := decodeAnthropicStreamEvent(payload)
+		if err != nil {
 			continue
 		}
+
+		outcome.Observe(&event)
 
 		// message_start carries the initial response structure and cache usage
 		if event.Type == "message_start" && event.Message != nil {
@@ -302,6 +305,29 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 		}
 	}
 
+	resultWithUsage := func() *ForwardResult {
+		return &ForwardResult{
+			RequestID:       requestID,
+			UpstreamHeaders: resp.Header,
+			Usage:           usage,
+			Model:           originalModel,
+			UpstreamModel:   mappedModel,
+			ReasoningEffort: reasoningEffort,
+			Stream:          false,
+			Duration:        time.Since(startTime),
+		}
+	}
+	if failure := outcome.Failure(); failure != nil {
+		writeGatewayCCError(c, anthropicBridgeFailureStatus(c), failure.Code, failure.Message)
+		if finalResp == nil {
+			return nil, fmt.Errorf("upstream response failed: %s", failure.Message)
+		}
+		// The upstream counted these tokens, and the handler records usage only
+		// for a request without an error.
+		result := resultWithUsage()
+		result.UsageObservationComplete = new(bool)
+		return result, nil
+	}
 	if finalResp == nil {
 		writeGatewayCCError(c, http.StatusBadGateway, "server_error", "Upstream stream ended without a response")
 		return nil, fmt.Errorf("upstream stream ended without response")
@@ -339,16 +365,7 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 		c.JSON(http.StatusOK, ccResp)
 	}
 
-	return &ForwardResult{
-		RequestID:       requestID,
-		UpstreamHeaders: resp.Header,
-		Usage:           usage,
-		Model:           originalModel,
-		UpstreamModel:   mappedModel,
-		ReasoningEffort: reasoningEffort,
-		Stream:          false,
-		Duration:        time.Since(startTime),
-	}, nil
+	return resultWithUsage(), nil
 }
 
 // handleCCStreamingFromAnthropic reads Anthropic SSE events, converts each
@@ -452,7 +469,7 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		return false
 	}
 
-	for scanner.Scan() {
+	for anthState.Error == nil && scanner.Scan() {
 		line := scanner.Text()
 		// 与缓冲路径一致：接受 SSE 紧凑格式（冒号后无空格，#4653 同根因）。
 		if _, ok := extractOpenAISSEEventLine(line); !ok {
@@ -467,8 +484,8 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 			continue
 		}
 
-		var event apicompat.AnthropicStreamEvent
-		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		event, err := decodeAnthropicStreamEvent(payload)
+		if err != nil {
 			continue
 		}
 
@@ -490,6 +507,11 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 		}
 	}
 
+	result := resultWithUsage()
+	if anthropicBridgeClientGone(c) {
+		return result, nil
+	}
+
 	// Finalize both state machines
 	finalResEvents := apicompat.FinalizeAnthropicResponsesStream(anthState)
 	for _, resEvt := range finalResEvents {
@@ -507,7 +529,13 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	fmt.Fprint(c.Writer, "data: [DONE]\n\n") //nolint:errcheck
 	c.Writer.Flush()
 
-	return resultWithUsage(), nil
+	if anthState.Error != nil {
+		// The client has the error. The handler records usage only for a request
+		// without an error.
+		result.UsageObservationComplete = new(bool)
+		reportAnthropicStreamFailure(c, anthState.Error, requestID)
+	}
+	return result, nil
 }
 
 // writeGatewayCCError writes an error in OpenAI Chat Completions format for
