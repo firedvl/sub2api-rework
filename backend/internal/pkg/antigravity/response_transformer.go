@@ -68,7 +68,6 @@ type NonStreamingProcessor struct {
 	textBuilder       string
 	thinkingBuilder   string
 	thinkingSignature string
-	trailingSignature string
 }
 
 // NewNonStreamingProcessor 创建非流式响应处理器
@@ -101,15 +100,6 @@ func (p *NonStreamingProcessor) Process(geminiResp *GeminiResponse, responseID, 
 	p.flushThinking()
 	p.flushText()
 
-	// 处理 trailingSignature
-	if p.trailingSignature != "" {
-		p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-			Type:      "thinking",
-			Thinking:  "",
-			Signature: p.trailingSignature,
-		})
-	}
-
 	// 构建响应
 	return p.buildResponse(geminiResp, responseID, originalModel)
 }
@@ -122,16 +112,6 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 	if part.FunctionCall != nil {
 		p.flushThinking()
 		p.flushText()
-
-		// 处理 trailingSignature
-		if p.trailingSignature != "" {
-			p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-				Type:      "thinking",
-				Thinking:  "",
-				Signature: p.trailingSignature,
-			})
-			p.trailingSignature = ""
-		}
 
 		// 生成 tool_use id
 		toolID := part.FunctionCall.ID
@@ -164,59 +144,14 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 			// Thinking part
 			p.flushText()
 
-			// 处理 trailingSignature
-			if p.trailingSignature != "" {
-				p.flushThinking()
-				p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-					Type:      "thinking",
-					Thinking:  "",
-					Signature: p.trailingSignature,
-				})
-				p.trailingSignature = ""
-			}
-
 			p.thinkingBuilder += part.Text
 			if signature != "" {
 				p.thinkingSignature = signature
 			}
 		} else {
-			// 普通 Text
-			if part.Text == "" {
-				// 空 text 带签名 - 暂存
-				if signature != "" {
-					p.trailingSignature = signature
-				}
-				return
-			}
-
+			// 普通 Text (its signature stays out, see StreamingProcessor.processText)
 			p.flushThinking()
-
-			// 处理之前的 trailingSignature
-			if p.trailingSignature != "" {
-				p.flushText()
-				p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-					Type:      "thinking",
-					Thinking:  "",
-					Signature: p.trailingSignature,
-				})
-				p.trailingSignature = ""
-			}
-
-			// 非空 text 带签名 - 特殊处理：先输出 text，再输出空 thinking 块
-			if signature != "" {
-				p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-					Type: "text",
-					Text: part.Text,
-				})
-				p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-					Type:      "thinking",
-					Thinking:  "",
-					Signature: signature,
-				})
-			} else {
-				// 普通 text (无签名) - 累积到 builder
-				p.textBuilder += part.Text
-			}
+			p.textBuilder += part.Text
 		}
 	}
 
