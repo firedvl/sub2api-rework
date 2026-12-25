@@ -67,6 +67,7 @@ func serveClaudeHandler(t *testing.T, path, body string, upstream service.HTTPUp
 type testGroup struct {
 	platform string
 	usage    service.UsageLogRepository
+	channels *service.ChannelService
 }
 
 func (g testGroup) serve(t *testing.T, path, body string, upstream service.HTTPUpstream, account service.Account, userSlot ...func(context.Context, int64, int, string) (bool, error)) *httptest.ResponseRecorder {
@@ -81,7 +82,7 @@ func (g testGroup) serve(t *testing.T, path, body string, upstream service.HTTPU
 	repo := waitTestAccounts{&claudeOAuthPoolRepo{&anthropicAPIHandlerAccountRepo{accounts: accounts}}}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	gateway := service.NewGatewayService(repo, &fakeGroupRepo{group: group}, g.usage, nil, nil, nil, nil, nil, cfg,
-		service.NewSchedulerSnapshotService(&fakeSchedulerCache{accounts: accounts}, nil, nil, nil, nil), nil, service.NewBillingService(cfg, nil), service.NewRateLimitService(repo, nil, cfg, nil, nil), nil, nil, upstream, &service.DeferredService{}, nil, nil, nil, nil, service.NewSettingService(&oauthCaptchaSettingRepo{}, cfg), nil, nil, nil, nil, nil, nil)
+		service.NewSchedulerSnapshotService(&fakeSchedulerCache{accounts: accounts}, nil, nil, nil, nil), nil, service.NewBillingService(cfg, nil), service.NewRateLimitService(repo, nil, cfg, nil, nil), nil, nil, upstream, &service.DeferredService{}, nil, nil, nil, nil, service.NewSettingService(&oauthCaptchaSettingRepo{}, cfg), nil, g.channels, nil, nil, nil, nil)
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billingCache.Stop)
 

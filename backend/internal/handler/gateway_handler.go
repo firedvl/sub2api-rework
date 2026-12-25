@@ -518,15 +518,20 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
+			forwardBody := body
+			if channelMapping.Mapped {
+				forwardBody = h.gatewayService.ReplaceModelInBody(body, channelMapping.MappedModel)
+			}
 			// The body is in Claude's format, so Antigravity accounts (mixed scheduling)
 			// take the same way as in a group of another provider below.
 			if account.Platform != service.PlatformAntigravity {
-				result, err = h.geminiCompatService.Forward(requestCtx, c, account, body)
+				result, err = h.geminiCompatService.Forward(requestCtx, c, account, forwardBody)
 			} else if account.Type != service.AccountTypeAPIKey {
-				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, body, hasBoundSession)
+				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, forwardBody, hasBoundSession)
 			} else {
 				var attemptParsedReq *service.ParsedRequest
-				if attemptParsedReq, err = parsedReq.CloneForBody(body); err == nil {
+				if attemptParsedReq, err = parsedReq.CloneForBody(forwardBody); err == nil {
+					attemptParsedReq.Model = channelMapping.MappedModel
 					result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
 				}
 			}
