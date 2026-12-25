@@ -23,6 +23,10 @@ type ClaudeRequest struct {
 	ToolChoice  json.RawMessage `json:"tool_choice,omitempty"`
 	Thinking    *ThinkingConfig `json:"thinking,omitempty"`
 	Metadata    *ClaudeMetadata `json:"metadata,omitempty"`
+
+	OutputConfig struct {
+		Effort string `json:"effort,omitempty"`
+	} `json:"output_config,omitzero"`
 }
 
 // ClaudeMessage Claude 消息

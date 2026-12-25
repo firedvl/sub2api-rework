@@ -97,6 +97,14 @@ func TestThinkingConfigIsWhatTheClientWants(t *testing.T) {
 		{"gemini-2.5-flash-lite", adaptive, "", `null`}, // does not think by default, so has no thoughts to show
 		{"gemini-3.1-pro-high", adaptive, "", `{"thinkingLevel":"high","includeThoughts":true}`},
 		{"gemini-3.1-pro-high", adaptive, "low", `{"thinkingLevel":"low","includeThoughts":true}`},
+		{"gemini-3.1-pro-low", adaptive, "xhigh", `{"thinkingLevel":"low","includeThoughts":true}`},
+		{"gemini-3.8-flash-tiered", adaptive, "medium", `{"thinkingLevel":"medium","includeThoughts":true}`},
+
+		{"gemini-pro-agent", adaptive, "", `{"includeThoughts":true}`},
+		{"gemini-pro-agent", adaptive, "minimal", `{"thinkingBudget":1024,"includeThoughts":true}`},
+		{"gemini-pro-agent", adaptive, "medium", `{"thinkingBudget":8192,"includeThoughts":true}`},
+		{"gemini-pro-agent", adaptive, "high", `{"thinkingBudget":-1,"includeThoughts":true}`},
+		{"gemini-pro-agent", off, "", `{"thinkingBudget":1001}`},
 
 		{"gemini-4-neon", budget(1024), "", `{"thinkingLevel":"low","includeThoughts":true}`},
 		{"gemini-4-neon", budget(8192), "", `{"thinkingLevel":"medium","includeThoughts":true}`},

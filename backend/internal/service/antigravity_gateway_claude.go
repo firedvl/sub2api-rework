@@ -52,7 +52,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	}
 
 	originalModel := claudeReq.Model
-	mappedModel := s.getMappedModelForThinkingLevel(account, claudeReq.Model, geminiThinkingLevelFromClaudeThinking(claudeReq.Thinking))
+	mappedModel := s.getMappedModelForThinkingLevel(account, claudeReq.Model, antigravityCompatThinkingLevel(&claudeReq.OutputConfig.Effort, claudeReq.Thinking))
 	if mappedModel == "" {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalFeatureGate)
 		return nil, s.writeClaudeError(c, http.StatusForbidden, "permission_error", fmt.Sprintf("model %s not in whitelist", claudeReq.Model))

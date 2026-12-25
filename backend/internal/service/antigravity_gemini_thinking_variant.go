@@ -16,10 +16,13 @@ func WithAntigravityGeminiThinking(ctx context.Context, body []byte) context.Con
 
 func WithAntigravityClaudeThinking(ctx context.Context, body []byte) context.Context {
 	var request struct {
-		Thinking *antigravity.ThinkingConfig `json:"thinking"`
+		Thinking     *antigravity.ThinkingConfig `json:"thinking"`
+		OutputConfig struct {
+			Effort string `json:"effort"`
+		} `json:"output_config"`
 	}
 	_ = json.Unmarshal(body, &request)
-	return context.WithValue(ctx, antigravityThinkingLevelContextKey{}, geminiThinkingLevelFromClaudeThinking(request.Thinking))
+	return context.WithValue(ctx, antigravityThinkingLevelContextKey{}, antigravityCompatThinkingLevel(&request.OutputConfig.Effort, request.Thinking))
 }
 
 func antigravityThinkingLevelFromContext(ctx context.Context) string {

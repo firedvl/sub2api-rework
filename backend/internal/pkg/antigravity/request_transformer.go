@@ -747,6 +747,16 @@ func buildGenerationConfig(req *ClaudeRequest) *GeminiGenerationConfig {
 		if req.Thinking.Type == "adaptive" && isAntigravityOpusHighTierModel(req.Model) {
 			budget = ClaudeAdaptiveHighThinkingBudgetTokens
 		}
+		// Gemini models since 3 take a level. They return no thoughts for a small budget.
+		wanted := gemini.ThinkingConfig(req.Model,
+			map[string]any{"type": req.Thinking.Type, "budget_tokens": float64(req.Thinking.BudgetTokens)},
+			map[string]any{"effort": req.OutputConfig.Effort})
+		if tokens, ok := wanted["thinkingBudget"].(int); ok {
+			budget = tokens
+		}
+		if level, ok := wanted["thinkingLevel"].(string); ok {
+			budget, config.ThinkingConfig.ThinkingLevel = 0, level
+		}
 
 		// 正预算需要做上限与 max_tokens 约束；动态预算（-1）直接透传给上游。
 		if budget > 0 {

@@ -282,7 +282,7 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 }
 
 func antigravityCompatThinkingLevel(effort *string, thinking *antigravity.ThinkingConfig) string {
-	if effort != nil {
+	if thinkingOff := thinking != nil && thinking.Type == "disabled"; effort != nil && !thinkingOff {
 		switch strings.ToLower(strings.TrimSpace(*effort)) {
 		case "none", "minimal", "low":
 			return "low"

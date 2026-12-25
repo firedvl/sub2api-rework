@@ -21,6 +21,7 @@ type thinkingRules struct {
 	minBudget, maxBudget float64  // tokens, on Gemini 2.5
 	canStop              bool     // a budget of 0 turns thinking off
 	offByDefault         bool     // thinks only with a budget
+	openEnd              bool     // above maxBudget the model decides itself
 }
 
 // ThinkingConfig turns Claude's thinking and output_config.effort into the thinkingConfig
@@ -47,7 +48,13 @@ func ThinkingConfig(model string, thinking, outputConfig any) map[string]any {
 	config := map[string]any{}
 	if rules.levels != nil {
 		if effort == "" && wanted {
-			effort = effortFor(model, budget)
+			effort = effortOfBudget(budget)
+		}
+		// A name like gemini-3.1-pro-low, which Antigravity uses, is a choice too. Claude
+		// Code always sends an effort, so the lower one of both counts.
+		if named := model[strings.LastIndex(model, "-")+1:]; slices.Contains(efforts, named) &&
+			(effort == "" && wanted || slices.Index(efforts, named) < slices.Index(efforts, effort)) {
+			effort = named
 		}
 		if effort != "" {
 			config["thinkingLevel"] = rules.level(effort)
@@ -56,7 +63,10 @@ func ThinkingConfig(model string, thinking, outputConfig any) map[string]any {
 		if effort != "" {
 			budget = effortBudgets[effort]
 		}
-		if effort != "none" || !rules.canStop {
+		switch {
+		case rules.openEnd && budget > rules.maxBudget:
+			budget = -1
+		case effort != "none" || !rules.canStop:
 			budget = max(rules.minBudget, min(budget, rules.maxBudget))
 		}
 		config["thinkingBudget"] = int(budget)
@@ -70,9 +80,8 @@ func ThinkingConfig(model string, thinking, outputConfig any) map[string]any {
 	return config
 }
 
-// effortFor returns the effort that stands for a budget. Without one it returns the
-// effort in a model name like gemini-3.1-pro-high, which Antigravity uses.
-func effortFor(model string, budget float64) string {
+// effortOfBudget returns the effort that stands for a budget.
+func effortOfBudget(budget float64) string {
 	switch {
 	case budget > effortBudgets["medium"]:
 		return "high"
@@ -80,9 +89,6 @@ func effortFor(model string, budget float64) string {
 		return "medium"
 	case budget > 0:
 		return "low"
-	}
-	if name := model[strings.LastIndex(model, "-")+1:]; slices.Contains(efforts, name) {
-		return name
 	}
 	return ""
 }
@@ -119,6 +125,9 @@ func thinkingRulesOf(model string) (rules thinkingRules, known bool) {
 		return thinkingRules{minBudget: 512, maxBudget: 24576, canStop: true, offByDefault: true}, true
 	case is("2.5-flash"):
 		return thinkingRules{minBudget: 1, maxBudget: 24576, canStop: true}, true
+	case is("pro-agent"):
+		// Gemini 3.1 Pro (High) on Antigravity. Its app sends budgets: 1001 for low, 10001 for high.
+		return thinkingRules{minBudget: 1001, maxBudget: 8192, openEnd: true}, true
 	case is("3-pro"):
 		return thinkingRules{levels: []string{"low", "high"}}, true
 	case is("3-flash", "3.1-flash", "3.5-flash", "3.6-flash"):
