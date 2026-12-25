@@ -1357,11 +1357,11 @@ func ChatCompletionsResponseToResponses(resp *ChatCompletionsResponse, model str
 
 	if len(resp.Choices) > 0 {
 		choice := resp.Choices[0]
-		out.Output = chatMessageToResponsesOutput(choice.Message, customTools, functionTools, toolSearch, namespaceTools)
-		if choice.FinishReason == "length" {
-			out.Status = "incomplete"
-			out.IncompleteDetails = &ResponsesIncompleteDetails{Reason: "max_output_tokens"}
+		if chatFiltered(choice.FinishReason) && choice.Message.Refusal != "" {
+			choice.Message.ToolCalls = nil // The model declined; they must not run.
 		}
+		out.Output = chatMessageToResponsesOutput(choice.Message, customTools, functionTools, toolSearch, namespaceTools)
+		out.Status, out.IncompleteDetails = chatFinishReasonToResponsesStatus(choice.FinishReason)
 	}
 	if len(out.Output) == 0 {
 		out.Output = []ResponsesOutput{emptyResponsesMessageOutput()}
@@ -1370,6 +1370,16 @@ func ChatCompletionsResponseToResponses(resp *ChatCompletionsResponse, model str
 		out.Usage = ChatUsageToResponsesUsage(resp.Usage)
 	}
 	return out
+}
+
+func chatFinishReasonToResponsesStatus(reason string) (string, *ResponsesIncompleteDetails) {
+	switch {
+	case chatCutOff(reason):
+		return "incomplete", &ResponsesIncompleteDetails{Reason: "max_output_tokens"}
+	case chatFiltered(reason):
+		return "incomplete", &ResponsesIncompleteDetails{Reason: "content_filter"}
+	}
+	return "completed", nil
 }
 
 func chatServiceTier(resp *ChatCompletionsResponse) string {
@@ -1394,19 +1404,16 @@ func chatMessageToResponsesOutput(message ChatMessage, customTools, functionTool
 	}
 
 	text := chatMessageContentText(message.Content)
-	if text == "" && strings.TrimSpace(reasoning) != "" && len(message.ToolCalls) == 0 {
+	if text == "" && message.Refusal == "" && strings.TrimSpace(reasoning) != "" && len(message.ToolCalls) == 0 {
 		text = reasoning
 	}
-	if text != "" || len(message.ToolCalls) == 0 {
+	if text != "" || message.Refusal != "" || len(message.ToolCalls) == 0 {
 		outputs = append(outputs, ResponsesOutput{
-			Type: "message",
-			ID:   generateItemID(),
-			Role: "assistant",
-			Content: []ResponsesContentPart{{
-				Type: "output_text",
-				Text: text,
-			}},
-			Status: "completed",
+			Type:    "message",
+			ID:      generateItemID(),
+			Role:    "assistant",
+			Content: chatMessageParts(text, message.Refusal),
+			Status:  "completed",
 		})
 	}
 
@@ -1466,6 +1473,17 @@ func chatMessageToResponsesOutput(message ChatMessage, customTools, functionTool
 	}
 
 	return outputs
+}
+
+func chatMessageParts(text, refusal string) []ResponsesContentPart {
+	var parts []ResponsesContentPart
+	if text != "" || refusal == "" {
+		parts = append(parts, ResponsesContentPart{Type: "output_text", Text: text})
+	}
+	if refusal != "" {
+		parts = append(parts, ResponsesContentPart{Type: "refusal", Refusal: refusal})
+	}
+	return parts
 }
 
 // toolSearchCallArgumentsJSON 把降级 function 调用累积的 arguments 字符串还原为
@@ -1616,6 +1634,7 @@ type ChatCompletionsToResponsesStreamState struct {
 	toolAnnounced map[int]bool
 
 	FinishReason string
+	Refusal      string
 	Usage        *ResponsesUsage
 }
 
@@ -1723,6 +1742,7 @@ func ChatCompletionsChunkToResponsesEvents(
 				ItemID:       state.MessageItemID,
 			}))
 		}
+		state.Refusal += choice.Delta.Refusal
 		for _, toolCall := range choice.Delta.ToolCalls {
 			idx := 0
 			if toolCall.Index != nil {
@@ -1822,34 +1842,42 @@ func FinalizeChatCompletionsResponsesStream(state *ChatCompletionsToResponsesStr
 		}))
 	}
 
+	declined := chatFiltered(state.FinishReason) && state.Refusal != ""
+	if declined {
+		clear(state.ToolCalls) // They must not run.
+	}
+
 	// Close every function_call item opened during the stream. Codex finalizes a
 	// tool call only after function_call_arguments.done + output_item.done for
 	// that item; without them the call never completes and the session wedges.
 	// Mirrors cc-switch's finalize_tools.
 	events = append(events, closeChatToolItems(state)...)
 
-	status := "completed"
-	var incompleteDetails *ResponsesIncompleteDetails
-	if state.FinishReason == "length" {
-		status = "incomplete"
-		incompleteDetails = &ResponsesIncompleteDetails{Reason: "max_output_tokens"}
+	status, incompleteDetails := chatFinishReasonToResponsesStatus(state.FinishReason)
+	response := &ResponsesResponse{
+		ID:                state.ResponseID,
+		Object:            "response",
+		CreatedAt:         state.Created,
+		Model:             state.Model,
+		Status:            status,
+		ServiceTier:       state.ServiceTier,
+		Output:            state.chatOutput(),
+		Usage:             state.Usage,
+		IncompleteDetails: incompleteDetails,
+	}
+	ending := "response.completed"
+	switch {
+	case declined:
+		ending = "response.failed"
+		response.Status, response.Error = "failed", declinedError(state.Refusal)
+	case status == "incomplete" && len(state.ToolCalls) == 0:
+		// With response.completed, Codex takes half an answer for a whole one. After a
+		// tool call it can go on.
+		ending = "response.incomplete"
 	}
 
 	state.CompletedSent = true
-	events = append(events, chatToResponsesEvent(state, "response.completed", &ResponsesStreamEvent{
-		Response: &ResponsesResponse{
-			ID:                state.ResponseID,
-			Object:            "response",
-			CreatedAt:         state.Created,
-			Model:             state.Model,
-			Status:            status,
-			ServiceTier:       state.ServiceTier,
-			Output:            state.chatOutput(),
-			Usage:             state.Usage,
-			IncompleteDetails: incompleteDetails,
-		},
-	}))
-	return events
+	return append(events, chatToResponsesEvent(state, ending, &ResponsesStreamEvent{Response: response}))
 }
 
 func ensureChatToResponsesCreated(state *ChatCompletionsToResponsesStreamState) []ResponsesStreamEvent {
@@ -1933,6 +1961,7 @@ func synthesizeChatReasoningFallbackMessage(state *ChatCompletionsToResponsesStr
 		state.MessageItemID != "" ||
 		state.Text.Len() > 0 ||
 		state.Reasoning.Len() == 0 ||
+		state.Refusal != "" ||
 		len(state.ToolCalls) > 0 {
 		return nil
 	}
@@ -2162,16 +2191,13 @@ func (state *ChatCompletionsToResponsesStreamState) chatOutput() []ResponsesOutp
 			}},
 		})
 	}
-	if state.MessageItemID != "" || len(state.ToolCalls) == 0 {
+	if state.MessageItemID != "" || state.Refusal != "" || len(state.ToolCalls) == 0 {
 		outputs = append(outputs, ResponsesOutput{
-			Type: "message",
-			ID:   nonEmpty(state.MessageItemID, generateItemID()),
-			Role: "assistant",
-			Content: []ResponsesContentPart{{
-				Type: "output_text",
-				Text: state.Text.String(),
-			}},
-			Status: "completed",
+			Type:    "message",
+			ID:      nonEmpty(state.MessageItemID, generateItemID()),
+			Role:    "assistant",
+			Content: chatMessageParts(state.Text.String(), state.Refusal),
+			Status:  "completed",
 		})
 	}
 	for i := 0; i < len(state.ToolCalls); i++ {

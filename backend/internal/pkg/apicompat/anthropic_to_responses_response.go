@@ -49,6 +49,7 @@ func AnthropicToResponsesResponse(resp *AnthropicResponse) *ResponsesResponse {
 
 	var outputs []ResponsesOutput
 	var msgParts []ResponsesContentPart
+	refused := AnthropicStopReasonString(resp.StopReason) == "refusal"
 
 	for _, block := range resp.Content {
 		switch block.Type {
@@ -83,6 +84,9 @@ func AnthropicToResponsesResponse(resp *AnthropicResponse) *ResponsesResponse {
 				})
 			}
 		case "tool_use":
+			if refused {
+				continue // Anthropic: a tool call from a refused response must not run.
+			}
 			args := "{}"
 			if len(block.Input) > 0 {
 				args = string(block.Input)
@@ -96,6 +100,10 @@ func AnthropicToResponsesResponse(resp *AnthropicResponse) *ResponsesResponse {
 				Status:    "completed",
 			})
 		}
+	}
+
+	if refused {
+		msgParts = append(msgParts, resp.StopDetails.refusalPart())
 	}
 
 	// Assemble message output item from text parts
@@ -121,10 +129,7 @@ func AnthropicToResponsesResponse(resp *AnthropicResponse) *ResponsesResponse {
 	out.Output = outputs
 
 	// Map stop_reason → status
-	out.Status = anthropicStopReasonToResponsesStatus(AnthropicStopReasonString(resp.StopReason), resp.Content)
-	if out.Status == "incomplete" {
-		out.IncompleteDetails = &ResponsesIncompleteDetails{Reason: "max_output_tokens"}
-	}
+	out.Status, out.IncompleteDetails = anthropicResponsesTerminalState(AnthropicStopReasonString(resp.StopReason))
 
 	// Usage
 	// Anthropic's input_tokens excludes cache_read/cache_creation, while OpenAI
@@ -148,16 +153,13 @@ func AnthropicToResponsesResponse(resp *AnthropicResponse) *ResponsesResponse {
 	return out
 }
 
-// anthropicStopReasonToResponsesStatus maps Anthropic stop_reason to Responses status.
-func anthropicStopReasonToResponsesStatus(stopReason string, blocks []AnthropicContentBlock) string {
-	switch stopReason {
-	case "max_tokens":
-		return "incomplete"
-	case "end_turn", "tool_use", "stop_sequence":
-		return "completed"
-	default:
-		return "completed"
+// refusalPart carries the reason why the model declined the request.
+func (d *AnthropicStopDetails) refusalPart() ResponsesContentPart {
+	text := "The model declined this request."
+	if d != nil && d.Explanation != nil && *d.Explanation != "" {
+		text = *d.Explanation
 	}
+	return ResponsesContentPart{Type: "refusal", Refusal: text}
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +221,8 @@ type AnthropicEventToResponsesState struct {
 	CacheReadInputTokens     int
 	CacheCreationInputTokens int
 
-	StopReason string
+	StopReason  string
+	StopDetails *AnthropicStopDetails
 
 	// Error is set when the stream broke off before the answer was finished.
 	Error *ResponsesError
@@ -271,16 +274,7 @@ func FinalizeAnthropicResponsesStream(state *AnthropicEventToResponsesState) []R
 	if !state.CreatedSent || state.StopReason == "" {
 		return failResponsesStream(state, anthropicStreamFailure(nil))
 	}
-
-	var events []ResponsesStreamEvent
-
-	// Close any open item
-	events = append(events, closeCurrentResponsesItem(state)...)
-
-	status, incompleteDetails := anthropicResponsesStreamTerminalState(state.StopReason)
-	events = append(events, makeResponsesCompletedEvent(state, status, incompleteDetails))
-	state.CompletedSent = true
-	return events
+	return finishResponsesStream(state)
 }
 
 // ResponsesEventToSSE formats a ResponsesStreamEvent as an SSE data line.
@@ -546,6 +540,7 @@ func anthToResHandleMessageDelta(evt *AnthropicStreamEvent, state *AnthropicEven
 	}
 	if evt.Delta != nil && evt.Delta.StopReason != "" {
 		state.StopReason = evt.Delta.StopReason
+		state.StopDetails = evt.Delta.StopDetails
 	}
 
 	return nil
@@ -555,14 +550,49 @@ func anthToResHandleMessageStop(state *AnthropicEventToResponsesState) []Respons
 	if state.CompletedSent {
 		return nil
 	}
+	return finishResponsesStream(state)
+}
 
-	var events []ResponsesStreamEvent
-	events = append(events, closeCurrentResponsesItem(state)...)
-
-	status, incompleteDetails := anthropicResponsesStreamTerminalState(state.StopReason)
-	events = append(events, makeResponsesCompletedEvent(state, status, incompleteDetails))
+// finishResponsesStream ends the stream the way the model ended its answer.
+func finishResponsesStream(state *AnthropicEventToResponsesState) []ResponsesStreamEvent {
 	state.CompletedSent = true
-	return events
+	if state.StopReason == "refusal" {
+		return []ResponsesStreamEvent{makeResponsesRefusedEvent(state)}
+	}
+	events := closeCurrentResponsesItem(state)
+	status, incompleteDetails := anthropicResponsesTerminalState(state.StopReason)
+	return append(events, makeResponsesCompletedEvent(state, status, incompleteDetails))
+}
+
+// makeResponsesRefusedEvent ends a declined answer with response.failed. On
+// response.incomplete, Codex sends the whole conversation up to five more times, and
+// Anthropic says that the same request is usually declined again.
+func makeResponsesRefusedEvent(state *AnthropicEventToResponsesState) ResponsesStreamEvent {
+	outputs := make([]ResponsesOutput, 0, len(state.Outputs)+1)
+	for _, item := range state.Outputs {
+		if item.Type != "function_call" { // Anthropic: it must not run.
+			outputs = append(outputs, item)
+		}
+	}
+	refusal := state.StopDetails.refusalPart()
+	state.Outputs = append(outputs, ResponsesOutput{
+		Type:    "message",
+		ID:      generateItemID(),
+		Role:    "assistant",
+		Content: []ResponsesContentPart{refusal},
+		Status:  "completed",
+	})
+	event := makeResponsesCompletedEvent(state, "failed", &ResponsesIncompleteDetails{Reason: "content_filter"})
+	event.Response.Error = declinedError(refusal.Refusal)
+	return event
+}
+
+// declinedError tells a client that it is no use to send the same request again.
+func declinedError(explanation string) *ResponsesError {
+	return &ResponsesError{
+		Code:    "invalid_prompt",
+		Message: explanation + " Edit your last message, start a new chat or use another model.",
+	}
 }
 
 // --- helper functions ---
@@ -574,8 +604,11 @@ func anthropicStreamFailure(cause *AnthropicStreamError) *ResponsesError {
 	if cause == nil {
 		return failure
 	}
-	if cause.Type == "rate_limit_error" {
+	switch cause.Type {
+	case "rate_limit_error":
 		failure.Code = "rate_limit_exceeded"
+	case "invalid_request_error":
+		failure.Code = "invalid_prompt" // Codex would repeat any other failed request.
 	}
 	if cause.Message != "" {
 		failure.Message = cause.Message
@@ -638,9 +671,12 @@ func failResponsesStream(state *AnthropicEventToResponsesState, failure *Respons
 	return append(events, failed)
 }
 
-func anthropicResponsesStreamTerminalState(stopReason string) (string, *ResponsesIncompleteDetails) {
-	if stopReason == "max_tokens" {
+func anthropicResponsesTerminalState(stopReason string) (string, *ResponsesIncompleteDetails) {
+	switch stopReason {
+	case "max_tokens", "model_context_window_exceeded":
 		return "incomplete", &ResponsesIncompleteDetails{Reason: "max_output_tokens"}
+	case "refusal":
+		return "incomplete", &ResponsesIncompleteDetails{Reason: "content_filter"}
 	}
 	return "completed", nil
 }

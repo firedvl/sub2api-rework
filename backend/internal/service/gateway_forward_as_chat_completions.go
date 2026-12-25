@@ -267,6 +267,7 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 			}
 			if event.Delta != nil && event.Delta.StopReason != "" && finalResp != nil {
 				finalResp.StopReason = apicompat.AnthropicStopReasonPtr(event.Delta.StopReason)
+				finalResp.StopDetails = event.Delta.StopDetails
 			}
 		}
 		if event.Type == "content_block_start" && event.ContentBlock != nil && finalResp != nil {

@@ -418,10 +418,14 @@ func ChatCompletionsResponseToAnthropic(resp *ChatCompletionsResponse, model str
 
 		if len(resp.Choices) > 0 {
 			choice := resp.Choices[0]
+			refusal := choice.Message.Refusal
+			if refusal != "" && !chatFiltered(choice.FinishReason) {
+				// A model that declines in its own words gives an ordinary answer.
+				choice.Message.Content, _ = json.Marshal(chatMessageContentText(choice.Message.Content) + refusal)
+			}
 			out.Content = chatMessageToAnthropicBlocks(choice.Message)
-			out.StopReason = AnthropicStopReasonPtr(chatFinishReasonToAnthropicStopReason(choice.FinishReason, out.Content))
-			// "length" → "max_tokens" is handled by chatFinishReasonToAnthropicStopReason;
-			// Anthropic conveys max-tokens via stop_reason only, no incomplete_details field.
+			stopReason := chatFinishReasonToAnthropicStopReason(choice.FinishReason, refusal, containsAnthropicToolUseBlock(out.Content))
+			out.StopReason, out.StopDetails = &stopReason, anthropicStopDetails(stopReason, refusal)
 		}
 		if resp.Usage != nil {
 			out.Usage = chatUsageToAnthropicUsage(resp.Usage)
@@ -435,7 +439,7 @@ func ChatCompletionsResponseToAnthropic(resp *ChatCompletionsResponse, model str
 	// double-conversion path still reports a completed turn ("end_turn"), and
 	// stop_reason null/"" is invalid for completed non-stream responses.
 	if AnthropicStopReasonString(out.StopReason) == "" {
-		out.StopReason = AnthropicStopReasonPtr(chatFinishReasonToAnthropicStopReason("", out.Content))
+		out.StopReason = AnthropicStopReasonPtr("end_turn")
 	}
 	// The double-conversion path generates a response id when the upstream
 	// omits one (ChatCompletionsResponseToResponses); clients treat it as required.
@@ -464,7 +468,7 @@ func chatMessageToAnthropicBlocks(message ChatMessage) []AnthropicContentBlock {
 	text := chatMessageContentText(message.Content)
 	// DeepSeek reasoning-only fallback: when there is no text and no tool calls,
 	// surface the reasoning content as visible text so the turn isn't empty.
-	if text == "" && strings.TrimSpace(reasoning) != "" && len(message.ToolCalls) == 0 {
+	if text == "" && message.Refusal == "" && strings.TrimSpace(reasoning) != "" && len(message.ToolCalls) == 0 {
 		text = reasoning
 	}
 	if text != "" || len(message.ToolCalls) == 0 {
@@ -481,23 +485,27 @@ func chatMessageToAnthropicBlocks(message ChatMessage) []AnthropicContentBlock {
 }
 
 // chatFinishReasonToAnthropicStopReason maps Chat Completions finish_reason to
-// Anthropic stop_reason.
-//
-//	"length" → "max_tokens"
-//	other    → "tool_use" if tool_use blocks are present, else "end_turn"
-//
-// "tool_calls", "stop", "content_filter", and unknown reasons all map to a completed
-// response in the double-conversion path, which derives stop_reason from the blocks.
-func chatFinishReasonToAnthropicStopReason(reason string, blocks []AnthropicContentBlock) string {
-	switch reason {
-	case "length":
+// Anthropic stop_reason. A tool call still runs when a filter stopped the rest of the
+// answer, but not when the model declined: that is what Anthropic asks of a refusal.
+func chatFinishReasonToAnthropicStopReason(reason, refusal string, hasToolCall bool) string {
+	switch {
+	case chatCutOff(reason):
 		return "max_tokens"
-	default:
-		if containsAnthropicToolUseBlock(blocks) {
-			return "tool_use"
-		}
-		return "end_turn"
+	case chatFiltered(reason) && (refusal != "" || !hasToolCall):
+		return "refusal"
+	case hasToolCall:
+		return "tool_use"
 	}
+	return "end_turn"
+}
+
+// chatCutOff and chatFiltered know the finish_reason values of OpenAI and of Zhipu.
+func chatCutOff(finishReason string) bool {
+	return finishReason == "length" || finishReason == "model_context_window_exceeded"
+}
+
+func chatFiltered(finishReason string) bool {
+	return finishReason == "content_filter" || finishReason == "sensitive"
 }
 
 // chatUsageToAnthropicUsage converts Chat Completions token usage to Anthropic
@@ -572,6 +580,7 @@ type ChatCompletionsToAnthropicStreamState struct {
 	// reuse the single ContentBlockIndex counter.
 
 	FinishReason string
+	Refusal      string
 
 	InputTokens              int
 	OutputTokens             int
@@ -647,6 +656,8 @@ func ChatCompletionsChunkToAnthropicEvents(
 			})...)
 		}
 
+		state.Refusal += choice.Delta.Refusal // Its meaning depends on the finish_reason.
+
 		// Tool calls → tool_use blocks.
 		for _, toolCall := range choice.Delta.ToolCalls {
 			events = append(events, closeCCAnthropicBlockIfOpen(state, "thinking")...)
@@ -690,15 +701,20 @@ func FinalizeChatCompletionsAnthropicStream(state *ChatCompletionsToAnthropicStr
 		}
 	}
 
+	stopReason := ccFinishReasonToAnthropicStopReason(state.FinishReason, state.Refusal, state.HasToolCall)
+	if state.Refusal != "" && stopReason != "refusal" {
+		// A model that declines in its own words gives an ordinary answer.
+		events = append(events, ensureCCAnthropicTextBlock(state)...)
+		events = append(events, ccAnthropicDelta(state, &AnthropicDelta{Type: "text_delta", Text: state.Refusal})...)
+	}
 	events = append(events, closeCCAnthropicBlock(state)...)
-
-	stopReason := ccFinishReasonToAnthropicStopReason(state.FinishReason, state.HasToolCall)
 
 	events = append(events,
 		AnthropicStreamEvent{
 			Type: "message_delta",
 			Delta: &AnthropicDelta{
-				StopReason: stopReason,
+				StopReason:  stopReason,
+				StopDetails: anthropicStopDetails(stopReason, state.Refusal),
 			},
 			Usage: &AnthropicUsage{
 				InputTokens:              state.InputTokens,
@@ -929,21 +945,6 @@ func closeCCAnthropicBlock(state *ChatCompletionsToAnthropicStreamState) []Anthr
 
 // ccFinishReasonToAnthropicStopReason maps a Chat Completions finish_reason
 // (captured during streaming) to an Anthropic stop_reason for message_delta.
-func ccFinishReasonToAnthropicStopReason(reason string, hasToolCall bool) string {
-	switch reason {
-	case "length":
-		return "max_tokens"
-	case "tool_calls":
-		return "tool_use"
-	case "stop":
-		if hasToolCall {
-			return "tool_use"
-		}
-		return "end_turn"
-	default:
-		if hasToolCall {
-			return "tool_use"
-		}
-		return "end_turn"
-	}
+func ccFinishReasonToAnthropicStopReason(reason, refusal string, hasToolCall bool) string {
+	return chatFinishReasonToAnthropicStopReason(reason, refusal, hasToolCall || reason == "tool_calls")
 }

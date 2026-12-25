@@ -45,10 +45,10 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 			}
 		case "message":
 			for _, part := range item.Content {
-				if part.Type == "output_text" && part.Text != "" {
+				if text := resp.answerText(part); text != "" {
 					blocks = append(blocks, AnthropicContentBlock{
 						Type: "text",
-						Text: part.Text,
+						Text: text,
 					})
 				}
 			}
@@ -83,13 +83,37 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 	}
 	out.Content = blocks
 
-	out.StopReason = AnthropicStopReasonPtr(responsesStatusToAnthropicStopReason(resp.Status, resp.IncompleteDetails, blocks))
+	stopReason := responsesStatusToAnthropicStopReason(resp.Status, resp.IncompleteDetails, blocks)
+	out.StopReason, out.StopDetails = &stopReason, anthropicStopDetails(stopReason, resp.refusal())
 
 	if resp.Usage != nil {
 		out.Usage = anthropicUsageFromResponsesUsage(resp.Usage)
 	}
 
 	return out
+}
+
+// answerText returns what a part says to the user. A model that declines in its own
+// words gives an ordinary answer; after a filter the words are the reason for having none.
+func (r *ResponsesResponse) answerText(part ResponsesContentPart) string {
+	switch {
+	case part.Type == "output_text":
+		return part.Text
+	case part.Type == "refusal" && !r.filtered():
+		return part.Refusal
+	}
+	return ""
+}
+
+// anthropicStopDetails explains the stop_reason "refusal".
+func anthropicStopDetails(stopReason, explanation string) *AnthropicStopDetails {
+	if stopReason != "refusal" {
+		return nil
+	}
+	if explanation == "" {
+		explanation = "The provider's content filter stopped the answer."
+	}
+	return &AnthropicStopDetails{Type: "refusal", Explanation: &explanation}
 }
 
 func anthropicUsageFromResponsesUsage(usage *ResponsesUsage) AnthropicUsage {
@@ -120,6 +144,9 @@ func responsesStatusToAnthropicStopReason(status string, details *ResponsesIncom
 	case "incomplete":
 		if details != nil && details.Reason == "max_output_tokens" {
 			return "max_tokens"
+		}
+		if details != nil && details.Reason == "content_filter" {
+			return "refusal"
 		}
 		return "end_turn"
 	case "completed":
@@ -248,7 +275,7 @@ func ResponsesEventToAnthropicEvents(
 		return resToAnthHandleCreated(evt, state)
 	case "response.output_item.added":
 		return resToAnthHandleOutputItemAdded(evt, state)
-	case "response.output_text.delta":
+	case "response.output_text.delta", "response.refusal.delta":
 		return resToAnthHandleTextDelta(evt, state)
 	case "response.output_text.done":
 		return resToAnthHandleTextDone(evt, state)
@@ -726,11 +753,8 @@ func resToAnthRecoverTerminalText(evt *ResponsesStreamEvent, state *ResponsesEve
 			continue
 		}
 		for contentIndex, content := range item.Content {
-			if content.Type != "output_text" {
-				continue
-			}
 			part := responsesTextPart{OutputIndex: outputIndex, ContentIndex: contentIndex}
-			events = append(events, resToAnthEmitText(content.Text, part, state)...)
+			events = append(events, resToAnthEmitText(evt.Response.answerText(content), part, state)...)
 		}
 	}
 	if len(events) > 0 {
@@ -748,7 +772,7 @@ func resToAnthHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventTo
 	events = append(events, closeCurrentBlock(state)...)
 	events = append(events, resToAnthRecoverTerminalText(evt, state)...)
 
-	stopReason := "end_turn"
+	stopReason, refusal := "end_turn", ""
 	if evt.Usage != nil {
 		usage := anthropicUsageFromResponsesUsage(evt.Usage)
 		state.InputTokens = usage.InputTokens
@@ -769,6 +793,9 @@ func resToAnthHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventTo
 			if evt.Response.IncompleteDetails != nil && evt.Response.IncompleteDetails.Reason == "max_output_tokens" {
 				stopReason = "max_tokens"
 			}
+			if evt.Response.filtered() {
+				stopReason, refusal = "refusal", evt.Response.refusal()
+			}
 		case "completed":
 			if state.HasToolCall {
 				stopReason = "tool_use"
@@ -780,7 +807,8 @@ func resToAnthHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventTo
 		AnthropicStreamEvent{
 			Type: "message_delta",
 			Delta: &AnthropicDelta{
-				StopReason: stopReason,
+				StopReason:  stopReason,
+				StopDetails: anthropicStopDetails(stopReason, refusal),
 			},
 			Usage: &AnthropicUsage{
 				InputTokens:              state.InputTokens,

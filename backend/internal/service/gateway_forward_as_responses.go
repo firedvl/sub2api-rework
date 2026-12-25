@@ -454,6 +454,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 			}
 			if event.Delta != nil && event.Delta.StopReason != "" && finalResp != nil {
 				finalResp.StopReason = apicompat.AnthropicStopReasonPtr(event.Delta.StopReason)
+				finalResp.StopDetails = event.Delta.StopDetails
 			}
 		}
 

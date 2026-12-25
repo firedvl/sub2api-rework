@@ -143,7 +143,15 @@ type AnthropicResponse struct {
 	Model        string                  `json:"model"`
 	StopReason   *string                 `json:"stop_reason"`
 	StopSequence *string                 `json:"stop_sequence,omitempty"`
+	StopDetails  *AnthropicStopDetails   `json:"stop_details,omitempty"`
 	Usage        AnthropicUsage          `json:"usage"`
+}
+
+// AnthropicStopDetails says why the model declined a request (stop_reason "refusal").
+type AnthropicStopDetails struct {
+	Type        string  `json:"type"` // "refusal"
+	Category    *string `json:"category"`
+	Explanation *string `json:"explanation"`
 }
 
 // AnthropicStopReasonPtr returns a non-nil pointer to s for final stop reasons.
@@ -230,8 +238,9 @@ type AnthropicDelta struct {
 	Signature string `json:"signature,omitempty"`
 
 	// message_delta fields
-	StopReason   string  `json:"stop_reason,omitempty"`
-	StopSequence *string `json:"stop_sequence,omitempty"`
+	StopReason   string                `json:"stop_reason,omitempty"`
+	StopSequence *string               `json:"stop_sequence,omitempty"`
+	StopDetails  *AnthropicStopDetails `json:"stop_details,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -325,8 +334,9 @@ func (i *ResponsesInputItem) UnmarshalJSON(data []byte) error {
 // ResponsesContentPart is a typed content part in a Responses message.
 type ResponsesContentPart struct {
 	PromptCacheBreakpoint json.RawMessage `json:"prompt_cache_breakpoint,omitempty"`
-	Type                  string          `json:"type"` // "input_text" | "output_text" | "input_image" | "input_file"
+	Type                  string          `json:"type"` // "input_text" | "output_text" | "refusal" | "input_image" | "input_file"
 	Text                  string          `json:"text,omitempty"`
+	Refusal               string          `json:"refusal,omitempty"`
 	ImageURL              string          `json:"image_url,omitempty"` // data URI for input_image
 
 	// input_file fields.
@@ -393,6 +403,22 @@ type ResponsesResponse struct {
 
 	// Error is present when status="failed"
 	Error *ResponsesError `json:"error,omitempty"`
+}
+
+// filtered reports whether the answer ended because the request was declined.
+func (r *ResponsesResponse) filtered() bool {
+	return r != nil && r.IncompleteDetails != nil && r.IncompleteDetails.Reason == "content_filter"
+}
+
+// refusal returns the words in which the request was declined.
+func (r *ResponsesResponse) refusal() string {
+	var words string
+	for _, item := range r.Output {
+		for _, part := range item.Content {
+			words += part.Refusal
+		}
+	}
+	return words
 }
 
 // ResponsesError describes an error in a failed response.
@@ -701,6 +727,7 @@ type ChatStreamOptions struct {
 type ChatMessage struct {
 	Role             string          `json:"role"` // "system" | "user" | "assistant" | "tool" | "function"
 	Content          json.RawMessage `json:"content,omitempty"`
+	Refusal          string          `json:"refusal,omitempty"`
 	ReasoningContent string          `json:"reasoning_content,omitempty"`
 	Reasoning        string          `json:"reasoning,omitempty"`
 	Name             string          `json:"name,omitempty"`
@@ -844,6 +871,7 @@ type ChatChunkChoice struct {
 type ChatDelta struct {
 	Role             string         `json:"role,omitempty"`
 	Content          *string        `json:"content,omitempty"` // pointer: omit when not present, null vs "" matters
+	Refusal          string         `json:"refusal,omitempty"`
 	ReasoningContent *string        `json:"reasoning_content,omitempty"`
 	Reasoning        *string        `json:"reasoning,omitempty"`
 	ToolCalls        []ChatToolCall `json:"tool_calls,omitempty"`
