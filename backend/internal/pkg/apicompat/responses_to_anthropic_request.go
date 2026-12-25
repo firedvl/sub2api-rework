@@ -31,6 +31,7 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 		TopP:        req.TopP,
 		Stream:      req.Stream,
 	}
+	dropOpenAISamplingDefaults(out)
 
 	if len(system) > 0 {
 		out.System = system

@@ -34,6 +34,21 @@ func ResponsesToIntermediateAnthropicRequest(req *ResponsesRequest) (*AnthropicR
 	return out, nil
 }
 
+// dropOpenAISamplingDefaults leaves out temperature and top_p at 1. OpenAI
+// clients may send that although it asks for nothing. Claude refuses the two
+// together, and Claude 4.7 and later refuse a top_p of 1 on its own.
+func dropOpenAISamplingDefaults(out *AnthropicRequest) {
+	if _, isClaude := claude.ThinkingFor(out.Model); !isClaude {
+		return
+	}
+	if out.Temperature != nil && *out.Temperature == 1 {
+		out.Temperature = nil
+	}
+	if out.TopP != nil && *out.TopP == 1 {
+		out.TopP = nil
+	}
+}
+
 // applyReasoning turns an OpenAI reasoning request into output_config.effort and
 // thinking, in the form the model accepts. clientLimit says that max_tokens came
 // from the client and must not grow.

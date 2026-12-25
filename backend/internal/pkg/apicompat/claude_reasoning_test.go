@@ -59,6 +59,12 @@ func (m claudeRules) problem(req *AnthropicRequest) string {
 	if forced && !m.forcedTools {
 		return "forced tool_choice is not supported"
 	}
+	if req.Temperature != nil && req.TopP != nil {
+		return "temperature and top_p do not work together"
+	}
+	if req.TopP != nil && *req.TopP != 0.99 && m.hides {
+		return "only a top_p of 0.99 is supported" // Claude 4.7 and later
+	}
 	effort := ""
 	if req.OutputConfig != nil {
 		effort = req.OutputConfig.Effort
@@ -190,5 +196,44 @@ func TestReasoningEffortForOtherProviders(t *testing.T) {
 			}
 			require.Equal(t, &AnthropicThinking{Type: "enabled", BudgetTokens: tt.budget}, out.Thinking, "%s, %s", name, tt.effort)
 		}
+	}
+}
+
+// OpenAI's default for temperature and top_p is 1, and some clients always send
+// both. That asks for nothing, so no Claude model may refuse it.
+func TestOpenAISamplingDefaultsFitEveryClaudeModel(t *testing.T) {
+	one, half, most := 1.0, 0.5, 0.9
+	for _, model := range claudeModels {
+		for _, sampling := range [][2]*float64{{&one, &one}, {&one, nil}, {nil, &one}} {
+			out, err := ResponsesToAnthropicRequest(&ResponsesRequest{
+				Model: model.model, Input: json.RawMessage(`"hello"`), Temperature: sampling[0], TopP: sampling[1],
+			})
+			require.NoError(t, err, model.model)
+			require.Empty(t, model.problem(out), model.model)
+		}
+	}
+
+	// A value that the client did choose stays.
+	out, err := ResponsesToAnthropicRequest(&ResponsesRequest{Model: "claude-opus-4-6", Input: json.RawMessage(`"hello"`), Temperature: &half, TopP: &one})
+	require.NoError(t, err)
+	require.Equal(t, &half, out.Temperature)
+	require.Nil(t, out.TopP)
+	out, err = ResponsesToAnthropicRequest(&ResponsesRequest{Model: "claude-opus-4-6", Input: json.RawMessage(`"hello"`), Temperature: &one, TopP: &most})
+	require.NoError(t, err)
+	require.Nil(t, out.Temperature)
+	require.Equal(t, &most, out.TopP)
+
+	// Other providers have other defaults, so 1 is a choice there.
+	for _, convert := range []func(*ResponsesRequest) (*AnthropicRequest, error){
+		func(req *ResponsesRequest) (*AnthropicRequest, error) {
+			req.Model = "kimi-k3"
+			return ResponsesToAnthropicRequest(req)
+		},
+		ResponsesToIntermediateAnthropicRequest,
+	} {
+		out, err = convert(&ResponsesRequest{Model: "claude-opus-4-8", Input: json.RawMessage(`"hello"`), Temperature: &one, TopP: &one})
+		require.NoError(t, err)
+		require.Equal(t, &one, out.Temperature)
+		require.Equal(t, &one, out.TopP)
 	}
 }
