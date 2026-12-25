@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -68,9 +69,11 @@ func WithOpenAIGuardianParentAffinity(ctx context.Context, c *gin.Context, body 
 	})
 }
 
+// The metadata is JSON inside a text of the request. json.Valid also refuses text
+// that is nested so deeply that gjson.Valid would overflow the stack.
 func codexParentThreadIDFromMetadata(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || !gjson.Valid(raw) {
+	if raw == "" || !json.Valid([]byte(raw)) {
 		return ""
 	}
 	return strings.TrimSpace(gjson.Get(raw, "parent_thread_id").String())
@@ -78,7 +81,7 @@ func codexParentThreadIDFromMetadata(raw string) string {
 
 func codexSubagentKindFromMetadata(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || !gjson.Valid(raw) {
+	if raw == "" || !json.Valid([]byte(raw)) {
 		return ""
 	}
 	return strings.TrimSpace(gjson.Get(raw, "subagent_kind").String())

@@ -90,12 +90,18 @@ func ReadRequestBodyWithPrealloc(req *http.Request) ([]byte, error) {
 
 	enc := strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Encoding")))
 	if enc == "" || enc == "identity" {
+		if JSONTooDeep(raw) {
+			return nil, ErrJSONTooDeep
+		}
 		return raw, nil
 	}
 
 	decoded, err := decompressRequestBody(enc, raw)
 	if err != nil {
 		return nil, fmt.Errorf("decode Content-Encoding %q: %w", enc, err)
+	}
+	if JSONTooDeep(decoded) {
+		return nil, ErrJSONTooDeep
 	}
 
 	req.Header.Del("Content-Encoding")

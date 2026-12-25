@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 )
@@ -101,6 +102,39 @@ func TestReadOpenAIWSClientMessage_ControlCloseFrames(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadOpenAIWSClientMessage_RefusesJSONThatIsTooDeep(t *testing.T) {
+	serverResult := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := coderws.Accept(w, r, nil)
+		if err != nil {
+			serverResult <- err
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		_, _, err = ReadOpenAIWSClientMessage(context.Background(), conn, 0, 0, "")
+		serverResult <- err
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	clientConn, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	require.NoError(t, err)
+	defer func() { _ = clientConn.CloseNow() }()
+	require.NoError(t, clientConn.Write(ctx, coderws.MessageText, []byte(strings.Repeat("[", 20000))))
+
+	_, _, err = clientConn.Read(ctx)
+	var clientClose coderws.CloseError
+	require.ErrorAs(t, err, &clientClose)
+	require.Equal(t, coderws.StatusPolicyViolation, clientClose.Code)
+	require.Equal(t, "JSON is nested too deeply", clientClose.Reason)
+
+	var closeErr *OpenAIWSClientCloseError
+	require.ErrorAs(t, <-serverResult, &closeErr)
+	require.Equal(t, coderws.StatusPolicyViolation, closeErr.StatusCode())
+	require.ErrorIs(t, closeErr, httputil.ErrJSONTooDeep)
 }
 
 func TestReadOpenAIWSClientMessage_ParentCancellationStillJoinsRead(t *testing.T) {

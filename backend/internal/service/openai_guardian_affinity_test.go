@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,6 +103,16 @@ func TestWithOpenAIGuardianParentAffinity_RequiresUnambiguousReviewLineage(t *te
 			require.False(t, ok)
 		})
 	}
+}
+
+// gjson overflows the stack at this depth, which ends the process for everyone.
+func TestWithOpenAIGuardianParentAffinity_SurvivesDeeplyNestedMetadata(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	body := `{"client_metadata":{"x-codex-turn-metadata":"` + strings.Repeat("[", 10_000_000) + `"}}`
+	ctx := WithOpenAIGuardianParentAffinity(context.Background(), c, []byte(body), codexAutoReviewModel)
+	_, ok := openAIGuardianParentAffinityFromContext(ctx)
+	require.False(t, ok)
 }
 
 func TestOpenAIGatewayService_GuardianParentAffinitySelectsParentAccountAcrossSchedulers(t *testing.T) {

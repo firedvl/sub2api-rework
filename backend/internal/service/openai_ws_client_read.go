@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	coderws "github.com/coder/websocket"
 )
 
@@ -97,6 +98,11 @@ func readOpenAIWSClientMessageWithTimeoutStart(
 	for {
 		select {
 		case result := <-readDone:
+			if httputil.JSONTooDeep(result.payload) {
+				status, cause := coderws.StatusPolicyViolation, httputil.ErrJSONTooDeep
+				_ = conn.Close(status, cause.Error())
+				return 0, nil, NewOpenAIWSClientCloseError(status, cause.Error(), cause)
+			}
 			return result.messageType, result.payload, result.err
 		case <-timeoutStart:
 			startTimeout()
