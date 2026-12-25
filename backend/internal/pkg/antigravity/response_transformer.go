@@ -127,11 +127,15 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 			toolID = fmt.Sprintf("%s-%s", part.FunctionCall.Name, generateRandomID())
 		}
 
+		input := part.FunctionCall.Args
+		if input == nil {
+			input = map[string]any{} // Claude clients require an object
+		}
 		item := ClaudeContentItem{
 			Type:  "tool_use",
 			ID:    toolID,
 			Name:  part.FunctionCall.Name,
-			Input: part.FunctionCall.Args,
+			Input: input,
 		}
 
 		if signature != "" {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -83,4 +84,33 @@ func (t *geminiStreamText) next(chunk string) string {
 	}
 	t.newOnly, t.sent = true, ""
 	return chunk
+}
+
+// mergeGeminiChunk adds a chunk to the answer collected so far. A later value wins,
+// and a field the chunk leaves out keeps its value, because the finish reason and
+// the final usage can arrive in a chunk without parts. The caller collects the parts
+// and adds them with mergeCollectedPartsToResponse.
+func mergeGeminiChunk(answer, chunk map[string]any) map[string]any {
+	if answer == nil {
+		return chunk
+	}
+	candidate, later := firstGeminiCandidate(answer), firstGeminiCandidate(chunk)
+	candidates, exists := answer["candidates"]
+	maps.Copy(answer, chunk)
+	if candidate != nil {
+		maps.Copy(candidate, later)
+	}
+	if exists && (candidate != nil || later == nil) {
+		answer["candidates"] = candidates
+	}
+	return answer
+}
+
+func firstGeminiCandidate(answer map[string]any) map[string]any {
+	candidates, _ := answer["candidates"].([]any)
+	if len(candidates) == 0 {
+		return nil
+	}
+	candidate, _ := candidates[0].(map[string]any)
+	return candidate
 }
