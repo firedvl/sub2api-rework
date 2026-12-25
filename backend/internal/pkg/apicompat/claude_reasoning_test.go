@@ -189,7 +189,7 @@ func TestReasoningEffortForOtherProviders(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.Equal(t, &AnthropicOutputConfig{Effort: tt.sent}, out.OutputConfig, "%s, %s", name, tt.effort)
-			require.Equal(t, 8192, out.MaxTokens)
+			require.Equal(t, map[string]int{"other model": 8192, "Claude on Google": 0}[name], out.MaxTokens)
 			if tt.budget == 0 {
 				require.Nil(t, out.Thinking)
 				continue

@@ -204,13 +204,13 @@ func TestAntigravityCompatTurnsEffortIntoABudget(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
-		effort            string
-		budget, maxTokens int64
+		effort string
+		budget int64
 	}{
-		{"low", 0, 8192},
-		{"medium", 4096, 8192},
-		{"high", 10240, 11240},
-		{"xhigh", 32768, 33768},
+		{"low", 0},
+		{"medium", 4096},
+		{"high", 10240},
+		{"xhigh", 32768},
 	}
 	for _, model := range []string{"claude-opus-4-8", "claude-fable-5-1", "claude-sonnet-4-5"} {
 		for _, tt := range tests {
@@ -236,7 +236,7 @@ func TestAntigravityCompatTurnsEffortIntoABudget(t *testing.T) {
 					require.Len(t, upstream.requestBodies, 1)
 					generation := gjson.GetBytes(upstream.requestBodies[0], "request.generationConfig")
 					require.Equal(t, tt.budget, generation.Get("thinkingConfig.thinkingBudget").Int(), generation.Raw)
-					require.Equal(t, tt.maxTokens, generation.Get("maxOutputTokens").Int(), generation.Raw)
+					require.Equal(t, int64(64000), generation.Get("maxOutputTokens").Int(), generation.Raw)
 				})
 			}
 		}

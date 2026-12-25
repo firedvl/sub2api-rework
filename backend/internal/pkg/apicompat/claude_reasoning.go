@@ -22,7 +22,8 @@ const (
 
 // ResponsesToIntermediateAnthropicRequest converts a request that another
 // provider answers, with the Messages format only as a step in between. The
-// rules of the Claude model that the client named do not apply to it.
+// rules of the Claude model that the client named do not apply to it. MaxTokens
+// is 0 if the client sets no limit, because only Claude needs one.
 func ResponsesToIntermediateAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, error) {
 	intermediate := *req
 	intermediate.Model = ""
@@ -31,6 +32,9 @@ func ResponsesToIntermediateAnthropicRequest(req *ResponsesRequest) (*AnthropicR
 		return nil, err
 	}
 	out.Model = req.Model
+	if req.MaxOutputTokens == nil || *req.MaxOutputTokens <= 0 {
+		out.MaxTokens = 0
+	}
 	return out, nil
 }
 

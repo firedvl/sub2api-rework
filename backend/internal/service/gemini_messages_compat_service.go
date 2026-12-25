@@ -58,6 +58,10 @@ const (
 // Ref: https://ai.google.dev/gemini-api/docs/thought-signatures
 const geminiDummyThoughtSignature = "skip_thought_signature_validator"
 
+// geminiMaxAnswerTokens is the most that Google writes in one answer. Vertex refuses a
+// higher limit, and Gemini 4 would stop there and wait for a request to go on.
+const geminiMaxAnswerTokens = 65536
+
 type GeminiMessagesCompatService struct {
 	accountRepo               AccountRepository
 	groupRepo                 GroupRepository
@@ -3674,7 +3678,7 @@ func isClaudeWebSearchToolMap(tool map[string]any) bool {
 func convertClaudeGenerationConfig(req map[string]any, model string) map[string]any {
 	out := make(map[string]any)
 	if mt, ok := asInt(req["max_tokens"]); ok && mt > 0 {
-		out["maxOutputTokens"] = mt
+		out["maxOutputTokens"] = min(mt, geminiMaxAnswerTokens)
 	}
 	if temp, ok := req["temperature"].(float64); ok {
 		out["temperature"] = temp
