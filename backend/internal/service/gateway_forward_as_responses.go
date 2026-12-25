@@ -572,6 +572,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.WriteHeader(http.StatusOK)
+	defer keepStreamAlive(c, s.cfg, sseKeepaliveComment)()
 
 	state := apicompat.NewAnthropicEventToResponsesState()
 	state.Model = originalModel

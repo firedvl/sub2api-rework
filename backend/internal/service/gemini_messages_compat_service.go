@@ -2094,6 +2094,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
+	defer keepStreamAlive(c, s.cfg, sseKeepaliveClaude)()
 
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {
@@ -2634,6 +2635,9 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 		contentType = "text/event-stream; charset=utf-8"
 	}
 	c.Header("Content-Type", contentType)
+	if !downstreamRejectsSSEComments(c) {
+		defer keepStreamAlive(c, s.cfg, sseKeepaliveComment)()
+	}
 
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {

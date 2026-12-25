@@ -508,6 +508,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.WriteHeader(http.StatusOK)
+	defer keepStreamAlive(c, s.cfg, sseKeepaliveComment)()
 
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {

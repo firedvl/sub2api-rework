@@ -82,7 +82,9 @@ func (s *GeminiMessagesCompatService) ForwardAsResponses(ctx context.Context, c 
 	var response *apicompat.ResponsesResponse
 	var firstTokenMs *int
 	if req.Stream {
+		stopKeepalive := keepStreamAlive(c, s.cfg, sseKeepaliveComment)
 		response, firstTokenMs, err = streamNativeGeminiResponses(ctx, c, resp.Body, req.Model, responseID, start, clientTools)
+		stopKeepalive()
 	} else {
 		var raw []byte
 		raw, err = ReadUpstreamResponseBody(resp.Body, s.cfg, c, func(c *gin.Context) {

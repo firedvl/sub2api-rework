@@ -956,6 +956,9 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	firstChunk := true
 	clientDisconnected := false
 	clientOutputStarted := false
+	// The client's silence counts, not the upstream's: OpenAI's own keepalive events
+	// never reach clients of this format.
+	lastDownstreamWriteAt := time.Now()
 	var streamFailoverErr error
 	var streamNonFailoverErr error
 	terminalEventType := ""
@@ -1138,6 +1141,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		}
 		if len(events) > 0 && !clientDisconnected {
 			c.Writer.Flush()
+			lastDownstreamWriteAt = time.Now()
 		}
 		return isTerminalEvent
 	}
@@ -1277,7 +1281,6 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	if keepaliveTicker != nil {
 		keepaliveCh = keepaliveTicker.C
 	}
-	lastDataAt := time.Now()
 	var parser openAICompatSSEFrameParser
 
 	for {
@@ -1299,7 +1302,6 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				handleScanErr(ev.err)
 				return resultWithUsage(), s.failOpenAIUpstreamStream(c, account, requestID, ev.err)
 			}
-			lastDataAt = time.Now()
 			line := ev.line
 			if isOpenAICompatDoneSentinelLine(line) {
 				return missingTerminalErr()
@@ -1331,7 +1333,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			if clientDisconnected {
 				continue
 			}
-			if time.Since(lastDataAt) < keepaliveInterval {
+			if time.Since(lastDownstreamWriteAt) < keepaliveInterval {
 				continue
 			}
 			// Send Anthropic-format ping event
