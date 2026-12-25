@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -555,6 +556,10 @@ func anthToResHandleMessageStop(state *AnthropicEventToResponsesState) []Respons
 
 // finishResponsesStream ends the stream the way the model ended its answer.
 func finishResponsesStream(state *AnthropicEventToResponsesState) []ResponsesStreamEvent {
+	if state.StopReason == "tool_use" && state.CurrentItemType != "function_call" &&
+		!slices.ContainsFunc(state.Outputs, func(item ResponsesOutput) bool { return item.Type == "function_call" }) {
+		return failResponsesStream(state, lostToolCall())
+	}
 	state.CompletedSent = true
 	if state.StopReason == "refusal" {
 		return []ResponsesStreamEvent{makeResponsesRefusedEvent(state)}
@@ -616,21 +621,34 @@ func anthropicStreamFailure(cause *AnthropicStreamError) *ResponsesError {
 	return failure
 }
 
+// lostToolCall is the failure of an answer that announces a tool call and ends without
+// one. A coding agent would take the text before it for the end of its work.
+func lostToolCall() *ResponsesError {
+	return &ResponsesError{Code: "server_error", Message: "The model announced a tool call but sent none"}
+}
+
 // AnthropicStreamOutcome tells callers that collect a whole Anthropic stream
 // whether the answer was finished. It follows the same rules as the converter
 // for streaming clients.
 type AnthropicStreamOutcome struct {
 	finished bool
+	toolCall bool
+	lostCall bool
 	failure  *ResponsesError
 }
 
 // Observe has to see every event of the stream.
 func (o *AnthropicStreamOutcome) Observe(evt *AnthropicStreamEvent) {
 	switch evt.Type {
+	case "content_block_start":
+		o.toolCall = o.toolCall || (evt.ContentBlock != nil && evt.ContentBlock.Type == "tool_use")
 	case "message_stop":
 		o.finished = true
 	case "message_delta":
-		o.finished = o.finished || (evt.Delta != nil && evt.Delta.StopReason != "")
+		if evt.Delta != nil && evt.Delta.StopReason != "" {
+			o.finished = true
+			o.lostCall = evt.Delta.StopReason == "tool_use" && !o.toolCall
+		}
 	case "error":
 		if o.failure == nil {
 			o.failure = anthropicStreamFailure(evt.Error)
@@ -640,6 +658,9 @@ func (o *AnthropicStreamOutcome) Observe(evt *AnthropicStreamEvent) {
 
 // Failure returns why the answer cannot be used, or nil when it was finished.
 func (o *AnthropicStreamOutcome) Failure() *ResponsesError {
+	if o.lostCall {
+		return lostToolCall()
+	}
 	if o.finished {
 		return nil
 	}

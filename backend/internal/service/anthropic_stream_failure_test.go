@@ -94,6 +94,11 @@ func TestBrokenClaudeStreamIsNotReportedAsAFinishedAnswer(t *testing.T) {
 		{name: "read error", body: func() io.Reader {
 			return io.MultiReader(strings.NewReader(started), iotest.ErrReader(io.ErrUnexpectedEOF))
 		}, wantMessage: cutOff, wantInput: 10},
+		{name: "announced tool call is missing", body: func() io.Reader {
+			return strings.NewReader(started + "event: message_delta\n" +
+				`data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}` + "\n\n" +
+				"event: message_stop\n" + `data: {"type":"message_stop"}` + "\n\n")
+		}, wantMessage: "The model announced a tool call but sent none", wantInput: 10},
 	}
 
 	for _, bridge := range claudeBridges() {
