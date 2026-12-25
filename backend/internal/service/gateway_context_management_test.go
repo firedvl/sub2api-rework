@@ -353,6 +353,18 @@ func TestNormalizeClaudeOAuthRequestBody_NoThinking_NoInject(t *testing.T) {
 	require.False(t, gjson.GetBytes(out, "context_management").Exists())
 }
 
+func TestNormalizeClaudeOAuthRequestBody_AddsNoTemperatureNextToTopP(t *testing.T) {
+	// Claude refuses temperature and top_p together, even if one is the default.
+	body := []byte(`{"model":"claude-sonnet-4-6","top_p":0.9,"messages":[]}`)
+	out, _ := normalizeClaudeOAuthRequestBody(body, "claude-sonnet-4-6", claudeOAuthNormalizeOptions{})
+	require.False(t, gjson.GetBytes(out, "temperature").Exists())
+	require.Equal(t, 0.9, gjson.GetBytes(out, "top_p").Float())
+
+	body = []byte(`{"model":"claude-sonnet-4-6","messages":[]}`)
+	out, _ = normalizeClaudeOAuthRequestBody(body, "claude-sonnet-4-6", claudeOAuthNormalizeOptions{})
+	require.Equal(t, 1.0, gjson.GetBytes(out, "temperature").Float())
+}
+
 func TestNormalizeClaudeOAuthRequestBody_HaikuShortModelStillNormalizesToDatedID(t *testing.T) {
 	body := []byte(`{"model":"claude-haiku-4-5","messages":[]}`)
 	out, modelID := normalizeClaudeOAuthRequestBody(body, "claude-haiku-4-5", claudeOAuthNormalizeOptions{})
