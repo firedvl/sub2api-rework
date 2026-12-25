@@ -1142,6 +1142,24 @@ func effortsFromManifestModel(t *testing.T, model map[string]any) []string {
 	return efforts
 }
 
+// Codex summarizes a chat at 90% of the window it is told. With too large a window
+// Claude refuses the request first.
+func TestCodexKnowsWhenAnOlderClaudeModelIsFull(t *testing.T) {
+	for model, want := range map[string]int64{
+		"claude-haiku-4-5-20251001":               200_000,
+		"claude-haiku-4-5@20251001":               200_000,
+		"anthropic.claude-opus-4-5-20251101-v1:0": 200_000,
+		"claude-opus-4-1":                         200_000,
+		"claude-opus-4-6":                         configuredCodexFallbackContext,
+		"claude-opus-4-8":                         configuredCodexFallbackContext,
+		"claude-haiku-5-5":                        1_000_000,
+	} {
+		descriptor := newConfiguredCodexModelDescriptor(model)
+		require.Equal(t, want, descriptor.ContextWindow, model)
+		require.Equal(t, want, descriptor.MaxContextWindow, model)
+	}
+}
+
 func TestNewConfiguredCodexModelDescriptorUsesProviderMetadataAndSafeFallback(t *testing.T) {
 	t.Parallel()
 

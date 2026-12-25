@@ -973,6 +973,10 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		if isClaude55SignedThinkingModel(modelID) {
 			descriptor.ContextWindow = 1_000_000
 			descriptor.MaxContextWindow = 1_000_000
+		} else if thinking, _ := claude.ThinkingFor(modelID); thinking.NeedsBudget {
+			// Claude 4.5 and older. Codex summarizes a chat at 90% of the window.
+			descriptor.ContextWindow = 200_000
+			descriptor.MaxContextWindow = 200_000
 		}
 		descriptor.DisplayName = claudeCodexDisplayName(modelID)
 		descriptor.Description = "Claude coding and reasoning model routed through Sub2API."
