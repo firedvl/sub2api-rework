@@ -1143,6 +1143,38 @@ func isGeminiSignatureRelatedError(respBody []byte) bool {
 	return strings.Contains(msg, "thought_signature") || strings.Contains(msg, "signature")
 }
 
+// signatureRefused tells if Google refused a thought signature, and records that. This
+// happens when the chat began on another account. The placeholder skips the check, but
+// the model then loses the reasoning behind its calls, so it is only sent afterwards.
+func (s *GeminiMessagesCompatService) signatureRefused(c *gin.Context, account *Account, resp *http.Response) bool {
+	if resp.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	body := s.readUpstreamErrorBody(resp)
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if !isGeminiSignatureRelatedError(body) {
+		return false
+	}
+	requestID := resp.Header.Get("x-request-id")
+	if requestID == "" {
+		requestID = resp.Header.Get("x-goog-request-id")
+	}
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyID:            opsUpstreamProxyID(account),
+		ProxyName:          opsUpstreamProxyName(account),
+		Platform:           account.Platform,
+		AccountID:          account.ID,
+		AccountName:        account.Name,
+		UpstreamStatusCode: resp.StatusCode,
+		UpstreamRequestID:  requestID,
+		Kind:               "signature_error",
+		Message:            sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(body))),
+		Detail:             s.upstreamErrorDetail(body),
+	})
+	return true
+}
+
 func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.Context, account *Account, originalModel string, action string, stream bool, body []byte) (*ForwardResult, error) {
 	beginUpstreamResponseModelObservation(c)
 	beginGeminiImageOutputObservation(c)
@@ -1324,6 +1356,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	}
 
 	var resp *http.Response
+	signaturesReplaced := false
 	for attempt := 1; attempt <= geminiMaxRetries; attempt++ {
 		upstreamReq, idHeader, err := buildReq(ctx)
 		if err != nil {
@@ -1357,6 +1390,13 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				}, nil
 			}
 			return nil, transportErr
+		}
+
+		if !signaturesReplaced && bytes.Contains(body, []byte(`"thoughtSignature"`)) && s.signatureRefused(c, account, resp) {
+			signaturesReplaced = true
+			body = CleanGeminiNativeThoughtSignatures(body)
+			attempt-- // The provider works, so this does not count as a retry.
+			continue
 		}
 
 		// 错误策略优先：匹配则跳过重试直接处理。
