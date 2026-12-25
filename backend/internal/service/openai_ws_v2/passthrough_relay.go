@@ -87,6 +87,12 @@ type RelayOptions struct {
 	ReadClientFrame                 func(ctx context.Context, clientConn FrameConn) (coderws.MessageType, []byte, error)
 	OnTrace                         func(event RelayTraceEvent)
 	Now                             func() time.Time
+
+	// ErrorFollowUpWait is how long response.failed may take after an error
+	// event. When it does not come, the error itself completes the turn and
+	// OnErrorTurnEnd runs after OnTurnComplete. Zero waits forever.
+	ErrorFollowUpWait time.Duration
+	OnErrorTurnEnd    func()
 }
 
 type RelayTraceEvent struct {
@@ -296,7 +302,12 @@ func Relay(
 		defer close(upstreamDone)
 		runUpstreamToClient(
 			relayCtx,
-			upstreamConn,
+			&errorEndingFrameConn{FrameConn: upstreamConn, state: state, wait: options.ErrorFollowUpWait, endTurn: func() {
+				emitTurnComplete(options.OnTurnComplete, state, finalizePendingBareError(state, nowFn()))
+				if options.OnErrorTurnEnd != nil {
+					options.OnErrorTurnEnd()
+				}
+			}},
 			writeClient,
 			startAt,
 			nowFn,
@@ -465,6 +476,43 @@ func Relay(
 	})
 	_ = clientConn.Close()
 	return result, nil
+}
+
+// errorEndingFrameConn completes a turn whose last event is an error. It runs
+// on the reader's goroutine, which owns state.
+type errorEndingFrameConn struct {
+	FrameConn
+	state   *relayState
+	wait    time.Duration
+	endTurn func()
+}
+
+func (c *errorEndingFrameConn) ReadFrame(ctx context.Context) (coderws.MessageType, []byte, error) {
+	if c.state.pendingBareError == nil || c.wait <= 0 {
+		return c.FrameConn.ReadFrame(ctx)
+	}
+	type frame struct {
+		msgType coderws.MessageType
+		payload []byte
+		err     error
+	}
+	// Canceling a read closes the socket, so the read keeps running while the
+	// turn ends.
+	next := make(chan frame, 1)
+	go func() {
+		msgType, payload, err := c.FrameConn.ReadFrame(ctx)
+		next <- frame{msgType: msgType, payload: payload, err: err}
+	}()
+	timer := time.NewTimer(c.wait)
+	defer timer.Stop()
+	select {
+	case f := <-next:
+		return f.msgType, f.payload, f.err
+	case <-timer.C:
+		c.endTurn()
+	}
+	f := <-next
+	return f.msgType, f.payload, f.err
 }
 
 func isClientResponseCreateFrame(msgType coderws.MessageType, payload []byte) bool {
@@ -799,11 +847,19 @@ func observeUpstreamMessage(
 	}
 	observeRelayTurnResponseModel(turnTiming, firstRelayResponseModel(message), isTerminalEvent(eventType))
 	if !isTerminalEvent(eventType) {
+		if strings.HasPrefix(eventType, "response.") {
+			// The response goes on, so the error did not end it.
+			state.pendingBareError = nil
+		}
 		return observed
 	}
 	observeRelayTurnResponseServiceTier(turnTiming, firstRelayResponseServiceTier(message))
 	state.terminalEventType = eventType
 	if eventType == "error" {
+		if !state.hasUnfinishedTurn() {
+			// The next turn must not inherit an error that came before it.
+			return observed
+		}
 		// Some Responses servers emit error immediately before response.failed.
 		// Defer turn settlement so the authoritative failed usage can replace
 		// this fallback instead of billing both terminal frames.

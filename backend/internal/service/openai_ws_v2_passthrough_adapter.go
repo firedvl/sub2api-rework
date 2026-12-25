@@ -308,6 +308,8 @@ type openAIWSPassthroughFirstOutputDeadlineState struct {
 type openAIWSPassthroughTurnLifecycle struct {
 	mu       sync.Mutex
 	inFlight bool
+	// endingWithError stays open from an error event to the end of its turn.
+	endingWithError chan struct{}
 }
 
 func newOpenAIWSPassthroughTurnLifecycle(inFlight bool) *openAIWSPassthroughTurnLifecycle {
@@ -328,6 +330,40 @@ func (l *openAIWSPassthroughTurnLifecycle) beginResponseCreate(onAccepted func()
 		onAccepted()
 	}
 	return true
+}
+
+// markError notes that the client saw an error event, which ends the turn
+// unless the upstream still sends response.failed.
+func (l *openAIWSPassthroughTurnLifecycle) markError() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.inFlight && l.endingWithError == nil {
+		l.endingWithError = make(chan struct{})
+	}
+}
+
+// waitForErrorEnd holds the client's next request back until a turn that ended
+// with an error is complete.
+func (l *openAIWSPassthroughTurnLifecycle) waitForErrorEnd(ctx context.Context, limit time.Duration) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	ended := l.endingWithError
+	l.mu.Unlock()
+	if ended == nil {
+		return
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-ended:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
 }
 
 func (l *openAIWSPassthroughTurnLifecycle) cancelResponseCreate() {
@@ -354,6 +390,10 @@ func (l *openAIWSPassthroughTurnLifecycle) finishTerminalWrite(succeeded bool, o
 			onSucceeded()
 		}
 		l.inFlight = false
+	}
+	if l.endingWithError != nil {
+		close(l.endingWithError)
+		l.endingWithError = nil
 	}
 	l.mu.Unlock()
 }
@@ -583,6 +623,15 @@ func openAIWSPassthroughStartsSemanticOutput(payload []byte) bool {
 	return strings.Contains(eventType, ".delta") ||
 		strings.HasPrefix(eventType, "response.output_text") ||
 		strings.HasPrefix(eventType, "response.output")
+}
+
+// openAIWSPassthroughTerminalEvent reports a turn that ended with an error
+// event as failed. An empty name would count as a success.
+func openAIWSPassthroughTerminalEvent(eventType string) string {
+	if strings.TrimSpace(eventType) == "error" {
+		return "response.failed"
+	}
+	return normalizeOpenAIWSTerminalEvent(eventType)
 }
 
 func openAIWSPassthroughIsTerminalOutput(payload []byte) bool {
@@ -1024,6 +1073,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			responseCreateAt := time.Time{}
 			acceptedTurn := false
 			if isResponseCreate {
+				turnLifecycle.waitForErrorEnd(ctx, 2*openAIWSErrorFollowUpWait)
 				responseCreateAt = time.Now()
 				if !turnLifecycle.beginResponseCreate(clientFrameConn.markTurnStarted) {
 					err := errors.New("overlapping response.create is not supported")
@@ -1296,7 +1346,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					RequestedReasoningEffort:      usageMeta.requestedReasoningEffort.Load(),
 					Stream:                        true,
 					OpenAIWSMode:                  true,
-					UpstreamTerminalEvent:         normalizeOpenAIWSTerminalEvent(turn.TerminalEventType),
+					UpstreamTerminalEvent:         openAIWSPassthroughTerminalEvent(turn.TerminalEventType),
 					ResponseHeaders:               cloneHeader(handshakeHeaders),
 					Duration:                      turn.Duration,
 					FirstTokenMs:                  turn.FirstTokenMs,
@@ -1319,9 +1369,20 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					hooks.AfterTurn(turnNo, turnResult, nil)
 				}
 			},
+			ErrorFollowUpWait: openAIWSErrorFollowUpWait,
+			OnErrorTurnEnd: func() {
+				relayUpstreamFrameConn.disarmDeadline(0)
+				turnLifecycle.beginTerminalWrite()
+				turnLifecycle.finishTerminalWrite(true, clientFrameConn.markTurnCompleted)
+			},
 			BeforeClientWrite: func(msgType coderws.MessageType, payload []byte) {
-				if msgType == coderws.MessageText && openAIWSPassthroughIsTerminalOutput(payload) {
+				if msgType != coderws.MessageText {
+					return
+				}
+				if openAIWSPassthroughIsTerminalOutput(payload) {
 					turnLifecycle.beginTerminalWrite()
+				} else if strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "error" {
+					turnLifecycle.markError()
 				}
 			},
 			AfterClientWrite: func(msgType coderws.MessageType, payload []byte, writeErr error) {
@@ -1437,7 +1498,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		RequestedReasoningEffort:      usageMeta.requestedReasoningEffort.Load(),
 		Stream:                        true,
 		OpenAIWSMode:                  true,
-		UpstreamTerminalEvent:         normalizeOpenAIWSTerminalEvent(relayResult.TerminalEventType),
+		UpstreamTerminalEvent:         openAIWSPassthroughTerminalEvent(relayResult.TerminalEventType),
 		ResponseHeaders:               cloneHeader(handshakeHeaders),
 		Duration:                      relayResult.Duration,
 		FirstTokenMs:                  relayResult.FirstTokenMs,

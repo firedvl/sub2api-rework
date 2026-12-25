@@ -56,6 +56,11 @@ var openAIWSLogValueReplacer = strings.NewReplacer(
 
 var openAIWSIngressPreflightPingIdle = 20 * time.Second
 
+// openAIWSErrorFollowUpWait is how long a turn stays open after an error event.
+// OpenAI rejects a request with the error alone, other servers send
+// response.failed right behind it.
+var openAIWSErrorFollowUpWait = 2 * time.Second
+
 // openAIWSFallbackError 表示可安全回退到 HTTP 的 WS 错误（尚未写下游）。
 type openAIWSFallbackError struct {
 	Reason string

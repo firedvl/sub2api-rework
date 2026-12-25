@@ -476,6 +476,7 @@ func TestObserveUpstreamMessageBareErrorBeforeNextCompletedKeepsBothTurns(t *tes
 
 	now := time.Unix(400, 0)
 	state := &relayState{}
+	state.setPendingTurnStartedAt(now)
 	parseUsageAndAccumulate(state, []byte(`{"type":"response.in_progress","usage":{"input_tokens":5,"output_tokens":1}}`), "response.in_progress", nil)
 	bare := observeUpstreamMessage(
 		state,

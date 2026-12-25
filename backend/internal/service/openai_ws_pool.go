@@ -244,6 +244,12 @@ func (l *openAIWSConnLease) PingWithTimeout(timeout time.Duration) error {
 	return conn.pingWithTimeout(timeout)
 }
 
+// Closed reports whether the connection is gone, so the next turn needs another one.
+func (l *openAIWSConnLease) Closed() bool {
+	conn, err := l.activeConn()
+	return err != nil || conn.isClosed()
+}
+
 func (l *openAIWSConnLease) SupportsIdlePingWithoutReader() bool {
 	conn, err := l.activeConn()
 	if err != nil {
