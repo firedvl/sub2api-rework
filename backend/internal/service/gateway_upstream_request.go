@@ -18,7 +18,56 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// ForeignAccountReason marks an account that was skipped because the request would
+// have carried its credential or prompt to a company it does not belong to.
+const ForeignAccountReason GatewayFailureReason = "foreign_account"
+
+// claudePathMayUse reports whether the Claude path may use an account. The path
+// calls Anthropic, or the address saved on an API-key account. The sign-in token,
+// key or prompt of any other account must not go there: it would reach a company
+// the operator did not choose, and the 401 that comes back would take a healthy
+// account out of rotation.
+func claudePathMayUse(account *Account) bool {
+	if account.Platform == PlatformAnthropic {
+		return account.Type != AccountTypeBedrock
+	}
+	return account.Type == AccountTypeAPIKey && strings.TrimSpace(account.GetCredential("base_url")) != ""
+}
+
+// skipForeignAccount lets the next account take over when the Claude path may not
+// use this one. Nothing was sent, so nothing is held against the account.
+func skipForeignAccount(c *gin.Context, account *Account, model string) error {
+	if claudePathMayUse(account) {
+		return nil
+	}
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyName:   opsProxyNameUnknown,
+		Platform:    account.Platform,
+		AccountID:   account.ID,
+		AccountName: account.Name,
+		Stage:       string(GatewayFailureStageAccountAuth),
+		Scope:       string(GatewayFailureScopeRequest),
+		Reason:      string(ForeignAccountReason),
+		Kind:        "credential_failover",
+		Message: fmt.Sprintf("Not sent: this %s account's credential would have gone to Anthropic. "+
+			"If accounts of several providers list %s, add a composite route for it.", account.Platform, model),
+	})
+	return &UpstreamFailoverError{
+		StatusCode:        http.StatusBadGateway,
+		Stage:             GatewayFailureStageAccountAuth,
+		Scope:             GatewayFailureScopeRequest,
+		Reason:            ForeignAccountReason,
+		NextAccountAction: NextAccountRetry,
+		ClientStatusCode:  http.StatusBadRequest,
+		ClientMessage: fmt.Sprintf("No account in this group can serve %s here. "+
+			"If accounts of several providers list the model, an administrator can add a composite route for it.", model),
+	}
+}
+
 func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, token, tokenType, modelID string, reqStream bool, mimicClaudeCode bool) (*http.Request, []byte, error) {
+	if err := skipForeignAccount(c, account, modelID); err != nil {
+		return nil, nil, err
+	}
 	body = stripDeferredToolCacheControl(body)
 	if account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
 		req, err := s.buildUpstreamRequestAnthropicVertex(ctx, c, account, body, token, modelID, reqStream)
