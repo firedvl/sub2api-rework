@@ -74,6 +74,9 @@ func (s *AntigravityGatewayService) ForwardAsChatCompletions(
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 	}
 
+	if strings.HasPrefix(strings.ToLower(request.Model), "gemini-") {
+		request.DropReasoning()
+	}
 	responsesRequest, err := apicompat.ChatCompletionsToResponses(&request)
 	if err != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -281,7 +284,7 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 func antigravityCompatThinkingLevel(effort *string, thinking *antigravity.ThinkingConfig) string {
 	if effort != nil {
 		switch strings.ToLower(strings.TrimSpace(*effort)) {
-		case "minimal", "low":
+		case "none", "minimal", "low":
 			return "low"
 		case "medium":
 			return "medium"

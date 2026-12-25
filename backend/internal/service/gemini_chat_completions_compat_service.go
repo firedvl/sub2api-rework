@@ -42,6 +42,7 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 	clientStream := ccReq.Stream
 	includeUsage := ccReq.StreamOptions != nil && ccReq.StreamOptions.IncludeUsage
 
+	ccReq.DropReasoning()
 	responsesReq, err := apicompat.ChatCompletionsToResponses(&ccReq)
 	if err != nil {
 		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -52,6 +53,11 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}
 	anthropicReq.Stream = clientStream
+	// The client gets the thoughts as reasoning_content, unless it wants no reasoning.
+	anthropicReq.Thinking = &apicompat.AnthropicThinking{Type: "adaptive"}
+	if ccReq.ReasoningEffort == "none" {
+		anthropicReq.Thinking.Type = "disabled"
+	}
 
 	claudeBody, err := json.Marshal(anthropicReq)
 	if err != nil {
@@ -571,7 +577,7 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 	nextBlockIndex := 0
 	openBlockIndex := -1
 	openBlockType := ""
-	var answerText geminiStreamText
+	var answerText, thoughts geminiStreamText
 	openToolIndex := -1
 	openToolName := ""
 	var toolArguments geminiStreamText
@@ -635,36 +641,37 @@ func (s *GeminiMessagesCompatService) handleChatCompletionsStreamingResponseFrom
 										return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 									}
 								}
-								delta := answerText.next(text)
+								blockType, seen := "text", &answerText
+								if part["thought"] == true {
+									blockType, seen = "thinking", &thoughts
+								}
+								delta := seen.next(text)
 								if delta == "" {
 									continue
 								}
-								if openBlockType != "text" {
+								if openBlockType != blockType {
 									if closeOpenBlock() {
 										return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 									}
 									idx := nextBlockIndex
 									nextBlockIndex++
 									openBlockIndex = idx
-									openBlockType = "text"
+									openBlockType = blockType
 									if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
-										Type:  "content_block_start",
-										Index: &idx,
-										ContentBlock: &apicompat.AnthropicContentBlock{
-											Type: "text",
-											Text: "",
-										},
+										Type:         "content_block_start",
+										Index:        &idx,
+										ContentBlock: &apicompat.AnthropicContentBlock{Type: blockType},
 									}) {
 										return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 									}
 								}
-								if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{
-									Type: "content_block_delta",
-									Delta: &apicompat.AnthropicDelta{
-										Type: "text_delta",
-										Text: delta,
-									},
-								}) {
+								blockDelta := &apicompat.AnthropicDelta{Type: blockType + "_delta"}
+								if blockType == "thinking" {
+									blockDelta.Thinking = delta
+								} else {
+									blockDelta.Text = delta
+								}
+								if emitAnthropicEvent(&apicompat.AnthropicStreamEvent{Type: "content_block_delta", Delta: blockDelta}) {
 									return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, nil
 								}
 								continue

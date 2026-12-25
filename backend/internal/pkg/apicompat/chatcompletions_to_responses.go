@@ -3,9 +3,11 @@ package apicompat
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/tidwall/gjson"
 )
 
 type chatMessageContent struct {
@@ -160,6 +162,25 @@ func chatUserToResponses(m ChatMessage) ([]ResponsesInputItem, error) {
 		return nil, err
 	}
 	return []ResponsesInputItem{{Type: "message", Role: "user", Content: content}}, nil
+}
+
+// DropReasoning removes the reasoning that a client sends back with earlier answers.
+// ChatCompletionsToResponses makes it text, which a model that keeps its reasoning in
+// another way would take for a part of its answers.
+func (r *ChatCompletionsRequest) DropReasoning() {
+	for i := range r.Messages {
+		message := &r.Messages[i]
+		message.ReasoningContent, message.Reasoning = "", ""
+		var parts []json.RawMessage
+		if message.Role != "assistant" || json.Unmarshal(message.Content, &parts) != nil {
+			continue
+		}
+		parts = slices.DeleteFunc(parts, func(part json.RawMessage) bool {
+			kind := gjson.GetBytes(part, "type").Str
+			return kind == "thinking" || kind == "reasoning"
+		})
+		message.Content, _ = json.Marshal(parts)
+	}
 }
 
 // chatAssistantToResponses converts an assistant message. If there is both

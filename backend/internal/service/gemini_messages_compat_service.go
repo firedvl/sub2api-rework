@@ -2133,7 +2133,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	nextBlockIndex := 0
 	openBlockIndex := -1
 	openBlockType := ""
-	var answerText geminiStreamText
+	var answerText, thoughts geminiStreamText
 	openToolIndex := -1
 	openToolName := ""
 	var toolArguments geminiStreamText
@@ -2200,28 +2200,29 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					toolArguments = geminiStreamText{}
 				}
 
-				delta := answerText.next(text)
+				blockType, block, seen := "text", map[string]any{"type": "text", "text": ""}, &answerText
+				if part["thought"] == true {
+					blockType, block, seen = "thinking", map[string]any{"type": "thinking", "thinking": "", "signature": ""}, &thoughts
+				}
+				delta := seen.next(text)
 				if delta == "" {
 					continue
 				}
 
-				if openBlockType != "text" {
+				if openBlockType != blockType {
 					if openBlockIndex >= 0 {
 						writeSSE(c.Writer, "content_block_stop", map[string]any{
 							"type":  "content_block_stop",
 							"index": openBlockIndex,
 						})
 					}
-					openBlockType = "text"
+					openBlockType = blockType
 					openBlockIndex = nextBlockIndex
 					nextBlockIndex++
 					writeSSE(c.Writer, "content_block_start", map[string]any{
-						"type":  "content_block_start",
-						"index": openBlockIndex,
-						"content_block": map[string]any{
-							"type": "text",
-							"text": "",
-						},
+						"type":          "content_block_start",
+						"index":         openBlockIndex,
+						"content_block": block,
 					})
 				}
 
@@ -2233,8 +2234,8 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 					"type":  "content_block_delta",
 					"index": openBlockIndex,
 					"delta": map[string]any{
-						"type": "text_delta",
-						"text": delta,
+						"type":    blockType + "_delta",
+						blockType: delta,
 					},
 				})
 				flusher.Flush()
@@ -2829,6 +2830,11 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 						if !ok {
 							continue
 						}
+						if pm["thought"] == true {
+							text, _ := pm["text"].(string)
+							contentBlocks = appendGeminiThought(contentBlocks, text)
+							continue
+						}
 						if text, ok := pm["text"].(string); ok && text != "" {
 							contentBlocks = append(contentBlocks, map[string]any{
 								"type": "text",
@@ -2889,6 +2895,21 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 	}
 
 	return resp, usage
+}
+
+// appendGeminiThought adds a thought to the content of an answer. A streamed thought
+// arrives in pieces, which become one block.
+func appendGeminiThought(blocks []any, thought string) []any {
+	if thought == "" {
+		return blocks
+	}
+	if len(blocks) > 0 {
+		if last := blocks[len(blocks)-1].(map[string]any); last["type"] == "thinking" {
+			last["thinking"] = last["thinking"].(string) + thought
+			return blocks
+		}
+	}
+	return append(blocks, map[string]any{"type": "thinking", "thinking": thought, "signature": ""})
 }
 
 func isGeminiInlineImageMIMEType(mimeType string) bool {
@@ -3226,7 +3247,7 @@ func convertClaudeMessagesToGeminiGenerateContent(body []byte, model string) ([]
 		}
 	}
 
-	generationConfig := convertClaudeGenerationConfig(req)
+	generationConfig := convertClaudeGenerationConfig(req, model)
 	if generationConfig != nil {
 		out["generationConfig"] = generationConfig
 	}
@@ -3650,7 +3671,7 @@ func isClaudeWebSearchToolMap(tool map[string]any) bool {
 	return strings.HasPrefix(toolType, "web_search") || toolType == "google_search"
 }
 
-func convertClaudeGenerationConfig(req map[string]any) map[string]any {
+func convertClaudeGenerationConfig(req map[string]any, model string) map[string]any {
 	out := make(map[string]any)
 	if mt, ok := asInt(req["max_tokens"]); ok && mt > 0 {
 		out["maxOutputTokens"] = mt
@@ -3663,6 +3684,9 @@ func convertClaudeGenerationConfig(req map[string]any) map[string]any {
 	}
 	if stopSeq, ok := req["stop_sequences"].([]any); ok && len(stopSeq) > 0 {
 		out["stopSequences"] = stopSeq
+	}
+	if thinking := gemini.ThinkingConfig(model, req["thinking"], req["output_config"]); thinking != nil {
+		out["thinkingConfig"] = thinking
 	}
 	if len(out) == 0 {
 		return nil
