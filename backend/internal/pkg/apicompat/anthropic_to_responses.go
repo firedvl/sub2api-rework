@@ -3,6 +3,7 @@ package apicompat
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
@@ -69,7 +70,7 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 
 	// Convert tool_choice
 	if len(req.ToolChoice) > 0 {
-		tc, err := convertAnthropicToolChoiceToResponses(req.ToolChoice)
+		tc, err := convertAnthropicToolChoiceToResponses(req.ToolChoice, req.Tools)
 		if err != nil {
 			return nil, fmt.Errorf("convert tool_choice: %w", err)
 		}
@@ -85,7 +86,8 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 //	{"type":"any"}             → "required"
 //	{"type":"none"}            → "none"
 //	{"type":"tool","name":"X"} → {"type":"function","name":"X"}
-func convertAnthropicToolChoiceToResponses(raw json.RawMessage) (json.RawMessage, error) {
+//	... X is a web search     → "required", or "allowed_tools" beside other tools
+func convertAnthropicToolChoiceToResponses(raw json.RawMessage, tools []AnthropicTool) (json.RawMessage, error) {
 	var tc struct {
 		Type string `json:"type"`
 		Name string `json:"name"`
@@ -102,6 +104,17 @@ func convertAnthropicToolChoiceToResponses(raw json.RawMessage) (json.RawMessage
 	case "none":
 		return json.Marshal("none")
 	case "tool":
+		isSearch := func(t AnthropicTool) bool { return t.Name == tc.Name && strings.HasPrefix(t.Type, "web_search") }
+		if !slices.ContainsFunc(tools, isSearch) {
+			return json.Marshal(map[string]any{
+				"type": "function",
+				"name": tc.Name,
+			})
+		}
+		// A search is no function, and xAI answers 422 to {"type":"web_search"}.
+		if len(tools) == 1 {
+			return json.Marshal("required")
+		}
 		return json.Marshal(map[string]any{
 			"type": "function",
 			"name": tc.Name,
