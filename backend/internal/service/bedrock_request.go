@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -190,7 +191,7 @@ func BuildBedrockURL(region, modelID string, stream bool) string {
 // PrepareBedrockRequestBody 处理请求体以适配 Bedrock API
 //  1. 注入 anthropic_version
 //  2. 注入 anthropic_beta（从客户端 anthropic-beta 头解析）
-//  3. 移除 Bedrock 不支持的字段（model, stream, output_format）；Sonnet 5.5 保留 output_config.effort
+//  3. 移除 Bedrock 不支持的字段（model, stream, output_format）；Claude 4.6+ 保留 output_config.effort
 //  4. 移除工具定义中的 custom 字段（Claude Code 会发送 custom: {defer_loading: true}）
 //  5. 清理 cache_control 中 Bedrock 不支持的字段（scope, ttl）
 //  6. 修复 thinking 字段兼容性（Opus 4.7 仅支持 adaptive，enabled 需要 budget_tokens）
@@ -249,17 +250,15 @@ func PrepareBedrockRequestBodyWithTokens(body []byte, modelID string, betaTokens
 	// 参考 litellm: _convert_output_format_to_inline_schema()
 	body = convertOutputFormatToInlineSchema(body)
 
-	// InvokeModel accepts output_config.effort for Sonnet 5.5. Keep just that
-	// field; output_config.format has already been inlined above, and older
-	// models retain the existing output_config stripping behavior.
-	if claude.IsSonnet55(modelID) || claude.IsHaiku55(modelID) {
-		if effort := gjson.GetBytes(body, "output_config.effort"); effort.Exists() {
-			body, err = sjson.SetRawBytes(body, "output_config", []byte(`{"effort":`+effort.Raw+`}`))
-		} else {
-			body, err = sjson.DeleteBytes(body, "output_config")
-		}
-	} else {
-		body, err = sjson.DeleteBytes(body, "output_config")
+	// InvokeModel accepts output_config.effort for Claude 4.6 and later:
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
+	// Keep just that field, and only a level the model has. output_config.format
+	// has already been inlined above.
+	effort := gjson.GetBytes(body, "output_config.effort")
+	body, err = sjson.DeleteBytes(body, "output_config")
+	if thinking, isClaude := claude.ThinkingFor(modelID); err == nil && isClaude && !thinking.NeedsBudget &&
+		slices.Contains(claude.EffortLevelsForModel(modelID), effort.String()) {
+		body, err = sjson.SetBytes(body, "output_config.effort", effort.String())
 	}
 	if err != nil {
 		return nil, fmt.Errorf("normalize output_config field: %w", err)

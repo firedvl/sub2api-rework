@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1052,10 +1053,47 @@ func TestPrepareBedrockSonnet55PreservesEffort(t *testing.T) {
 	assert.False(t, gjson.GetBytes(result, "output_config.format").Exists())
 	assert.Contains(t, gjson.GetBytes(result, "messages.0.content.1.text").String(), `"type":"object"`, "schema should still be included in the final user message")
 	assert.False(t, gjson.GetBytes(result, "model").Exists())
+}
 
-	oldModel, err := PrepareBedrockRequestBodyWithTokens(input, "us.anthropic.claude-sonnet-4-6", nil, false)
-	require.NoError(t, err)
-	assert.False(t, gjson.GetBytes(oldModel, "output_config").Exists())
+// Claude 4.6 and later take an effort level on Bedrock. A level the model does not
+// have is left out, because Bedrock would refuse the whole request.
+// https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
+func TestPrepareBedrockKeepsEffort(t *testing.T) {
+	levels := []string{"low", "medium", "high", "xhigh", "max"}
+	noXHigh := []string{"low", "medium", "high", "max"}
+	for modelID, accepted := range map[string][]string{
+		"global.anthropic.claude-opus-5-6":                levels,
+		"global.anthropic.claude-sonnet-5-6":              levels,
+		"us.anthropic.claude-opus-5-5":                    levels,
+		"global.anthropic.claude-sonnet-5-5":              levels,
+		"anthropic.claude-haiku-5-5":                      levels,
+		"global.anthropic.claude-fable-5-2":               levels,
+		"anthropic.claude-fable-5-1":                      levels,
+		"anthropic.claude-fable-5":                        levels,
+		"eu.anthropic.claude-opus-5":                      levels,
+		"us.anthropic.claude-sonnet-5":                    levels,
+		"us.anthropic.claude-opus-4-8":                    levels,
+		"jp.anthropic.claude-opus-4-7":                    levels,
+		"us.anthropic.claude-opus-4-6-v1":                 noXHigh,
+		"us.anthropic.claude-sonnet-4-6":                  noXHigh,
+		"us.anthropic.claude-opus-4-5-20251101-v1:0":      nil, // needs a beta flag
+		"us.anthropic.claude-sonnet-4-5-20250929-v1:0":    nil,
+		"us.anthropic.claude-haiku-4-5-20251001-v1:0":     nil,
+		"us.anthropic.claude-sonnet-4-20250514-v1:0":      nil,
+		"anthropic.claude-3-5-sonnet-20241022-v2:0":       nil,
+		"amazon.nova-pro-v1:0":                            nil,
+		"arn:aws:bedrock:us-east-1:1:inference-profile/a": nil,
+	} {
+		for _, level := range append([]string{"turbo", ""}, levels...) {
+			result, err := PrepareBedrockRequestBodyWithTokens([]byte(`{"output_config":{"effort":"`+level+`","task_budget":{}},"messages":[]}`), modelID, nil, false)
+			require.NoError(t, err)
+			if slices.Contains(accepted, level) {
+				assert.JSONEq(t, `{"effort":"`+level+`"}`, gjson.GetBytes(result, "output_config").Raw, "%s %s", modelID, level)
+			} else {
+				assert.False(t, gjson.GetBytes(result, "output_config").Exists(), "%s %q", modelID, level)
+			}
+		}
+	}
 }
 
 func TestSanitizeBedrockCCFields(t *testing.T) {
