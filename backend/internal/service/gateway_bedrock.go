@@ -84,6 +84,8 @@ func (s *GatewayService) forwardBedrock(
 
 	// 准备请求体（注入 anthropic_version/anthropic_beta，移除 Bedrock 不支持的字段，清理 cache_control）
 	rulesModel := bedrockModelForRules(mappedModel, reqModel)
+	// Claude refuses thinking that it did not sign, for example after a model switch.
+	body = filterThinkingBlocksInternal(body, isClaude55SignedThinkingModel(rulesModel))
 	betaTokens, err := s.resolveBedrockBetaTokensForRequest(ctx, account, betaHeader, body, rulesModel)
 	if err != nil {
 		return nil, err

@@ -245,18 +245,28 @@ func TestRefusedCallSignatureIsReplaced(t *testing.T) {
 	}
 }
 
-// Claude would refuse the signature of another model.
-func TestClaudeAccountsNeverSeeGeminiSignatures(t *testing.T) {
+// Claude refuses thinking that it did not sign. A chat may have begun with another model.
+func TestClaudeAccountsOnlySeeTheirOwnThinking(t *testing.T) {
 	first := leoRequest + `}`
-	rec := testGroup{platform: service.PlatformGemini}.serve(t, "/v1/messages", first, &googleParts{parts: []string{geminiThought, geminiCall("look_up", "sigA")}}, geminiGroupAccounts()["Gemini"])
+	rec := testGroup{platform: service.PlatformGemini}.serve(t, "/v1/messages", first, &googleParts{parts: []string{geminiThought, geminiText, geminiCall("look_up", "sigA")}}, geminiGroupAccounts()["Gemini"])
 	next := claudeCodeTurn(t, first, claudeContent(t, rec.Body.String()))
 	require.Contains(t, next, "sigA")
-	upstream := &googleOrRelay{}
+	for kind, account := range map[string]service.Account{
+		"API key": {Type: service.AccountTypeAPIKey, Credentials: map[string]any{"api_key": "k"}},
+		"Bedrock": {Type: service.AccountTypeBedrock, Credentials: map[string]any{"auth_mode": "apikey", "api_key": "k", "aws_region": "us-east-1", "model_mapping": map[string]any{
+			"claude-sonnet-4-6": "us.anthropic.claude-sonnet-4-6", "claude-opus-5-5": "us.anthropic.claude-opus-5-5"}}},
+	} {
+		for _, model := range []string{"claude-sonnet-4-6", "claude-opus-5-5"} {
+			t.Run(kind+"/"+model, func(t *testing.T) {
+				account.Platform = service.PlatformAnthropic
+				upstream := &googleOrRelay{}
 
-	rec = serveClaudeHandler(t, "/v1/messages", strings.Replace(next, "gemini-3-flash", "claude-sonnet-4-6", 1), upstream,
-		service.Account{Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey, Credentials: map[string]any{"api_key": "k"}})
+				rec := serveClaudeHandler(t, "/v1/messages", strings.Replace(next, "gemini-3-flash", model, 1), upstream, account)
 
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	require.Contains(t, upstream.body, "look_up")
-	require.NotContains(t, upstream.body, "sigA")
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Contains(t, upstream.body, "look_up")
+				require.NotContains(t, upstream.body, `"type":"thinking"`)
+			})
+		}
+	}
 }
