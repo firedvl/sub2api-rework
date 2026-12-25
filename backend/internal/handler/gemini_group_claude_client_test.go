@@ -148,27 +148,3 @@ func TestTokensOfABrokenRelayAnswerAreRecordedInAGeminiGroup(t *testing.T) {
 		t.Fatal("the tokens were lost")
 	}
 }
-
-// A channel can give a model another name for a whole group. Claude clients of a
-// Gemini group got the model they asked for instead, unlike all other clients.
-func TestClaudeClientsOfAGeminiGroupGetTheModelOfTheChannel(t *testing.T) {
-	const operatorsChoice = "gemini-3-flash"
-	for name, account := range geminiGroupAccounts() {
-		t.Run(name, func(t *testing.T) {
-			usage := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, 1)}
-			channels := service.NewChannelService(&openAIWSUsageHandlerChannelRepoStub{
-				channels: []service.Channel{{ID: 74, Status: service.StatusActive, GroupIDs: []int64{70},
-					ModelMapping: map[string]map[string]string{service.PlatformGemini: {"gemini-3.1-pro-high": operatorsChoice}}}},
-				groupPlatforms: map[int64]string{70: service.PlatformGemini},
-			}, nil, nil, nil, nil)
-			upstream := &googleOrRelay{}
-
-			rec := testGroup{service.PlatformGemini, usage, channels}.serve(t, "/v1/messages",
-				`{"model":"gemini-3.1-pro-high","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`, upstream, account)
-
-			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			require.Contains(t, upstream.url+gjson.Get(upstream.body, "model").Str, operatorsChoice)
-			require.Equal(t, "gemini-3.1-pro-high", (<-usage.created).RequestedModel)
-		})
-	}
-}

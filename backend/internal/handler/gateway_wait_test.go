@@ -106,6 +106,7 @@ func (g testGroup) serve(t *testing.T, path, body string, upstream service.HTTPU
 	router.POST("/v1/responses", h.Responses)
 	router.POST("/v1/chat/completions", h.ChatCompletions)
 	router.POST("/v1/messages", h.Messages)
+	router.POST("/v1/messages/count_tokens", h.CountTokens)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
