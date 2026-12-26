@@ -369,6 +369,74 @@ describe('user UsageView', () => {
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
   })
 
+  it('clears records and totals when a key change fails, then recovers on refresh', async () => {
+    const wrapper = mountUsageView()
+    const vm = wrapper.vm as any
+    await flushPromises()
+    expect(vm.usageLogs).toHaveLength(1)
+    expect(vm.usageStats.total_requests).toBe(1)
+    vm.detailRecord = vm.usageLogs[0]
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      query.mockRejectedValueOnce(new Error('offline'))
+      getStats.mockRejectedValueOnce(new Error('offline'))
+      vm.filters.api_key_id = 1
+      vm.applyFilters()
+      await flushPromises()
+      expect(vm.usageLogs).toEqual([])
+      expect(vm.pagination.total).toBe(0)
+      expect(vm.detailRecord).toBeNull()
+      expect(vm.usageStats).toBeNull()
+      expect(wrapper.get('[role="alert"]').text()).toBe('Failed to load')
+      expect(showError).toHaveBeenCalledWith('Failed to load')
+      vm.refreshData()
+      await flushPromises()
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(vm.usageLogs).toHaveLength(1)
+      expect(vm.usageStats.total_requests).toBe(1)
+    } finally {
+      log.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps matching rows, totals and breakdowns if a refresh fails', async () => {
+    const wrapper = mountUsageView()
+    const vm = wrapper.vm as any
+    await flushPromises()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (const request of [query, getStats, getDashboardModels, getDashboardSnapshotV2]) {
+        request.mockRejectedValueOnce(new Error('offline'))
+      }
+      vm.refreshData()
+      await flushPromises()
+      expect(vm.usageLogs).toHaveLength(1)
+      expect(vm.usageStats.total_requests).toBe(1)
+      expect(vm.requestedModelStats).toHaveLength(1)
+    } finally {
+      log.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('ignores late error rows from an earlier selection', async () => {
+    const wrapper = mountUsageView()
+    const vm = wrapper.vm as any
+    await flushPromises()
+    let finish!: (data: unknown) => void
+    listMyErrorRequests.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    vm.switchToErrors()
+    vm.errorFilter.api_key_id = 1
+    vm.applyErrorFilters()
+    await flushPromises()
+    finish({ items: [{ id: 9 }], total: 1 })
+    await flushPromises()
+    expect(vm.errorRows).toEqual([])
+    expect(vm.errorTotal).toBe(0)
+    wrapper.unmount()
+  })
+
   it('shows fractional cost ticks and keeps request counts as integers', async () => {
     getDashboardSnapshotV2.mockResolvedValueOnce({
       trend: [{ date: '2026-03-08', actual_cost: 0.04, requests: 3, total_tokens: 30 }],

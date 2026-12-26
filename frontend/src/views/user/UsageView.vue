@@ -144,6 +144,9 @@
         <button key="__reset" type="button" class="viz-link" @click="resetFilters">{{ t('common.reset') }}</button>
       </TransitionGroup>
 
+      <p v-if="failed.stats || failed.models || failed.chart" role="alert" class="text-sm text-red-600 dark:text-red-400">
+        {{ t('usage.failedToLoad') }}
+      </p>
       <div class="viz-kpis uv-kpis">
         <div class="viz-card viz-kpi">
           <span class="viz-kpi-label"><Icon name="chart" size="xs" />{{ t('usage.totalRequests') }}</span>
@@ -389,6 +392,7 @@ const chartsLoading = ref(false)
 const modelStatsLoading = ref(false)
 const endpointStatsLoading = ref(false)
 const exporting = ref(false)
+const failed = reactive({ stats: false, models: false, chart: false })
 const errorRows = ref<UserErrorRequest[]>([])
 const errorLoading = ref(false)
 const errorPage = ref(1)
@@ -445,6 +449,7 @@ let exportController: AbortController | null = null
 let chartReqSeq = 0
 let statsReqSeq = 0
 let modelStatsReqSeq = 0
+let errorReqSeq = 0
 
 const formatLocalDate = (date: Date): string =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -572,7 +577,7 @@ const loadLogs = async () => {
       pagination.total = res.total
     }
   } catch (error: any) {
-    if (error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED') {
+    if (!controller.signal.aborted && error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED') {
       appStore.showError(t('usage.failedToLoad'))
     }
   } finally {
@@ -586,16 +591,13 @@ const loadStats = async () => {
   try {
     const stats = await usageAPI.getStats(normalizedFilters.value)
     if (seq !== statsReqSeq) return
+    failed.stats = false
     usageStats.value = stats
     inboundEndpointStats.value = stats.endpoints || []
     upstreamEndpointStats.value = []
     endpointPathStats.value = []
-  } catch (error) {
-    if (seq !== statsReqSeq) return
-    console.error('Failed to load usage stats:', error)
-    inboundEndpointStats.value = []
-    upstreamEndpointStats.value = []
-    endpointPathStats.value = []
+  } catch {
+    if (seq === statsReqSeq) failed.stats = true
   } finally {
     if (seq === statsReqSeq) endpointStatsLoading.value = false
   }
@@ -610,12 +612,11 @@ const loadModelStats = async () => {
       model_source: 'requested',
     })
     if (seq !== modelStatsReqSeq) return
+    failed.models = false
     requestedModelStats.value = response.models || []
     refreshModelOptions(response.models || [])
-  } catch (error) {
-    if (seq !== modelStatsReqSeq) return
-    console.error('Failed to load model stats:', error)
-    requestedModelStats.value = []
+  } catch {
+    if (seq === modelStatsReqSeq) failed.models = true
   } finally {
     if (seq === modelStatsReqSeq) modelStatsLoading.value = false
   }
@@ -633,13 +634,11 @@ const loadChartData = async () => {
       include_group_stats: true,
     })
     if (seq !== chartReqSeq) return
+    failed.chart = false
     trendData.value = snapshot.trend || []
     groupStats.value = snapshot.groups || []
-  } catch (error) {
-    if (seq !== chartReqSeq) return
-    console.error('Failed to load chart data:', error)
-    trendData.value = []
-    groupStats.value = []
+  } catch {
+    if (seq === chartReqSeq) failed.chart = true
   } finally {
     if (seq === chartReqSeq) chartsLoading.value = false
   }
@@ -970,6 +969,7 @@ const trendLabels = computed(() => trendData.value.map((point) => {
 const setGranularity = (value: 'day' | 'hour') => {
   if (granularity.value === value) return
   granularity.value = value
+  trendData.value = []
   void loadChartData()
 }
 
@@ -1089,6 +1089,7 @@ const resetErrorRows = () => {
 }
 
 const loadErrors = async () => {
+  const seq = ++errorReqSeq
   errorLoading.value = true
   try {
     const resp = await usageAPI.listMyErrorRequests({
@@ -1103,13 +1104,15 @@ const loadErrors = async () => {
       sort_by: errorSortBy.value,
       sort_order: errorSortOrder.value,
     })
+    if (seq !== errorReqSeq) return
     errorRows.value = resp.items
     errorTotal.value = resp.total
   } catch (error) {
+    if (seq !== errorReqSeq) return
     console.error('[UsageView] loadErrors failed:', error)
     appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
-    errorLoading.value = false
+    if (seq === errorReqSeq) errorLoading.value = false
   }
 }
 
@@ -1136,6 +1139,39 @@ const switchToErrors = () => {
   if (errorRows.value.length === 0) void loadErrors()
 }
 
+// Refreshes keep matching data. A changed query must never show the previous result.
+watch(normalizedFilters, () => {
+  statsReqSeq++
+  modelStatsReqSeq++
+  chartReqSeq++
+  failed.stats = failed.models = failed.chart = false
+  pagination.total = 0
+  usageStats.value = null
+  inboundEndpointStats.value = []
+  upstreamEndpointStats.value = []
+  endpointPathStats.value = []
+  requestedModelStats.value = []
+  trendData.value = []
+  groupStats.value = []
+}, { flush: 'sync' })
+
+watch([normalizedFilters, () => pagination.page, () => pagination.page_size, sortState], () => {
+  abortController?.abort()
+  usageLogs.value = []
+  detailRecord.value = null
+}, { flush: 'sync' })
+
+watch([startDate, endDate, errorFilter], () => {
+  errorTotal.value = 0
+  errorRows.value = []
+  errorReqSeq++
+  errorLoading.value = false
+}, { deep: true, flush: 'sync' })
+
+watch([errorPage, errorPageSize, errorSortBy, errorSortOrder], () => {
+  errorRows.value = []
+}, { flush: 'sync' })
+
 onMounted(() => {
   loadSavedColumns()
   loadSavedErrColumns()
@@ -1147,6 +1183,7 @@ onMounted(() => {
 onUnmounted(() => {
   abortController?.abort()
   exportController?.abort()
+  errorReqSeq++
   document.removeEventListener('click', handleFilterClickOutside)
 })
 
