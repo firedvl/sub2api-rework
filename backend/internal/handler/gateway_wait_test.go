@@ -68,6 +68,7 @@ type testGroup struct {
 	platform string
 	usage    service.UsageLogRepository
 	channels *service.ChannelService
+	ops      *service.OpsService
 }
 
 func (g testGroup) serve(t *testing.T, path, body string, upstream service.HTTPUpstream, account service.Account, userSlot ...func(context.Context, int64, int, string) (bool, error)) *httptest.ResponseRecorder {
@@ -103,7 +104,7 @@ func (g testGroup) routes(t *testing.T, upstream service.HTTPUpstream, account s
 	h.concurrencyHelper.pingInterval = 30 * time.Millisecond
 
 	router := gin.New()
-	router.Use(OpsErrorLoggerMiddleware(nil), func(c *gin.Context) {
+	router.Use(OpsErrorLoggerMiddleware(g.ops), func(c *gin.Context) {
 		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.Group, group))
 		c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{ID: 75, UserID: 76, GroupID: &groupID, Group: group, Status: service.StatusActive, User: &service.User{ID: 76, Concurrency: 10, Balance: 100}})
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 76, Concurrency: 10})

@@ -686,7 +686,16 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				}
 			}
 			// 转发层已写出错误响应；客户端断开时转发层不写，响应未提交则标记 499。
-			failoverClientGone(c)
+			if !failoverClientGone(c) && c.Writer.Status() < http.StatusBadRequest && (stream || !c.Writer.Written()) {
+				// The answer broke off. Once a stream has begun, the writer of the
+				// middleware makes an event of this reply.
+				const message = "Upstream response stream was interrupted"
+				if c.Writer.Written() {
+					service.MarkOpsStreamFailure(c, "upstream_error", "upstream_stream_read_error", message, http.StatusBadGateway)
+				}
+				c.Header("Content-Type", "application/json; charset=utf-8")
+				googleError(c, http.StatusBadGateway, message)
+			}
 			reqLog.Error("gemini.forward_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 			return
 		}

@@ -30,7 +30,7 @@ func TestClaudeClientsOfAGeminiGroupGetTheModelOfTheChannel(t *testing.T) {
 			channels := channelThatMaps(service.PlatformGemini, "gemini-3.1-pro-high", operatorsChoice)
 			upstream := &googleOrRelay{}
 
-			rec := testGroup{service.PlatformGemini, usage, channels}.serve(t, "/v1/messages",
+			rec := testGroup{platform: service.PlatformGemini, usage: usage, channels: channels}.serve(t, "/v1/messages",
 				`{"model":"gemini-3.1-pro-high","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`, upstream, account)
 
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
