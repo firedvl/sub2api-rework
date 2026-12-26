@@ -55,6 +55,9 @@ func TestFailedChatStreamKeepsItsUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const text = `data: {"id":"chatcmpl_1","model":"gpt-5.4","choices":[{"index":0,"delta":{"role":"assistant","content":"Half"},"finish_reason":null}]}` + "\n\n"
 	const failure = `data: {"error":{"message":"No capacity"}}` + "\n\n"
+	const malformed = `data: {"choices":[{"delta":{"content":"private unfinished text` + "\n\n"
+	const finish = `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+	const heartbeat = ": keep-alive\n\ndata:  \n\ndata: {\"provider_metadata\":true}\n\n"
 	const late = `data: {"id":"chatcmpl_1","model":"gpt-5.4","choices":[{"index":0,"delta":{"content":"late"},"finish_reason":null}]}` + "\n\n"
 	const usage = `data: {"id":"chatcmpl_1","model":"gpt-5.4","choices":[],"usage":{"prompt_tokens":11,"completion_tokens":5}}` + "\n\n"
 
@@ -69,25 +72,52 @@ func TestFailedChatStreamKeepsItsUsage(t *testing.T) {
 		},
 	}
 	for path, forward := range forwards {
-		t.Run(path, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(nil))
-			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &httpUpstreamRecorder{resp: &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-				Body:       io.NopCloser(strings.NewReader(text + failure + late + usage + "data: [DONE]\n\n")),
-			}}}
+		for name, frame := range map[string]string{
+			"reported":  failure,
+			"damaged":   malformed + malformed,
+			"heartbeat": heartbeat,
+		} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(nil))
+				svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: &httpUpstreamRecorder{resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(text + frame + late + finish + usage + "data: [DONE]\n\n")),
+				}}}
 
-			result, err := forward(svc, c)
+				result, err := forward(svc, c)
 
-			require.ErrorContains(t, err, "No capacity")
-			require.NotNil(t, result)
-			require.Equal(t, 11, result.Usage.InputTokens)
-			require.Equal(t, 5, result.Usage.OutputTokens)
-			require.Contains(t, rec.Body.String(), "Half")
-			require.NotContains(t, rec.Body.String(), "late")
-		})
+				require.NotNil(t, result)
+				require.Equal(t, 11, result.Usage.InputTokens)
+				require.Equal(t, 5, result.Usage.OutputTokens)
+				require.Contains(t, rec.Body.String(), "Half")
+				switch name {
+				case "reported":
+					require.ErrorContains(t, err, "No capacity")
+				case "damaged":
+					code, message, ok := OpenAIUpstreamStreamReadErrorDetails(err)
+					require.True(t, ok)
+					require.Equal(t, OpenAIUpstreamStreamReadErrorCode, code)
+					require.Equal(t, "Upstream response stream was interrupted", message)
+					require.NotContains(t, err.Error(), "private")
+					require.NotContains(t, rec.Body.String(), "private")
+					events := openAICompatOpsEvents(t, c)
+					require.Len(t, events, 1)
+					require.Equal(t, "stream_read_error", events[0].Kind)
+					require.NotContains(t, events[0].Message, "private")
+				case "heartbeat":
+					require.NoError(t, err)
+					require.Contains(t, rec.Body.String(), "late")
+					return
+				}
+				require.NotContains(t, rec.Body.String(), "late")
+				require.NotContains(t, rec.Body.String(), "message_stop")
+				require.NotContains(t, rec.Body.String(), "response.completed")
+				require.NotContains(t, rec.Body.String(), "[DONE]")
+			})
+		}
 	}
 }
 

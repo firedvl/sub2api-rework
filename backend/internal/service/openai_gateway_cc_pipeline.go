@@ -310,16 +310,23 @@ func (s *OpenAIGatewayService) scanCCStream(
 		if st.Err != nil {
 			continue
 		}
+		var chunk apicompat.ChatCompletionsChunk
+		decodeErr := json.Unmarshal([]byte(payload), &chunk)
+		if decodeErr != nil && !json.Valid([]byte(payload)) {
+			// Once a frame is lost, a later finish signal cannot repair the answer.
+			// Keep draining for usage without exposing the damaged payload.
+			st.Err = s.failOpenAIUpstreamStream(c, account, requestID, errors.New("invalid JSON in chat stream"))
+			continue
+		}
 		if message, failed := ccReportedError([]byte(payload), terminal.sawFinishReason); failed {
 			message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "stream_error", []byte(payload), message)
 			st.Err = newOpenAIReportedStreamError(message)
 			continue
 		}
 
-		var chunk apicompat.ChatCompletionsChunk
-		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+		if decodeErr != nil {
 			logger.L().Warn(logPrefix+": failed to parse chat stream chunk",
-				zap.Error(err),
+				zap.Error(decodeErr),
 				zap.String("request_id", requestID),
 			)
 			continue
