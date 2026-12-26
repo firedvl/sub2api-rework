@@ -950,7 +950,19 @@ export function getOperatorFixtureData(
       help_text: '',
     }
   }
-  if (pathname === '/api/v1/announcements' || pathname === '/api/v1/subscriptions/active') return []
+  if (pathname === '/api/v1/announcements' || pathname === '/api/v1/subscriptions/active' || pathname === '/api/v1/subscriptions') return []
+  if (pathname === '/api/v1/user/aff') {
+    return {
+      user_id: operatorFixtureUser(role, runMode).id,
+      aff_code: 'REVIEW',
+      aff_count: 0,
+      aff_quota: 0,
+      aff_frozen_quota: 0,
+      aff_history_quota: 0,
+      effective_rebate_rate_percent: 0,
+      invitees: [],
+    }
+  }
   if (pathname === '/api/v1/keys') return paginated([], 100)
 
   if (pathname === '/api/v1/admin/dashboard/stats') return dashboardStats

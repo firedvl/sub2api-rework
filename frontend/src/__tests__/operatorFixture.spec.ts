@@ -7,6 +7,13 @@ import {
 } from '../../e2e/fixtures/operatorData.ts'
 
 describe('operator fixture data', () => {
+  it('provides iterable data for personal subscriptions and referrals', () => {
+    expect(getOperatorFixtureData('/api/v1/subscriptions')).toEqual([])
+    expect(getOperatorFixtureData('/api/v1/user/aff', 'user')).toMatchObject({
+      user_id: 2, aff_count: 0, invitees: [],
+    })
+  })
+
   it('serves representative account states and rejects normal writes', () => {
     const response = getOperatorFixtureData('/api/v1/admin/accounts') as {
       items: typeof operatorFixtureAccounts
