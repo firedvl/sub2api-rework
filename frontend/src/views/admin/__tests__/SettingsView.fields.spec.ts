@@ -14,7 +14,9 @@ import SettingsView from "../SettingsView.vue";
 
 type AnyRecord = Record<string, unknown>;
 
-const { settingsAPI, affiliates, showError, showSuccess } = vi.hoisted(() => ({
+const { settingsAPI, affiliates, showError, showSuccess, getGroups, listAccounts } = vi.hoisted(() => ({
+  getGroups: vi.fn(async () => []),
+  listAccounts: vi.fn(async () => ({ total: 0 })),
   affiliates: {
     listUsers: vi.fn(async () => ({ items: [], total: 0 })),
     lookupUsers: vi.fn(async () => [{ id: 7, email: "ann@example.com", username: "ann" }]),
@@ -37,9 +39,9 @@ vi.mock("@/api", () => {
   return {
     adminAPI: {
       settings: answering(settingsAPI),
-      accounts: answering(),
+      accounts: answering({ list: listAccounts }),
       payment: answering(),
-      groups: answering({ getAll: async () => [] }),
+      groups: answering({ getAll: getGroups }),
       proxies: answering({ list: async () => ({ items: [] }) }),
     },
   };
@@ -681,6 +683,83 @@ describe("SettingsView: Claude system blocks", () => {
   });
 });
 
+describe("SettingsView: tab lookups", () => {
+  it("loads only the visible tab's lookups once without dirtying it", async () => {
+    const wrapper = await mountSettings({ openai_auto_warmup_enabled: true, affiliate_enabled: true });
+    const reads = () => [getGroups, listAccounts, affiliates.listUsers].map((fn) => fn.mock.calls.length);
+    expect(reads()).toEqual([0, 0, 0]);
+    await wrapper.get('[data-testid="settings-site-name"]').setValue("My gateway");
+    await openTab(wrapper, "users");
+    expect(reads()).toEqual([1, 0, 0]);
+    await openTab(wrapper, "gateway");
+    expect(reads()).toEqual([1, 1, 0]);
+    await openTab(wrapper, "features");
+    await openTab(wrapper, "users");
+    await openTab(wrapper, "gateway");
+    await openTab(wrapper, "features");
+    await flushPromises();
+    expect(reads()).toEqual([1, 1, 1]);
+    expect(wrapper.findAll('[data-testid="settings-tab-dirty"]')).toHaveLength(1);
+    await wrapper.get('[data-testid="settings-discard-button"]').trigger("click");
+    expect(wrapper.get("form").classes()).not.toContain("settings-form-dirty");
+  });
+
+  it("loads the warm-up count when enabled from a direct Gateway link", async () => {
+    const previous = window.location.href;
+    window.history.replaceState({}, "", "/admin/settings?tab=gateway");
+    try {
+      const wrapper = await mountSettings({ openai_auto_warmup_enabled: false });
+      expect(listAccounts).not.toHaveBeenCalled();
+      await wrapper.get('[data-testid="openai-auto-warmup-toggle"]').trigger("click");
+      await flushPromises();
+      expect(listAccounts).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('[data-testid="openai-auto-warmup-zero-accounts"]').exists()).toBe(true);
+    } finally {
+      window.history.replaceState({}, "", previous);
+    }
+  });
+});
+
+describe("SettingsView: affiliate list", () => {
+  it("keeps one request across rapid tab switches and retries a failed load on return", async () => {
+    let fail!: () => void;
+    affiliates.listUsers.mockReturnValueOnce(new Promise((_, reject) => {
+      fail = () => reject(new Error("busy"));
+    }));
+    const wrapper = await mountSettings({ affiliate_enabled: true });
+    await openTab(wrapper, "features");
+    await openTab(wrapper, "general");
+    await openTab(wrapper, "features");
+    expect(affiliates.listUsers).toHaveBeenCalledTimes(1);
+    fail();
+    await flushPromises();
+    expect(showError).toHaveBeenCalledTimes(1);
+    await openTab(wrapper, "general");
+    await openTab(wrapper, "features");
+    await flushPromises();
+    expect(affiliates.listUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores the old list after entering a new search", async () => {
+    let fail!: () => void;
+    affiliates.listUsers.mockReturnValueOnce(new Promise((_, reject) => {
+      fail = () => reject(new Error("stale"));
+    }));
+    const wrapper = await mountSettings({ affiliate_enabled: true });
+    await openTab(wrapper, "features");
+    vi.useFakeTimers();
+    try {
+      await wrapper.get('input[placeholder="Search by email or username"]').setValue("lee");
+      fail();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(showError).not.toHaveBeenCalled();
+      expect(affiliates.listUsers).toHaveBeenLastCalledWith(expect.objectContaining({ search: "lee", page: 1 }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("SettingsView: dialogs", () => {
   const dialog = () =>
     new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!);
@@ -711,6 +790,52 @@ describe("SettingsView: dialogs", () => {
     expect(settingsAPI.testWebSearchEmulation).toHaveBeenCalledWith("weather");
     expect(dialog().text()).toContain("Found it");
     expect(settingsAPI.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("cancels pending affiliate searches when the view closes", async () => {
+    const wrapper = await mountSettings({ affiliate_enabled: true });
+    await openTab(wrapper, "features");
+    await flushPromises();
+    affiliates.listUsers.mockClear();
+    vi.useFakeTimers();
+    try {
+      await wrapper.get('input[placeholder="Search by email or username"]').setValue("lee");
+      await press(wrapper, "+ Add Custom User");
+      await dialog().get("input").setValue("ann");
+      wrapper.unmount();
+      await vi.advanceTimersByTimeAsync(350);
+      expect([affiliates.listUsers.mock.calls.length, affiliates.lookupUsers.mock.calls.length]).toEqual([0, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores old user lookups and cancels a cleared query", async () => {
+    const wrapper = await mountSettings({ affiliate_enabled: true });
+    await openTab(wrapper, "features");
+    await press(wrapper, "+ Add Custom User");
+    const input = dialog().get("input");
+    let finish!: () => void;
+    affiliates.lookupUsers.mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve([{ id: 9, username: "old", email: "old@example.com" }]);
+    }));
+    vi.useFakeTimers();
+    try {
+      await input.setValue("old");
+      await vi.advanceTimersByTimeAsync(300);
+      await input.setValue("ann");
+      await vi.advanceTimersByTimeAsync(300);
+      finish();
+      await flushPromises();
+      expect(dialog().text()).toContain("ann@example.com");
+      await input.setValue("other");
+      await input.setValue("");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(affiliates.lookupUsers).toHaveBeenCalledTimes(2);
+      expect(dialog().text()).not.toContain("ann@example.com");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("set the rebate of a user with Enter without saving the page", async () => {

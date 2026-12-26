@@ -13385,8 +13385,6 @@ onMounted(() => {
     activeTab.value = requestedTab as SettingsTab;
   }
   loadSettings();
-  loadAutoWarmupEnabledAccountCount();
-  loadSubscriptionGroups();
   loadAdminApiKey();
   loadUpstreamBillingProbeSettings();
   loadOllamaCloudUsageSettings();
@@ -13399,6 +13397,15 @@ onMounted(() => {
   loadBetaPolicySettings();
   loadProviders();
 });
+
+// These lookups only populate choices and a warning. The saved settings and
+// searchable labels come from the main form, even before the first visit.
+watch(() => activeTab.value === "users", loadSubscriptionGroups, { once: true });
+watch(
+  () => activeTab.value === "gateway" && form.openai_auto_warmup_enabled,
+  loadAutoWarmupEnabledAccountCount,
+  { once: true },
+);
 
 // =========================
 // Affiliate (邀请返利) 专属用户管理
@@ -13515,12 +13522,23 @@ function cancelAffiliateConfirm() {
   affiliateConfirmDialog.pending = null;
 }
 
-// debounceTimer wires a single timer slot to a callback with a delay,
-// canceling any pending invocation. Used for type-as-you-go search inputs.
-function debounceTimer(slot: { searchTimer: number | null }, delayMs: number, run: () => void) {
-  if (slot.searchTimer != null) window.clearTimeout(slot.searchTimer);
-  slot.searchTimer = window.setTimeout(run, delayMs);
+let affiliateListSeq = 0;
+let affiliateLookupSeq = 0;
+let affiliateListStarted = false;
+let affiliateDisposed = false;
+
+function cancelSearch(slot: { searchTimer: number | null }) {
+  if (slot.searchTimer !== null) window.clearTimeout(slot.searchTimer);
+  slot.searchTimer = null;
 }
+
+onBeforeUnmount(() => {
+  affiliateDisposed = true;
+  affiliateListSeq++;
+  affiliateLookupSeq++;
+  cancelSearch(affiliateState);
+  cancelSearch(affiliateModal);
+});
 
 // parseRebateRate validates 0-100 numeric input. Returns the parsed number on
 // success, null when the field is empty (caller decides empty semantics), or
@@ -13542,6 +13560,10 @@ function parseRebateRate(raw: unknown): number | null | undefined {
 }
 
 async function loadAffiliateUsers() {
+  if (affiliateDisposed || !form.affiliate_enabled) return;
+  cancelSearch(affiliateState);
+  const seq = ++affiliateListSeq;
+  affiliateListStarted = true;
   affiliateState.loading = true;
   try {
     const res = await affiliatesAPI.listUsers({
@@ -13549,23 +13571,28 @@ async function loadAffiliateUsers() {
       page_size: affiliateState.pageSize,
       search: affiliateState.search,
     });
+    if (seq !== affiliateListSeq) return;
     affiliateState.entries = res.items ?? [];
     affiliateState.total = res.total ?? 0;
     // Drop selections that are no longer visible.
     const visibleIds = new Set(affiliateState.entries.map((e) => e.user_id));
     affiliateState.selected = affiliateState.selected.filter((id) => visibleIds.has(id));
   } catch (err) {
+    if (seq !== affiliateListSeq) return;
+    affiliateListStarted = false;
     appStore.showError(extractApiErrorMessage(err, t("common.error")));
   } finally {
-    affiliateState.loading = false;
+    if (seq === affiliateListSeq) affiliateState.loading = false;
   }
 }
 
 function onAffiliateSearchInput() {
-  debounceTimer(affiliateState, 300, () => {
+  affiliateListSeq++;
+  cancelSearch(affiliateState);
+  affiliateState.searchTimer = window.setTimeout(() => {
     affiliateState.page = 1;
     loadAffiliateUsers();
-  });
+  }, 300);
 }
 
 function changeAffiliatePage(page: number) {
@@ -13601,25 +13628,26 @@ function openAffiliateModal(entry: AffiliateAdminEntry | null) {
 
 function closeAffiliateModal() {
   affiliateModal.open = false;
-  if (affiliateModal.searchTimer != null) {
-    window.clearTimeout(affiliateModal.searchTimer);
-    affiliateModal.searchTimer = null;
-  }
+  affiliateLookupSeq++;
+  cancelSearch(affiliateModal);
 }
 
 function onAffiliateUserSearchInput() {
+  const seq = ++affiliateLookupSeq;
+  cancelSearch(affiliateModal);
+  affiliateModal.userResults = [];
   const q = affiliateModal.userQuery.trim();
-  if (!q) {
-    affiliateModal.userResults = [];
-    return;
-  }
-  debounceTimer(affiliateModal, 300, async () => {
+  if (!q) return;
+  affiliateModal.searchTimer = window.setTimeout(async () => {
+    affiliateModal.searchTimer = null;
     try {
-      affiliateModal.userResults = await affiliatesAPI.lookupUsers(q);
+      const users = await affiliatesAPI.lookupUsers(q);
+      if (seq === affiliateLookupSeq) affiliateModal.userResults = users;
     } catch (err) {
+      if (seq !== affiliateLookupSeq) return;
       appStore.showError(extractApiErrorMessage(err, t("common.error")));
     }
-  });
+  }, 300);
 }
 
 // selectAffiliateUser picks a user from the dropdown and collapses the search
@@ -13740,14 +13768,17 @@ async function submitAffiliateBatchModal() {
   }
 }
 
-// Load the per-user table the first time the affiliate switch is observed
-// as enabled. The form starts disabled and is updated to the server's value
-// after the settings load — so this fires either when the saved value is
-// truthy on first paint, or when the admin manually toggles it on.
+// Reuse a completed or pending list across tab changes. Re-enabling
+// affiliates and returning after a failed load should still refresh it.
 watch(
-  () => form.affiliate_enabled,
-  (enabled, prev) => {
-    if (enabled && !prev) {
+  [() => form.affiliate_enabled, activeTab],
+  ([enabled, tab]) => {
+    if (!enabled) {
+      cancelSearch(affiliateState);
+      affiliateListSeq++;
+      affiliateListStarted = false;
+      affiliateState.loading = false;
+    } else if (tab === "features" && !affiliateListStarted) {
       loadAffiliateUsers();
     }
   },
