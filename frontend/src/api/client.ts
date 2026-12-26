@@ -78,6 +78,20 @@ apiClient.interceptors.request.use(
 
 // ==================== Response Interceptor ====================
 
+/**
+ * The same answer in the shape of an axios error, which most pages read:
+ * `error.response.data.detail` for the reason, and `reason` or `code` for a case such as
+ * EMAIL_EXISTS. The backend's text for every unexpected failure is left out, because a page's
+ * own "Failed to save" says more than "internal error".
+ */
+function pageErrorResponse(status: number, body: Record<string, any>) {
+  const text = body.message || body.detail
+  const detail = text === 'internal error' ? undefined : text
+  // Pages call string functions on `code`, so it is never the numeric status.
+  const code = body.reason || (typeof body.code === 'string' ? body.code : undefined)
+  return { status, data: { ...body, code, message: detail, detail } }
+}
+
 apiClient.interceptors.response.use(
   (response: AxiosResponse) => {
     // Unwrap standard API response format { code, message, data }
@@ -95,6 +109,7 @@ apiClient.interceptors.response.use(
           message: apiResponse.message || 'Unknown error',
           reason: resp.reason,
           metadata: resp.metadata,
+          response: pageErrorResponse(response.status, resp),
         })
       }
     }
@@ -262,6 +277,7 @@ apiClient.interceptors.response.use(
         error: apiData.error,
         message: apiData.message || apiData.detail || error.message,
         metadata: apiData.metadata,
+        response: pageErrorResponse(status, apiData),
       })
     }
 
