@@ -79,8 +79,10 @@ func newOpenAIWSUnsupportedModelSwitchError(model string) error {
 
 func shouldReportOpenAIWSProxyAccountFailure(err error) bool {
 	var closeErr *service.OpenAIWSClientCloseError
-	if errors.As(err, &closeErr) && closeErr.StatusCode() == coderws.StatusPolicyViolation && closeErr.Reason() == "model switch requires reconnect" {
-		return false
+	if errors.As(err, &closeErr) {
+		// The reason names the upstream if it caused the close. All other closes are
+		// the gateway's own decisions: a mistake of the client, a limit or a policy.
+		return strings.HasPrefix(closeErr.Reason(), "upstream ")
 	}
 	return err != nil && !errors.Is(err, errOpenAIWSUnsupportedModelSwitch) && !service.IsOpenAIWSSessionPreemptedError(err)
 }
