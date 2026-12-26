@@ -13,6 +13,7 @@ type alwaysThinkingModel struct {
 	prefix   string   // the start of its name
 	efforts  []string // nil if it takes none
 	standard string   // the effort that its provider uses if a request names none
+	images   bool     // whether it reads them
 }
 
 // Their providers answer 400 to a request for no thinking, and some also to an effort that
@@ -25,14 +26,15 @@ type alwaysThinkingModel struct {
 //
 // k3 and k3-256k are not here: Kimi answers their requests without thinking.
 var alwaysThinkingModels = []alwaysThinkingModel{
-	{"minimax-m4", []string{"low", "medium", "high", "xhigh", "max"}, "max"},
-	{"minimax-m3.1", []string{"low", "medium", "high", "xhigh", "max"}, "max"},
-	{"kimi-k3.2-flash", []string{"low", "medium", "high", "xhigh", "max"}, "max"},
-	{"kimi-k3", []string{"low", "high", "max"}, "max"},
-	{"k3.", []string{"low", "high", "max"}, "high"},
-	{"kimi-k2.7-code", nil, ""},
-	{"glm-5.3", []string{"low", "high", "max"}, "max"},
-	{"glm-5.4", []string{"low", "high", "max"}, "max"},
+	{"minimax-m4", []string{"low", "medium", "high", "xhigh", "max"}, "max", true},
+	{"minimax-m3.1", []string{"low", "medium", "high", "xhigh", "max"}, "max", true},
+	{"kimi-k3.2-flash", []string{"low", "medium", "high", "xhigh", "max"}, "max", true},
+	{"kimi-k3", []string{"low", "high", "max"}, "max", true},
+	{"k3.", []string{"low", "high", "max"}, "high", true},
+	{"kimi-k2.7-code", nil, "", false},
+	{"glm-5.3-flash", []string{"low", "high", "max"}, "max", true},
+	{"glm-5.3", []string{"low", "high", "max"}, "max", false},
+	{"glm-5.4", []string{"low", "high", "max"}, "max", true},
 }
 
 // findAlwaysThinkingModel returns nil for a model that can answer without thinking.

@@ -1621,9 +1621,6 @@ func groupCodexModelSupportsImageInput(
 			return false
 		}
 	}
-	if platform != PlatformOpenAI && platform != PlatformGrok && platform != PlatformDeepseek && platform != PlatformOpenCodeGo {
-		return false
-	}
 
 	candidates := 0
 	for i := range accounts {
@@ -1632,7 +1629,7 @@ func groupCodexModelSupportsImageInput(
 			continue
 		}
 		candidates++
-		if !accountCodexModelSupportsImageInput(account, account.GetMappedModel(upstreamModel)) {
+		if !accountCodexModelSupportsImageInput(account, bedrockModelForRules(account.GetMappedModel(upstreamModel), upstreamModel)) {
 			return false
 		}
 	}
@@ -1742,7 +1739,9 @@ func accountCodexModelSupportsImageInput(account *Account, upstreamModel string)
 		canonical := xai.ResolveGrokTextResponsesModelID(upstreamModel)
 		return isGrokCodexImageInputModel(canonical)
 	default:
-		return false
+		_, isClaude := claude.ThinkingFor(upstreamModel)
+		model := findAlwaysThinkingModel(upstreamModel)
+		return isClaude || model != nil && model.images
 	}
 }
 
