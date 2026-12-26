@@ -43,15 +43,22 @@ export function formatAxisNumber(value: number, axisMax: number): string {
 
 export function formatAxisMoney(value: number): string {
   if (value >= 1000) return `$${formatCompact(value)}`
-  return `$${Number.isInteger(value) ? value : value.toFixed(2)}`
+  if (Number.isInteger(value)) return `$${value}`
+  // Small amounts keep the digits that tell two ticks apart.
+  const digits = value < 0.1 ? Math.min(8, 2 - Math.floor(Math.log10(value))) : 2
+  return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: digits })}`
 }
 
-/** A rounded axis maximum and its ticks for values from zero to `maxValue`. */
-export function niceScale(maxValue: number): { max: number; ticks: number[] } {
-  const value = Math.max(maxValue, 1e-9)
+/**
+ * A rounded axis maximum and its ticks for values from zero to `maxValue`. Counts have no
+ * halves, so with `whole` the ticks are whole numbers.
+ */
+export function niceScale(maxValue: number, whole = false): { max: number; ticks: number[] } {
+  const value = Math.max(maxValue, whole ? 1 : 1e-9)
   const raw = value / 4
   const power = Math.pow(10, Math.floor(Math.log10(raw)))
-  const step = ([1, 2, 2.5, 5, 10].find((multiple) => multiple * power >= raw) ?? 10) * power
+  const steps = [1, 2, 2.5, 5, 10].map((multiple) => multiple * power)
+  const step = steps.find((candidate) => candidate >= raw && (!whole || Number.isInteger(candidate))) ?? 10 * power
   const max = Math.ceil(value / step) * step
   const ticks: number[] = []
   for (let tick = 0; tick <= max + step / 2; tick += step) ticks.push(tick)

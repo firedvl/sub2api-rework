@@ -147,7 +147,10 @@ const innerHeight = computed(() => props.height - margin.top - margin.bottom)
 const mainSeries = computed(() => props.series.find((item) => !item.muted) ?? props.series[0])
 // Comparison series paint first so the main series stays on top.
 const drawOrder = computed(() => [...props.series].sort((left, right) => Number(right.muted ?? false) - Number(left.muted ?? false)))
-const scale = computed(() => niceScale(Math.max(0, ...props.series.flatMap((item) => item.values))))
+const scale = computed(() => {
+  const values = props.series.flatMap((item) => item.values)
+  return niceScale(Math.max(0, ...values), values.every(Number.isInteger))
+})
 const band = computed(() => (count.value ? innerWidth.value / count.value : 0))
 const barWidth = computed(() => Math.max(2, Math.min(24, band.value * 0.64)))
 const bandWidth = computed(() => Math.max(barWidth.value + 10, band.value))
