@@ -6,6 +6,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, readonly } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
+import { isCurrentSession } from '@/api/tokenRefresh'
 import type {
   User,
   LoginRequest,
@@ -253,30 +254,44 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function signIn<T extends LoginResponse, R>(request: () => Promise<T>, apply: (response: T) => R): Promise<R> {
+    const started = session
+    const accessToken = localStorage.getItem(AUTH_TOKEN_KEY)
+    let response: T
+    try {
+      response = await request()
+    } catch (error) {
+      // Another tab can sign in without changing this store's session counter.
+      // An active 401 may already have cleared storage in the interceptor.
+      if (started === session && !sessionChanged(error)) {
+        const current = localStorage.getItem(AUTH_TOKEN_KEY)
+        if (!current || isCurrentSession(accessToken, current)) {
+          clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+        }
+      }
+      throw error
+    }
+
+    // Applying a successful response is synchronous and owns any partial state.
+    try {
+      return apply(response)
+    } catch (error) {
+      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      throw error
+    }
+  }
+
   /**
    * User login
    * @param credentials - Login credentials (email and password)
    * @returns Promise resolving to the login response (may require 2FA)
    * @throws Error if login fails
    */
-  async function login(credentials: LoginRequest): Promise<LoginResponse> {
-    try {
-      const response = await authAPI.login(credentials)
-
-      // If 2FA is required, return the response without setting auth state
-      if (isTotp2FARequired(response)) {
-        return response
-      }
-
-      // Set auth state from the response
-      setAuthFromResponse(response)
-
+  function login(credentials: LoginRequest): Promise<LoginResponse> {
+    return signIn(() => authAPI.login(credentials), response => {
+      if (!isTotp2FARequired(response)) setAuthFromResponse(response)
       return response
-    } catch (error) {
-      // Clear any partial state on error
-      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
-      throw error
-    }
+    })
   }
 
   /**
@@ -286,33 +301,19 @@ export const useAuthStore = defineStore('auth', () => {
    * @returns Promise resolving to the authenticated user
    * @throws Error if 2FA verification fails
    */
-  async function login2FA(tempToken: string, totpCode: string): Promise<User> {
-    try {
-      const response = await authAPI.login2FA({ temp_token: tempToken, totp_code: totpCode })
-      setAuthFromResponse(response)
-      return user.value!
-    } catch (error) {
-      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
-      throw error
-    }
+  function login2FA(tempToken: string, totpCode: string): Promise<User> {
+    return signIn(() => authAPI.login2FA({ temp_token: tempToken, totp_code: totpCode }), setAuthFromResponse)
   }
 
-  async function loginWithPasskey(proof?: ActionCaptchaRequestProof): Promise<User> {
-    try {
-      const response = await passkeyAPI.login(proof)
-      setAuthFromResponse(response)
-      return user.value!
-    } catch (error) {
-      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
-      throw error
-    }
+  function loginWithPasskey(proof?: ActionCaptchaRequestProof): Promise<User> {
+    return signIn(() => passkeyAPI.login(proof), setAuthFromResponse)
   }
 
   /**
    * Set auth state from an AuthResponse
    * Internal helper function
    */
-  function setAuthFromResponse(response: AuthResponse): void {
+  function setAuthFromResponse(response: AuthResponse): User {
     session++
     stopTokenRefresh()
     // Store token and user
@@ -344,6 +345,7 @@ export const useAuthStore = defineStore('auth', () => {
     if (response.refresh_token && response.expires_in) {
       scheduleTokenRefresh(response.expires_in)
     }
+    return user.value
   }
 
   /**
@@ -352,19 +354,8 @@ export const useAuthStore = defineStore('auth', () => {
    * @returns Promise resolving to the newly registered and authenticated user
    * @throws Error if registration fails
    */
-  async function register(userData: RegisterRequest): Promise<User> {
-    try {
-      const response = await authAPI.register(userData)
-
-      // Use the common helper to set auth state
-      setAuthFromResponse(response)
-
-      return user.value!
-    } catch (error) {
-      // Clear any partial state on error
-      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
-      throw error
-    }
+  function register(userData: RegisterRequest): Promise<User> {
+    return signIn(() => authAPI.register(userData), setAuthFromResponse)
   }
 
   /**

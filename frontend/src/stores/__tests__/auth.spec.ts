@@ -5,12 +5,14 @@ import { useAuthStore } from '@/stores/auth'
 // Mock authAPI
 const mockLogin = vi.fn()
 const mockLogin2FA = vi.fn()
+const mockPasskeyLogin = vi.fn()
 const mockLogout = vi.fn()
 const mockGetCurrentUser = vi.fn()
 const mockRegister = vi.fn()
 const mockRefreshToken = vi.fn()
 
 vi.mock('@/api', () => ({
+  passkeyAPI: { login: (...args: unknown[]) => mockPasskeyLogin(...args) },
   authAPI: {
     login: (...args: any[]) => mockLogin(...args),
     login2FA: (...args: any[]) => mockLogin2FA(...args),
@@ -140,6 +142,97 @@ describe('useAuthStore', () => {
       await expect(store.login2FA('temp-123', '000000')).rejects.toThrow('Invalid TOTP')
       expect(store.token).toBeNull()
       expect(store.isAuthenticated).toBe(false)
+    })
+  })
+
+  describe('sign-in failures', () => {
+    const credentials = { email: fakeUser.email, password: 'password' }
+    const attempts = [
+      { name: 'password', api: mockLogin, start: () => useAuthStore().login(credentials) },
+      { name: '2FA', api: mockLogin2FA, start: () => useAuthStore().login2FA('temp', '000000') },
+      { name: 'passkey', api: mockPasskeyLogin, start: () => useAuthStore().loginWithPasskey() },
+      { name: 'registration', api: mockRegister, start: () => useAuthStore().register(credentials) },
+    ]
+
+    it.each(attempts)('keeps a newer login after a delayed $name failure', async ({ api, start }) => {
+      const store = useAuthStore()
+      const old = pendingRequest<never>()
+      api.mockReturnValueOnce(old.request)
+      const result = start()
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login(credentials)
+      const error = { status: 500 }
+      old.reject(error)
+      await expect(result).rejects.toBe(error)
+      expect(store.user).toEqual(fakeUser)
+      expect(localStorage.getItem('auth_token')).toBe(fakeAuthResponse.access_token)
+    })
+
+    it.each([{ status: 500 }, { status: 401, code: 'AUTH_SESSION_CHANGED' }])(
+      'keeps a different tab session after an old $status response',
+      async (error) => {
+        const old = pendingRequest<never>()
+        mockLogin.mockReturnValueOnce(old.request)
+        const result = useAuthStore().login(credentials)
+        localStorage.setItem('auth_token', 'other-tab')
+        localStorage.setItem('auth_user', JSON.stringify(fakeAdminUser))
+        localStorage.setItem('refresh_token', 'other-refresh')
+        old.reject(error)
+        await expect(result).rejects.toBe(error)
+        expect(localStorage.getItem('auth_token')).toBe('other-tab')
+        expect(localStorage.getItem('auth_user')).toBe(JSON.stringify(fakeAdminUser))
+        expect(localStorage.getItem('refresh_token')).toBe('other-refresh')
+      }
+    )
+
+    it('honors a session change signal even when the access token still matches', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login(credentials)
+      const error = { status: 401, code: 'AUTH_SESSION_CHANGED' }
+      mockLogin.mockRejectedValueOnce(error)
+      await expect(store.login(credentials)).rejects.toBe(error)
+      expect(store.user).toEqual(fakeUser)
+      expect(localStorage.getItem('auth_token')).toBe(fakeAuthResponse.access_token)
+    })
+
+    it('cleans up a partial session if the response cannot be applied', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user: null })
+      await expect(store.login(credentials)).rejects.toThrow()
+      expect(store.token).toBeNull()
+      expect(localStorage.getItem('refresh_token')).toBeNull()
+    })
+
+    it('clears local timers after the interceptor removes the active session', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login(credentials)
+      const old = pendingRequest<never>()
+      mockLogin.mockReturnValueOnce(old.request)
+      const result = store.login(credentials)
+      localStorage.clear()
+      old.reject({ status: 401 })
+      await expect(result).rejects.toMatchObject({ status: 401 })
+      expect(store.isAuthenticated).toBe(false)
+      await vi.advanceTimersByTimeAsync(3600_000)
+      expect(mockGetCurrentUser).not.toHaveBeenCalled()
+      expect(mockRefreshToken).not.toHaveBeenCalled()
+    })
+
+    it('still clears the current session after a token rotation and a failed sign-in', async () => {
+      const store = useAuthStore()
+      const payload = btoa(JSON.stringify({ sid: 'same' }))
+      mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, access_token: `a.${payload}.before` })
+      await store.login(credentials)
+      const old = pendingRequest<never>()
+      mockLogin.mockReturnValueOnce(old.request)
+      const result = store.login(credentials)
+      localStorage.setItem('auth_token', `a.${payload}.after`)
+      old.reject({ status: 500 })
+      await expect(result).rejects.toMatchObject({ status: 500 })
+      expect(store.isAuthenticated).toBe(false)
+      expect(localStorage.getItem('auth_token')).toBeNull()
     })
   })
 
