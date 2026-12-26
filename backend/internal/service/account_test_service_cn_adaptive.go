@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -110,7 +109,11 @@ func (s *AccountTestService) testCNProviderAdaptiveAnthropicConnection(c *gin.Co
 }
 
 func (s *AccountTestService) processCNProviderAdaptiveAnthropicStream(c *gin.Context, body io.Reader) error {
-	reader := bufio.NewReader(body)
+	reader, err := s.openTestStream(c, body, "Adaptive Anthropic stream ended before message_stop")
+	if err != nil {
+		return err
+	}
+	answered := false
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -126,6 +129,9 @@ func (s *AccountTestService) processCNProviderAdaptiveAnthropicStream(c *gin.Con
 		}
 		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
 		if jsonStr == "[DONE]" {
+			if !answered {
+				return s.sendErrorAndEnd(c, "Adaptive Anthropic stream ended without an answer")
+			}
 			return nil
 		}
 
@@ -135,6 +141,7 @@ func (s *AccountTestService) processCNProviderAdaptiveAnthropicStream(c *gin.Con
 		}
 		switch eventType, _ := data["type"].(string); eventType {
 		case "content_block_delta":
+			answered = true
 			if delta, ok := data["delta"].(map[string]any); ok {
 				if text, ok := delta["text"].(string); ok && text != "" {
 					s.sendEvent(c, TestEvent{Type: "content", Text: text})

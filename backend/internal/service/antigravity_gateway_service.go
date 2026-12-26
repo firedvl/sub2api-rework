@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
@@ -459,7 +461,15 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 	}
 
 	text := extractTextFromSSEResponse(respBody)
-	return &TestConnectionResult{Text: text, MappedModel: mappedModel}, nil
+	var end gemini.AnswerEnd
+	for line := range bytes.Lines(respBody) {
+		end.Read(bytes.TrimPrefix(line, []byte("data:")))
+	}
+	note, err := geminiTestOutcome(&end, text != "")
+	if err != nil {
+		return nil, fmt.Errorf("%w. Google sent: %.500s", err, bytes.TrimSpace(respBody))
+	}
+	return &TestConnectionResult{Text: cmp.Or(text, note), MappedModel: mappedModel}, nil
 }
 
 // testConnectionHandleError 是 TestConnection 使用的轻量 handleError 回调。

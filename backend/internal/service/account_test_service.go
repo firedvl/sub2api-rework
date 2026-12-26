@@ -3,6 +3,7 @@ package service
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
@@ -2670,14 +2672,29 @@ func createGeminiTestPayload(modelID string, prompt string) []byte {
 
 // processGeminiStream processes SSE stream from Gemini API
 func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader) error {
-	reader := bufio.NewReader(body)
+	reader, err := s.openTestStream(c, body, "Gemini stream ended before the answer was complete")
+	if err != nil {
+		return err
+	}
+	var end gemini.AnswerEnd
+	answered := false
+	finish := func() error {
+		note, err := geminiTestOutcome(&end, answered)
+		if err != nil {
+			return s.sendErrorAndEnd(c, err.Error())
+		}
+		if note != "" {
+			s.sendEvent(c, TestEvent{Type: "content", Text: note})
+		}
+		s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+		return nil
+	}
 
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
-				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-				return nil
+				return finish()
 			}
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Stream read error: %s", err.Error()))
 		}
@@ -2689,9 +2706,10 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 
 		jsonStr := strings.TrimPrefix(line, "data: ")
 		if jsonStr == "[DONE]" {
-			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-			return nil
+			end.Whole = true
+			return finish()
 		}
+		end.Read([]byte(jsonStr))
 
 		var data map[string]any
 		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
@@ -2711,6 +2729,7 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 					if parts, ok := content["parts"].([]any); ok {
 						for _, part := range parts {
 							if partMap, ok := part.(map[string]any); ok {
+								answered = true
 								if text, ok := partMap["text"].(string); ok && text != "" {
 									s.sendEvent(c, TestEvent{Type: "content", Text: text})
 								}
@@ -2729,24 +2748,26 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 						}
 					}
 				}
-
-				// Check for completion after extracting content
-				if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
-					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-					return nil
-				}
 			}
 		}
 
-		// Handle errors
-		if errData, ok := data["error"].(map[string]any); ok {
-			errorMsg := "Unknown error"
-			if msg, ok := errData["message"].(string); ok {
-				errorMsg = msg
-			}
-			return s.sendErrorAndEnd(c, errorMsg)
+		if end.Known() {
+			return finish()
 		}
 	}
+}
+
+// geminiTestOutcome decides whether a test got its answer from Google. An account whose prompt
+// was declined works, and the note says why there is no text.
+func geminiTestOutcome(end *gemini.AnswerEnd, answered bool) (note string, err error) {
+	stop, failure := end.Stop(answered, false)
+	if failure != nil {
+		return "", failure
+	}
+	if stop.Details != nil {
+		note = *stop.Details.Explanation
+	}
+	return note, nil
 }
 
 // createOpenAITestPayload creates a test payload for OpenAI Responses API
@@ -2798,7 +2819,10 @@ func createOpenAIChatCompletionsTestPayload(modelID string, prompt string) map[s
 
 // processClaudeStream processes the SSE stream from Claude API
 func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader) error {
-	reader := bufio.NewReader(body)
+	reader, err := s.openTestStream(c, body, "Claude stream ended before native message completion")
+	if err != nil {
+		return err
+	}
 	seenStart := false
 	seenTerminalDelta := false
 
@@ -2888,8 +2912,12 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 // processOpenAIChatCompletionsStream processes SSE chunks from the
 // OpenAI-compatible Chat Completions API.
 func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, body io.Reader) error {
-	reader := bufio.NewReader(body)
+	reader, err := s.openTestStream(c, body, "Invalid Chat Completions response from /v1/chat/completions: expected SSE JSON data")
+	if err != nil {
+		return err
+	}
 	seenJSON := false
+	seenText := false
 	seenFinish := false
 
 	for {
@@ -2916,6 +2944,9 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 
 		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
 		if jsonStr == "[DONE]" {
+			if !seenText && !seenFinish {
+				return s.sendErrorAndEnd(c, "Chat Completions stream from /v1/chat/completions ended without an answer")
+			}
 			s.sendEvent(c, TestEvent{Type: "status", Text: "已通过 /v1/chat/completions 验证"})
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
@@ -2927,11 +2958,7 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 		}
 		seenJSON = true
 
-		if errData, ok := data["error"].(map[string]any); ok {
-			errorMsg := "Chat Completions API (/v1/chat/completions) returned an error"
-			if msg, ok := errData["message"].(string); ok && msg != "" {
-				errorMsg = msg
-			}
+		if errorMsg, failed := ccReportedError([]byte(jsonStr), true); failed {
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) error: %s", errorMsg))
 		}
 
@@ -2946,11 +2973,13 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 			}
 			if delta, ok := choice["delta"].(map[string]any); ok {
 				if text, ok := delta["content"].(string); ok && text != "" {
+					seenText = true
 					s.sendEvent(c, TestEvent{Type: "content", Text: text})
 				}
 			}
 			if message, ok := choice["message"].(map[string]any); ok {
 				if text, ok := message["content"].(string); ok && text != "" {
+					seenText = true
 					s.sendEvent(c, TestEvent{Type: "content", Text: text})
 				}
 			}
@@ -2963,7 +2992,10 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 
 // processOpenAIStream processes the SSE stream from OpenAI Responses API
 func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader) error {
-	reader := bufio.NewReader(body)
+	reader, err := s.openTestStream(c, body, "Stream ended before response.completed")
+	if err != nil {
+		return err
+	}
 	seenCompleted := false
 
 	for {
@@ -3019,14 +3051,10 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 				}
 			}
 			return s.sendErrorAndEnd(c, errorMsg)
-		case "error":
-			errorMsg := "Unknown error"
-			if errData, ok := data["error"].(map[string]any); ok {
-				if msg, ok := errData["message"].(string); ok {
-					errorMsg = msg
-				}
+		case "error", "": // an error that a relay adds may have no type
+			if message := extractUpstreamErrorMessage([]byte(jsonStr)); message != "" || eventType != "" {
+				return s.sendErrorAndEnd(c, cmp.Or(message, "Unknown error"))
 			}
-			return s.sendErrorAndEnd(c, errorMsg)
 		}
 	}
 }
@@ -3294,6 +3322,27 @@ func (s *AccountTestService) sendErrorAndEnd(c *gin.Context, errorMsg string) er
 	log.Printf("Account test error: %s", errorMsg)
 	s.sendEvent(c, TestEvent{Type: "error", Error: errorMsg})
 	return fmt.Errorf("%s", errorMsg)
+}
+
+// openTestStream returns the body of a streamed answer. Some providers answer 200 and then send
+// an error or a web page. That text says best what is wrong, so it follows the message.
+func (s *AccountTestService) openTestStream(c *gin.Context, body io.Reader, message string) (*bufio.Reader, error) {
+	reader := bufio.NewReader(body)
+	for {
+		next, err := reader.Peek(1)
+		if err != nil {
+			return reader, nil // empty or broken, which every format reports itself
+		}
+		switch next[0] {
+		case ' ', '\t', '\r', '\n':
+			_, _ = reader.ReadByte()
+		case '{', '[', '<':
+			sent, _ := io.ReadAll(io.LimitReader(reader, 2<<10))
+			return nil, s.sendErrorAndEnd(c, message+". The provider sent: "+string(sent))
+		default:
+			return reader, nil
+		}
+	}
 }
 
 // RunTestBackground executes an account test in-memory (no real HTTP client),
