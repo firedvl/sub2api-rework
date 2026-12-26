@@ -122,19 +122,22 @@ func (s *GatewayService) filterGrokFreeQuotaAccountsForGateway(ctx context.Conte
 	return filterGrokFreeQuotaAccountsCore(ctx, s.cfg, s.usageLogRepo, &gatewayGrokFreeQuotaGateCache, accounts, true)
 }
 
-// Shared caches for non-advanced-scheduler selection paths.
-// Advanced scheduler keeps per-instance sync.Map on defaultOpenAIAccountScheduler.
-var gatewayGrokFreeQuotaGateCache sync.Map
-var openaiGrokFreeQuotaGateCache sync.Map
+// Refresh markers live with their cache. A global index keyed by cache pointer
+// would retain every temporary scheduler long after its refresh completed.
+type grokFreeQuotaCache struct {
+	sync.Map          // account ID -> grokFreeQuotaGateCacheEntry
+	inFlight sync.Map // account ID -> struct{}
+}
 
-// freeQuotaRefreshInFlight coalesces concurrent background refreshes per cache map.
-var freeQuotaRefreshInFlight sync.Map // *sync.Map -> *sync.Map (accountID -> struct{})
+// Shared caches for non-advanced-scheduler selection paths.
+var gatewayGrokFreeQuotaGateCache grokFreeQuotaCache
+var openaiGrokFreeQuotaGateCache grokFreeQuotaCache
 
 func filterGrokFreeQuotaAccountsCore(
 	ctx context.Context,
 	cfg *config.Config,
 	usageLogRepo UsageLogRepository,
-	cache *sync.Map,
+	cache *grokFreeQuotaCache,
 	accounts []Account,
 	refreshMissing bool,
 ) []Account {
@@ -211,22 +214,16 @@ func filterGrokFreeQuotaAccountsCore(
 // Concurrent callers for the same accountID are coalesced via in-flight markers.
 func scheduleGrokFreeQuotaStatsRefresh(
 	usageLogRepo UsageLogRepository,
-	cache *sync.Map,
+	cache *grokFreeQuotaCache,
 	settings grokFreeQuotaGateSettings,
 	accountIDs []int64,
 ) {
 	if usageLogRepo == nil || cache == nil || len(accountIDs) == 0 {
 		return
 	}
-	inFlightRoot, _ := freeQuotaRefreshInFlight.LoadOrStore(cache, &sync.Map{})
-	inFlight, ok := inFlightRoot.(*sync.Map)
-	if !ok || inFlight == nil {
-		return
-	}
-
 	toFetch := make([]int64, 0, len(accountIDs))
 	for _, id := range accountIDs {
-		if _, loaded := inFlight.LoadOrStore(id, struct{}{}); !loaded {
+		if _, loaded := cache.inFlight.LoadOrStore(id, struct{}{}); !loaded {
 			toFetch = append(toFetch, id)
 		}
 	}
@@ -241,7 +238,7 @@ func scheduleGrokFreeQuotaStatsRefresh(
 	go func() {
 		defer func() {
 			for _, id := range toFetch {
-				inFlight.Delete(id)
+				cache.inFlight.Delete(id)
 			}
 		}()
 		now := time.Now().UTC()
@@ -290,7 +287,7 @@ const grokFreeQuotaGateCacheMinSweepAge = 5 * time.Minute
 // stops being scheduled (deleted, or moved off the free tier) would otherwise
 // sit in the map for the process lifetime. A still-live account simply
 // re-populates its entry on the next miss.
-func sweepGrokFreeQuotaGateCache(cache *sync.Map, now time.Time, cacheTTL time.Duration) {
+func sweepGrokFreeQuotaGateCache(cache *grokFreeQuotaCache, now time.Time, cacheTTL time.Duration) {
 	if cache == nil || cacheTTL <= 0 {
 		return
 	}
