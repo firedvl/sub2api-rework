@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/stretchr/testify/require"
 )
 
 // makeOverlayService 构造一个没有 cron / db 的 cleanup service，仅用来测试 effective overlay。
@@ -314,9 +316,72 @@ func TestRefreshEffectiveBeforeRun_UpdatesSnapshot(t *testing.T) {
 		ErrorLogRetentionDays: 7,
 	})
 
-	svc.refreshEffectiveBeforeRun(context.Background())
-	snap := svc.snapshotEffective()
+	require.True(t, svc.refreshEffectiveBeforeRun(context.Background()))
+	snap, enabled := svc.snapshotEffective()
+	require.True(t, enabled)
 	if snap.ErrorLogRetentionDays != 7 {
 		t.Fatalf("after refresh, retention should be 7, got %d", snap.ErrorLogRetentionDays)
+	}
+}
+
+type cleanupHeartbeatRecorder struct {
+	OpsRepository
+	runs []*OpsUpsertJobHeartbeatInput
+}
+
+func (r *cleanupHeartbeatRecorder) UpsertJobHeartbeat(_ context.Context, input *OpsUpsertJobHeartbeatInput) error {
+	r.runs = append(r.runs, input)
+	return nil
+}
+
+func TestOpsCleanupScheduledRunChecksCurrentSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		stopped bool
+	}{
+		{"disabled by another instance", false, false},
+		{"queued before shutdown", true, true},
+		{"still enabled", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newRuntimeSettingRepoStub()
+			svc := makeOverlayService(repo, config.OpsCleanupConfig{Enabled: true})
+			svc.cfg.RunMode = config.RunModeSimple
+			svc.started = true
+			svc.computeEffectiveLocked(t.Context())
+			require.True(t, svc.effective.Enabled)
+
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			heartbeats := &cleanupHeartbeatRecorder{}
+			svc.db, svc.opsRepo = db, heartbeats
+			writeAdvancedSettings(t, repo, OpsDataRetentionSettings{
+				CleanupEnabled:             tc.enabled,
+				ErrorLogRetentionDays:      7,
+				MinuteMetricsRetentionDays: 7,
+				HourlyMetricsRetentionDays: 7,
+			})
+			if tc.stopped {
+				svc.Stop()
+			}
+			wantRun := tc.enabled && !tc.stopped
+			if wantRun {
+				for range 8 {
+					mock.ExpectExec("DELETE FROM ops_").WillReturnResult(sqlmock.NewResult(0, 0))
+				}
+			}
+			svc.runScheduled()
+			_, enabled := svc.snapshotEffective()
+			require.Equal(t, wantRun, enabled)
+			require.NoError(t, mock.ExpectationsWereMet())
+			if wantRun {
+				require.Len(t, heartbeats.runs, 1)
+				require.NotNil(t, heartbeats.runs[0].LastSuccessAt)
+			} else {
+				require.Empty(t, heartbeats.runs)
+			}
+		})
 	}
 }

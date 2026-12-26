@@ -266,19 +266,23 @@ func (s *OpsCleanupService) computeEffectiveLocked(ctx context.Context) {
 	}
 }
 
-// snapshotEffective 取一份 effective 副本（runCleanupOnce 等读路径使用）。
-func (s *OpsCleanupService) snapshotEffective() opsCleanupEffectiveConfig {
+// A reload or shutdown can occur while the callback waits for the leader lock.
+func (s *OpsCleanupService) snapshotEffective() (opsCleanupEffectiveConfig, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.effective
+	return s.effective, !s.stopped && s.effective.Enabled
 }
 
 // refreshEffectiveBeforeRun 在 cron 触发时刷新 effective，让 retention 改动当次即生效。
 // schedule 改动不影响当次（cron 调度由库管理，需要 Reload 才换 schedule）。
-func (s *OpsCleanupService) refreshEffectiveBeforeRun(ctx context.Context) {
+func (s *OpsCleanupService) refreshEffectiveBeforeRun(ctx context.Context) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped {
+		return false
+	}
 	s.computeEffectiveLocked(ctx)
+	return s.effective.Enabled
 }
 
 func (s *OpsCleanupService) runScheduled() {
@@ -289,8 +293,10 @@ func (s *OpsCleanupService) runScheduled() {
 	ctx, cancel := context.WithTimeout(context.Background(), opsCleanupRunTimeout)
 	defer cancel()
 
-	// 让 retention 改动当次生效（schedule/enabled 改动需要 Reload）。
-	s.refreshEffectiveBeforeRun(ctx)
+	// Another instance may have disabled cleanup without reloading this cron.
+	if !s.refreshEffectiveBeforeRun(ctx) {
+		return
+	}
 
 	release, ok := s.tryAcquireLeaderLock(ctx)
 	if !ok {
@@ -300,10 +306,14 @@ func (s *OpsCleanupService) runScheduled() {
 		defer release()
 	}
 
+	effective, enabled := s.snapshotEffective()
+	if !enabled {
+		return
+	}
 	startedAt := time.Now().UTC()
 	runAt := startedAt
 
-	counts, err := s.runCleanupOnce(ctx)
+	counts, err := s.runCleanupOnce(ctx, effective)
 	if err != nil {
 		s.recordHeartbeatError(runAt, time.Since(startedAt), err)
 		logger.LegacyPrintf("service.ops_cleanup", "[OpsCleanup] cleanup failed: %v", err)
@@ -316,13 +326,12 @@ func (s *OpsCleanupService) runScheduled() {
 	)
 }
 
-func (s *OpsCleanupService) runCleanupOnce(ctx context.Context) (opsCleanupDeletedCounts, error) {
+func (s *OpsCleanupService) runCleanupOnce(ctx context.Context, effective opsCleanupEffectiveConfig) (opsCleanupDeletedCounts, error) {
 	out := opsCleanupDeletedCounts{}
 	if s == nil || s.db == nil || s.cfg == nil {
 		return out, nil
 	}
 
-	effective := s.snapshotEffective()
 	now := time.Now().UTC()
 
 	targets := []opsCleanupTarget{
