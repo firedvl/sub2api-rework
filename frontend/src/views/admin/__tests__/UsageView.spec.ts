@@ -203,6 +203,7 @@ let usageRefreshRevision = 1
 
 const mountRouteFilteredUsageView = () => mount(UsageView, {
   global: { stubs: {
+    UsageRecordDrawer: true, OpsErrorLogTable: true, OpsErrorDetailModal: true,
     AppLayout: AppLayoutStub, UsageKpiStrip: true, UsageFilters: UsageFiltersStub,
     UsageRecordsTable: true, UsageExportProgress: true, UsageCleanupDialog: true,
     UserBalanceHistoryModal: true, Pagination: true, Select: true,
@@ -536,6 +537,105 @@ describe('admin UsageView refresh integration', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('clears the previous user on a failed drill-down and recovers on refresh', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.pagination.total).toBe(1)
+    expect(vm.usageStats.total_requests).toBe(100)
+    vm.openRecord(vm.usageLogs[0])
+    for (const read of [list, getStats, getModelStats, getSnapshotV2]) {
+      read.mockRejectedValueOnce(new Error('offline'))
+    }
+    vm.handleRankingSelectUser(5, 'user@example.test')
+    expect(vm.usageLogs).toEqual([])
+    expect(vm.pagination.total).toBe(0)
+    expect(vm.recordDrawerOpen).toBe(false)
+    expect(vm.usageStats).toBeNull()
+    expect(vm.requestedModelStats).toEqual([])
+    expect(vm.trendData).toEqual([])
+    expect(vm.groupStats).toEqual([])
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('admin.usage.failedToLoad')
+
+    usageRefreshRevision = 2
+    await wrapper.get('[data-testid="usage-refresh"]').trigger('click')
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ user_id: 5 }), expect.anything())
+    expect(vm.usageLogs[0].model).toBe('log-2')
+    expect(vm.usageStats.total_requests).toBe(200)
+    expect(vm.trendData[0].input_tokens).toBe(2)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps successful results when the date range changes and one panel fails', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    usageRefreshRevision = 2
+    getSnapshotV2.mockRejectedValueOnce(new Error('offline'))
+    vm.onDateRangeChange({ startDate: '2025-01-01', endDate: '2025-01-10', preset: null })
+    await flushPromises()
+    expect(vm.usageLogs[0].model).toBe('log-2')
+    expect(vm.usageStats.total_requests).toBe(200)
+    expect(vm.groupStats).toEqual([])
+    expect(vm.trendData).toEqual([])
+    expect(wrapper.get('[role="alert"]').text()).toContain('admin.dashboard.failedToLoad')
+    wrapper.unmount()
+  })
+
+  it('ignores superseded requests including an error list that finishes while hidden', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    let finish!: (value: unknown) => void
+    let fail!: (error: Error) => void
+    listErrorLogs.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    vm.switchTab('errors')
+    vm.switchTab('usage')
+    const stale = new Promise((_, reject) => { fail = reject })
+    for (const read of [list, getStats, getModelStats, getSnapshotV2]) read.mockReturnValueOnce(stale)
+    vm.refreshData()
+    expect(vm.usageStats.total_requests).toBe(100)
+    expect(vm.usageLogs[0].model).toBe('log-1')
+    usageRefreshRevision = 2
+    vm.handleRankingSelectUser(5, 'user@example.test')
+    await flushPromises()
+    fail(new Error('stale'))
+    finish({ items: [{ id: 1 }], total: 1 })
+    await flushPromises()
+    expect(vm.errRows).toEqual([])
+    expect(vm.errTotal).toBe(0)
+    expect(vm.usageStats.total_requests).toBe(200)
+    expect(vm.usageLogs[0].model).toBe('log-2')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not show the previous page after a paging or sort failure', async () => {
+    list.mockResolvedValue({ items: [{ id: 1 }], total: 400 })
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    for (const change of [() => vm.handlePageChange(2), () => vm.handleSort('model', 'asc')]) {
+      list.mockRejectedValueOnce(new Error('offline'))
+      change()
+      await flushPromises()
+      expect(vm.usageLogs).toEqual([])
+      expect(vm.pagination.total).toBe(400)
+      expect(vm.usageStats.total_requests).toBe(100)
+      vm.refreshData()
+      await flushPromises()
+      expect(vm.usageLogs).toHaveLength(1)
+    }
+    wrapper.unmount()
   })
 
   it('replaces every mounted Usage surface and bypasses cached stats', async () => {

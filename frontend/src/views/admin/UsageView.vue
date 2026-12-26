@@ -1,6 +1,9 @@
 <template>
   <AppLayout>
     <div class="ui-page ui-stagger">
+      <p v-if="loadFailure" role="alert" class="text-sm text-red-600 dark:text-red-400">
+        {{ loadFailure }}
+      </p>
       <UsageKpiStrip :stats="usageStats" :trend="trendData" />
 
       <section class="ui-card usage-records-card">
@@ -316,6 +319,13 @@ let abortController: AbortController | null = null; let exportAbortController: A
 let chartReqSeq = 0
 let statsReqSeq = 0
 let modelStatsReqSeq = 0
+let errorReqSeq = 0
+const failed = reactive({ logs: false, stats: false, models: false, chart: false })
+const loadFailure = computed(() => {
+  if (failed.logs) return t('admin.usage.failedToLoad')
+  if (failed.stats || failed.models || failed.chart) return t('admin.dashboard.failedToLoad')
+  return ''
+})
 const exportProgress = reactive({ show: false, progress: 0, current: 0, total: 0, estimatedTime: '' })
 const cleanupDialogVisible = ref(false)
 // Balance history modal state
@@ -361,6 +371,7 @@ const granularityOptions = computed(() => [{ value: 'day' as const, label: t('ad
 const setGranularity = (value: 'day' | 'hour') => {
   if (granularity.value === value) return
   granularity.value = value
+  trendData.value = []
   loadChartData()
 }
 
@@ -491,8 +502,15 @@ const loadLogs = async () => {
       buildUsageListParams(pagination.page, pagination.page_size, false),
       { signal: c.signal }
     )
-    if(!c.signal.aborted) { usageLogs.value = res.items; pagination.total = res.total }
-  } catch (error: any) { if(error?.name !== 'AbortError') console.error('Failed to load usage logs:', error) } finally { if(abortController === c) loading.value = false }
+    if (c.signal.aborted) return
+    usageLogs.value = res.items
+    pagination.total = res.total
+    failed.logs = false
+  } catch (error) {
+    if (!c.signal.aborted && !(error instanceof Error && error.name === 'AbortError')) failed.logs = true
+  } finally {
+    if (abortController === c) loading.value = false
+  }
 }
 const loadStats = async (force = false) => {
   const seq = ++statsReqSeq
@@ -506,16 +524,13 @@ const loadStats = async (force = false) => {
       ...(force ? { nocache: 1 } : {}),
     })
     if (seq !== statsReqSeq) return
+    failed.stats = false
     usageStats.value = s
     inboundEndpointStats.value = s.endpoints || []
     upstreamEndpointStats.value = s.upstream_endpoints || []
     endpointPathStats.value = s.endpoint_paths || []
-  } catch (error) {
-    if (seq !== statsReqSeq) return
-    console.error('Failed to load usage stats:', error)
-    inboundEndpointStats.value = []
-    upstreamEndpointStats.value = []
-    endpointPathStats.value = []
+  } catch {
+    if (seq === statsReqSeq) failed.stats = true
   } finally {
     if (seq === statsReqSeq) endpointStatsLoading.value = false
   }
@@ -530,6 +545,9 @@ const invalidateModelStatsCache = () => {
 
 const loadModelStats = async (source: ModelDistributionSource, force = false) => {
   if (!force && loadedModelSources[source]) {
+    modelStatsReqSeq++
+    modelStatsLoading.value = false
+    failed.models = false
     return
   }
 
@@ -566,16 +584,10 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
       mappingModelStats.value = models
     }
     loadedModelSources[source] = true
-  } catch (error) {
+    failed.models = false
+  } catch {
     if (seq !== modelStatsReqSeq) return
-    console.error('Failed to load model stats:', error)
-    if (source === 'requested') {
-      requestedModelStats.value = []
-    } else if (source === 'upstream') {
-      upstreamModelStats.value = []
-    } else {
-      mappingModelStats.value = []
-    }
+    failed.models = true
     loadedModelSources[source] = false
   } finally {
     if (seq === modelStatsReqSeq) modelStatsLoading.value = false
@@ -609,9 +621,14 @@ const loadChartData = async () => {
       include_users_trend: false
     })
     if (seq !== chartReqSeq) return
+    failed.chart = false
     trendData.value = snapshot.trend || []
     groupStats.value = snapshot.groups || []
-  } catch (error) { console.error('Failed to load chart data:', error) } finally { if (seq === chartReqSeq) chartsLoading.value = false }
+  } catch {
+    if (seq === chartReqSeq) failed.chart = true
+  } finally {
+    if (seq === chartReqSeq) chartsLoading.value = false
+  }
 }
 const applyFilters = () => {
   pagination.page = 1
@@ -912,6 +929,7 @@ const toRFC3339 = (d: string | undefined, endOfDay = false): string | undefined 
   d ? new Date(d + (endOfDay ? 'T23:59:59.999' : 'T00:00:00')).toISOString() : undefined
 
 const loadAdminErrors = async () => {
+  const seq = ++errorReqSeq
   errLoading.value = true
   try {
     const resp = await listErrorLogs({
@@ -931,15 +949,52 @@ const loadAdminErrors = async () => {
       sort_by: errSortBy.value,
       sort_order: errSortOrder.value,
     })
+    if (seq !== errorReqSeq) return
     errRows.value = resp.items
     errTotal.value = resp.total
-  } catch (error) {
-    console.error('Failed to load admin errors:', error)
-    appStore.showError(t('usage.errors.failedToLoad'))
+  } catch {
+    if (seq === errorReqSeq) appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
-    errLoading.value = false
+    if (seq === errorReqSeq) errLoading.value = false
   }
 }
+
+watch([() => pagination.page, () => pagination.page_size, sortState], () => {
+  usageLogs.value = []
+  selectedRecord.value = null
+  recordDrawerOpen.value = false
+}, { flush: 'sync' })
+watch([errPage, errPageSize, errSortBy, errSortOrder], () => {
+  errRows.value = []
+}, { flush: 'sync' })
+
+// The user picker changes its value before awaiting the API-key list. Invalidate
+// old requests immediately, even when the next load has not started yet.
+watch(() => JSON.stringify(filters.value, Object.keys(filters.value).sort()), () => {
+  abortController?.abort()
+  statsReqSeq++
+  chartReqSeq++
+  modelStatsReqSeq++
+  errorReqSeq++
+  usageLogs.value = []
+  pagination.total = 0
+  selectedRecord.value = null
+  recordDrawerOpen.value = false
+  usageStats.value = null
+  inboundEndpointStats.value = []
+  upstreamEndpointStats.value = []
+  endpointPathStats.value = []
+  invalidateModelStatsCache()
+  requestedModelStats.value = []
+  upstreamModelStats.value = []
+  mappingModelStats.value = []
+  trendData.value = []
+  groupStats.value = []
+  errRows.value = []
+  errTotal.value = 0
+  errLoading.value = false
+  failed.logs = failed.stats = failed.models = failed.chart = false
+}, { flush: 'sync' })
 
 const onErrSort = (sortBy: string, sortOrder: 'asc' | 'desc') => {
   errSortBy.value = sortBy
@@ -970,20 +1025,28 @@ const handleColumnClickOutside = (event: MouseEvent) => {
   }
 }
 
+let initialChartTimer: number
 onMounted(() => {
   applyRouteQueryFilters()
   void loadRouteUserFilterLabel()
   loadLogs()
   loadStats()
   loadModelStats(modelDistributionSource.value, true)
-  window.setTimeout(() => {
-    void loadChartData()
+  const initialChartSeq = chartReqSeq
+  initialChartTimer = window.setTimeout(() => {
+    if (chartReqSeq === initialChartSeq) void loadChartData()
   }, 120)
   loadSavedColumns()
   loadSavedErrColumns()
   document.addEventListener('click', handleColumnClickOutside)
 })
-onUnmounted(() => { abortController?.abort(); exportAbortController?.abort(); document.removeEventListener('click', handleColumnClickOutside) })
+onUnmounted(() => {
+  window.clearTimeout(initialChartTimer)
+  abortController?.abort()
+  exportAbortController?.abort()
+  errorReqSeq++
+  document.removeEventListener('click', handleColumnClickOutside)
+})
 
 watch(modelDistributionSource, (source) => {
   void loadModelStats(source)
