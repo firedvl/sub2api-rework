@@ -186,6 +186,26 @@ func (s *ProxyRepoSuite) TestExistsByHostPortAuth_NoAuth() {
 
 // --- CountAccountsByProxyID ---
 
+func (s *ProxyRepoSuite) TestUpdate_ReachesTheSchedulerForEveryAccount() {
+	proxy := s.mustCreateProxy(&service.Proxy{Name: "p1", Protocol: "http", Host: "old.example", Port: 8080, Status: service.StatusActive})
+	s.mustInsertAccount("a1", &proxy.ID)
+	s.mustInsertAccount("a2", &proxy.ID)
+	s.mustInsertAccount("a3", nil)
+	_, err := s.tx.ExecContext(s.ctx, "TRUNCATE scheduler_outbox")
+	s.Require().NoError(err)
+
+	proxy.Password = "corrected"
+	s.Require().NoError(s.repo.Update(s.ctx, proxy))
+
+	var accounts int
+	rows, err := s.tx.QueryContext(s.ctx, "SELECT jsonb_array_length(payload -> 'account_ids') FROM scheduler_outbox WHERE event_type = $1", service.SchedulerOutboxEventAccountBulkChanged)
+	s.Require().NoError(err)
+	defer func() { _ = rows.Close() }()
+	s.Require().True(rows.Next())
+	s.Require().NoError(rows.Scan(&accounts))
+	s.Require().Equal(2, accounts)
+}
+
 func (s *ProxyRepoSuite) TestCountAccountsByProxyID() {
 	proxy := s.mustCreateProxy(&service.Proxy{Name: "p-count", Protocol: "http", Host: "127.0.0.1", Port: 8080, Status: service.StatusActive})
 	s.mustInsertAccount("a1", &proxy.ID)

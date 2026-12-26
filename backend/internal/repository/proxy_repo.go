@@ -221,8 +221,11 @@ func lockProxyProbeIdentity(ctx context.Context, client *dbent.Client, proxyID i
 	return identity, rows.Err()
 }
 
+// invalidateProxyProbeSnapshots drops what was measured through the old proxy. It returns every
+// account that uses the proxy, because the scheduler's copies hold its address and password.
 func invalidateProxyProbeSnapshots(ctx context.Context, exec sqlExecutor, proxyID int64) ([]int64, error) {
 	rows, err := exec.QueryContext(ctx, `
+		WITH invalidated AS (
 		UPDATE accounts
 		SET extra = COALESCE(extra, '{}'::jsonb)
 				- 'upstream_billing_probe'
@@ -244,6 +247,8 @@ func invalidateProxyProbeSnapshots(ctx context.Context, exec sqlExecutor, proxyI
 			)
 			AND deleted_at IS NULL
 		RETURNING id
+		)
+		SELECT id FROM accounts WHERE proxy_id = $1 AND deleted_at IS NULL
 	`, proxyID)
 	if err != nil {
 		return nil, err

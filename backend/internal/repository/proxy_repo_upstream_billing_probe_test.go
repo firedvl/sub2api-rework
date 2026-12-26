@@ -147,3 +147,19 @@ func TestEnqueueProxyAccountChangesChunksLargePayloads(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// The scheduler keeps a copy of every account with the address and the password of its proxy.
+func TestProxyUpdateTellsTheSchedulerAboutEveryAccountThatUsesIt(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectQuery(`RETURNING id\s+\)\s+SELECT id FROM accounts WHERE proxy_id = \$1 AND deleted_at IS NULL\s*$`).
+		WithArgs(int64(9)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(17)).AddRow(int64(18)))
+
+	accountIDs, err := invalidateProxyProbeSnapshots(context.Background(), db, 9)
+
+	require.NoError(t, err)
+	require.Equal(t, []int64{17, 18}, accountIDs)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
