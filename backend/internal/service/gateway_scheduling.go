@@ -1584,6 +1584,24 @@ func (s *GatewayService) isAccountBlockedBySchedulingThreshold(ctx context.Conte
 	return s.rateLimitService.ApplyAccountSchedulingThreshold(ctx, account)
 }
 
+// lacksRequiredPrivacy reports whether the group asks for privacy and the account does not have
+// it. Such an account is switched off. The candidates are the scheduler's short copies, which do
+// not say whether privacy is set, so the stored account decides.
+func (s *GatewayService) lacksRequiredPrivacy(ctx context.Context, group *Group, account *Account) bool {
+	if group == nil || !group.RequirePrivacySet || account.IsPrivacySet() {
+		return false
+	}
+	stored, err := s.accountRepo.GetByID(ctx, account.ID)
+	if err != nil {
+		return true
+	}
+	if stored.IsPrivacySet() {
+		return false
+	}
+	_ = s.accountRepo.SetError(ctx, account.ID, fmt.Sprintf("Privacy not set, required by group [%s]", group.Name))
+	return true
+}
+
 func (s *GatewayService) hydrateSelectedAccount(ctx context.Context, account *Account) (*Account, error) {
 	if account == nil || s.schedulerSnapshot == nil {
 		if !allowsAnthropicAPIAccount(ctx, account) {
@@ -2009,9 +2027,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 				continue
 			}
 			// require_privacy_set: 跳过 privacy 未设置的账号并标记异常
-			if schedGroup != nil && schedGroup.RequirePrivacySet && !acc.IsPrivacySet() {
-				_ = s.accountRepo.SetError(ctx, acc.ID,
-					fmt.Sprintf("Privacy not set, required by group [%s]", schedGroup.Name))
+			if s.lacksRequiredPrivacy(ctx, schedGroup, acc) {
 				continue
 			}
 			if requestedModel != "" && !s.isModelSupportedByAccountWithContext(ctx, acc, requestedModel) {
@@ -2123,9 +2139,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 			continue
 		}
 		// require_privacy_set: 跳过 privacy 未设置的账号并标记异常
-		if schedGroup != nil && schedGroup.RequirePrivacySet && !acc.IsPrivacySet() {
-			_ = s.accountRepo.SetError(ctx, acc.ID,
-				fmt.Sprintf("Privacy not set, required by group [%s]", schedGroup.Name))
+		if s.lacksRequiredPrivacy(ctx, schedGroup, acc) {
 			continue
 		}
 		if requestedModel != "" && !s.isModelSupportedByAccountWithContext(ctx, acc, requestedModel) {
@@ -2271,9 +2285,7 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 				continue
 			}
 			// require_privacy_set: 跳过 privacy 未设置的账号并标记异常
-			if schedGroup != nil && schedGroup.RequirePrivacySet && !acc.IsPrivacySet() {
-				_ = s.accountRepo.SetError(ctx, acc.ID,
-					fmt.Sprintf("Privacy not set, required by group [%s]", schedGroup.Name))
+			if s.lacksRequiredPrivacy(ctx, schedGroup, acc) {
 				continue
 			}
 			// 过滤：原生平台直接通过，antigravity 需要启用混合调度
@@ -2386,9 +2398,7 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 			continue
 		}
 		// require_privacy_set: 跳过 privacy 未设置的账号并标记异常
-		if schedGroup != nil && schedGroup.RequirePrivacySet && !acc.IsPrivacySet() {
-			_ = s.accountRepo.SetError(ctx, acc.ID,
-				fmt.Sprintf("Privacy not set, required by group [%s]", schedGroup.Name))
+		if s.lacksRequiredPrivacy(ctx, schedGroup, acc) {
 			continue
 		}
 		// 过滤：原生平台直接通过，antigravity 需要启用混合调度
