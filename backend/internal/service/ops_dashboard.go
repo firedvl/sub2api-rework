@@ -28,7 +28,7 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 	}
 
 	// Resolve query mode (requested via query param, or DB default).
-	filter.QueryMode = s.resolveOpsQueryMode(ctx, filter.QueryMode)
+	filter.QueryMode = s.ResolveOpsQueryMode(ctx, filter.QueryMode)
 
 	overview, err := s.opsRepo.GetDashboardOverview(ctx, filter)
 	if err != nil && shouldFallbackOpsPreagg(filter, err) {
@@ -70,7 +70,8 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 	return overview, nil
 }
 
-func (s *OpsService) resolveOpsQueryMode(ctx context.Context, requested OpsQueryMode) OpsQueryMode {
+// ResolveOpsQueryMode selects a single effective mode for a query or a group of related queries.
+func (s *OpsService) ResolveOpsQueryMode(ctx context.Context, requested OpsQueryMode) OpsQueryMode {
 	if requested.IsValid() {
 		// Allow "auto" to be disabled via config until preagg is proven stable in production.
 		// Forced `preagg` via query param still works.

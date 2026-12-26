@@ -165,6 +165,8 @@ func (h *OpsHandler) getOpsSnapshot(ctx context.Context, key string, filter *ser
 }
 
 func (h *OpsHandler) buildOpsSnapshot(ctx context.Context, filter *service.OpsDashboardFilter, bucketSeconds int) (*opsDashboardSnapshotV2Response, error) {
+	// Resolve a missing default once so all three queries use the same setting.
+	filter.QueryMode = h.opsService.ResolveOpsQueryMode(ctx, filter.QueryMode)
 	var (
 		overview *service.OpsDashboardOverview
 		trend    *service.OpsThroughputTrendResponse

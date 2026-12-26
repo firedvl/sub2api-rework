@@ -43,6 +43,7 @@ func TestSnapshotCacheMovingTimeRange(t *testing.T) {
 type opsSnapshotRepo struct {
 	service.OpsRepository
 	reads         atomic.Int32
+	modes         chan service.OpsQueryMode
 	release       chan struct{}
 	fail          bool
 	waitForCancel bool
@@ -50,6 +51,9 @@ type opsSnapshotRepo struct {
 
 func (r *opsSnapshotRepo) read(ctx context.Context, f *service.OpsDashboardFilter) error {
 	r.reads.Add(1)
+	if r.modes != nil {
+		r.modes <- f.QueryMode
+	}
 	if f.Platform == "other" {
 		return nil
 	}
@@ -152,6 +156,50 @@ func TestOpsSnapshotRollingWindowReusesOnlyImplicitSeconds(t *testing.T) {
 		require.Equal(t, "miss", query("start_time=1999-12-31T23:00:00.2Z"))
 		require.Equal(t, int32(15), repo.reads.Load())
 	})
+}
+
+type opsSnapshotSettings struct {
+	*testSettingRepo
+	reads atomic.Int32
+}
+
+func (s *opsSnapshotSettings) GetValue(ctx context.Context, key string) (string, error) {
+	if key == service.SettingKeyOpsQueryModeDefault {
+		s.reads.Add(1)
+	}
+	return s.testSettingRepo.GetValue(ctx, key)
+}
+
+func TestOpsSnapshotResolveModeOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored, query string
+		mode                service.OpsQueryMode
+		reads               int32
+	}{
+		{"configured", "raw", "", service.OpsQueryModeRaw, 1},
+		{"missing", "", "", service.OpsQueryModeAuto, 1},
+		{"explicit", "raw", "&mode=preagg", service.OpsQueryModePreagg, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, _ := newOpsSnapshotTest(t)
+			close(repo.release)
+			repo.modes = make(chan service.OpsQueryMode, 3)
+			settings := &opsSnapshotSettings{testSettingRepo: newTestSettingRepo()}
+			if tc.stored != "" {
+				settings.values[service.SettingKeyOpsQueryModeDefault] = tc.stored
+			}
+			h := NewOpsHandler(service.NewOpsService(repo, settings, nil, nil, nil, nil, nil, nil, nil, nil, nil))
+			settings.reads.Store(0)
+			w := requestOpsSnapshot(t.Context(), h, tc.query, "")
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Len(t, repo.modes, 3)
+			for range 3 {
+				require.Equal(t, tc.mode, <-repo.modes)
+			}
+			require.Equal(t, "hit", requestOpsSnapshot(t.Context(), h, tc.query, "").Header().Get("X-Snapshot-Cache"))
+			require.Equal(t, tc.reads, settings.reads.Load())
+		})
+	}
 }
 
 func TestOpsSnapshotConcurrent(t *testing.T) {
