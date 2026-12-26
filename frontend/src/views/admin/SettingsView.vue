@@ -12,7 +12,7 @@
       <form
         v-else
         ref="settingsFormRef"
-        @submit.prevent="saveSettings"
+        @submit.prevent="savePage"
         class="operator-settings-form settings-layout"
         :class="{ 'settings-form-dirty': settingsDirty }"
         novalidate
@@ -8844,7 +8844,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from "vue";
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick, type Ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { onBeforeRouteLeave } from "vue-router";
 import { adminAPI } from "@/api";
@@ -11307,12 +11307,45 @@ function canonicalSettingsJSON(): string {
   });
 }
 
+// Cards with a save button and an endpoint of their own, by their data-own-save name.
+// They count as unsaved changes too, and the page's save button includes them.
+const cards: Record<string, { form: object; loading: Ref<boolean>; save: () => Promise<void> }> = {
+  "overload-cooldown": { form: overloadCooldownForm, loading: overloadCooldownLoading, save: saveOverloadCooldownSettings },
+  "rate-limit-429": { form: rateLimit429CooldownForm, loading: rateLimit429CooldownLoading, save: saveRateLimit429CooldownSettings },
+  "stream-timeout": { form: streamTimeoutForm, loading: streamTimeoutLoading, save: saveStreamTimeoutSettings },
+  rectifier: { form: rectifierForm, loading: rectifierLoading, save: saveRectifierSettings },
+  "beta-policy": { form: betaPolicyForm, loading: betaPolicyLoading, save: saveBetaPolicySettings },
+  "upstream-billing-probe": { form: upstreamBillingProbeForm, loading: upstreamBillingProbeLoading, save: saveUpstreamBillingProbeSettings },
+  "ollama-cloud-usage": { form: ollamaCloudUsageForm, loading: ollamaCloudUsageLoading, save: saveOllamaCloudUsageSettings },
+  "opencode-go-usage": { form: opencodeGoUsageForm, loading: opencodeGoUsageLoading, save: saveOpenCodeGoUsageSettings },
+  "panel-rate-limit": { form: panelRateLimitForm, loading: panelRateLimitLoading, save: savePanelRateLimitSettings },
+};
+const savedCards = reactive<Record<string, string>>({});
+
+function markCardSaved(name: string): void {
+  savedCards[name] = JSON.stringify(cards[name].form);
+}
+
+for (const [name, card] of Object.entries(cards)) {
+  watch(card.loading, (loading) => {
+    if (!loading) markCardSaved(name);
+  });
+}
+const changedCards = computed(() =>
+  Object.keys(savedCards).filter(
+    (name) => savedCards[name] !== JSON.stringify(cards[name].form),
+  ),
+);
+
 const settingsBaseline = ref<SettingsBaseline | null>(null);
 const settingsCanonical = computed(() => canonicalSettingsJSON());
-const settingsDirty = computed(
+const formDirty = computed(
   () =>
     settingsBaseline.value !== null &&
     settingsCanonical.value !== settingsBaseline.value.canonical,
+);
+const settingsDirty = computed(
+  () => formDirty.value || changedCards.value.length > 0,
 );
 
 const saveSucceeded = ref(false);
@@ -11321,7 +11354,7 @@ let saveSucceededTimer: number | undefined;
 // Sections edited since the last baseline. Edits always happen in the visible
 // section, so the active tab at change time is the one that owns the edit.
 const dirtyTabs = ref<SettingsTab[]>([]);
-watch(settingsCanonical, () => {
+watch([settingsCanonical, changedCards], () => {
   if (!settingsDirty.value) return;
   if (!dirtyTabs.value.includes(activeTab.value)) {
     dirtyTabs.value = [...dirtyTabs.value, activeTab.value];
@@ -11365,6 +11398,9 @@ function captureSettingsBaseline(): void {
 }
 
 function discardSettingsChanges(): void {
+  for (const name of changedCards.value) {
+    Object.assign(cards[name].form, JSON.parse(savedCards[name]));
+  }
   const baseline = settingsBaseline.value;
   if (!baseline) return;
 
@@ -11691,7 +11727,7 @@ function isFieldValid(field: HTMLInputElement): boolean {
 
 // The form is novalidate because a browser cannot point at a field in a section that is
 // not open. This opens the section of the first wrong field, then lets the browser explain it.
-// Without a card name it checks the fields that the page's own save button sends.
+// Without the name of a card it checks everything outside of the cards.
 function revealInvalidField(card?: string): boolean {
   const fields = settingsFormRef.value?.querySelectorAll<HTMLInputElement>(
     'input[type="url"], input[type="number"]',
@@ -11716,6 +11752,18 @@ function revealInvalidField(card?: string): boolean {
 // An emptied number field holds "", and the server then refuses all settings at once.
 function numberOr(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+async function savePage() {
+  if (changedCards.value.some(revealInvalidField)) return;
+  if (formDirty.value || !changedCards.value.length) {
+    await saveSettings();
+    // Still changed means it was not saved, and the page says why.
+    if (formDirty.value) return;
+  }
+  saving.value = true;
+  for (const name of changedCards.value) await cards[name].save();
+  saving.value = false;
 }
 
 async function saveSettings() {
@@ -12501,6 +12549,7 @@ async function saveUpstreamBillingProbeSettings() {
       ...upstreamBillingProbeForm,
     });
     Object.assign(upstreamBillingProbeForm, updated);
+    markCardSaved("upstream-billing-probe");
     appStore.showSuccess(t("admin.settings.upstreamBillingProbe.saved"));
   } catch (error: unknown) {
     appStore.showError(
@@ -12536,6 +12585,7 @@ async function saveOllamaCloudUsageSettings() {
       ...ollamaCloudUsageForm,
     });
     Object.assign(ollamaCloudUsageForm, updated);
+    markCardSaved("ollama-cloud-usage");
     appStore.showSuccess(t("admin.settings.ollamaCloudUsage.saved"));
   } catch (error: unknown) {
     appStore.showError(
@@ -12568,6 +12618,7 @@ async function saveOpenCodeGoUsageSettings() {
       ...opencodeGoUsageForm,
     });
     Object.assign(opencodeGoUsageForm, updated);
+    markCardSaved("opencode-go-usage");
     appStore.showSuccess(t("admin.settings.opencodeGoUsage.saved"));
   } catch (error: unknown) {
     appStore.showError(
@@ -12600,6 +12651,7 @@ async function saveOverloadCooldownSettings() {
       cooldown_minutes: overloadCooldownForm.cooldown_minutes,
     });
     Object.assign(overloadCooldownForm, updated);
+    markCardSaved("overload-cooldown");
     appStore.showSuccess(t("admin.settings.overloadCooldown.saved"));
   } catch (error: unknown) {
     appStore.showError(
@@ -12638,6 +12690,7 @@ async function savePanelRateLimitSettings() {
       public_ip_rpm: panelRateLimitForm.public_ip_rpm,
     });
     Object.assign(panelRateLimitForm, updated);
+    markCardSaved("panel-rate-limit");
     appStore.showSuccess(t("admin.settings.panelRateLimit.saved"));
   } catch (error: unknown) {
     appStore.showError(
@@ -12673,6 +12726,7 @@ async function saveRateLimit429CooldownSettings() {
       cooldown_seconds: rateLimit429CooldownForm.cooldown_seconds,
     });
     Object.assign(rateLimit429CooldownForm, updated);
+    markCardSaved("rate-limit-429");
     appStore.showSuccess(t("admin.settings.rateLimit429Cooldown.saved"));
   } catch (error: unknown) {
     appStore.showError(
@@ -12711,6 +12765,7 @@ async function saveStreamTimeoutSettings() {
       threshold_window_minutes: streamTimeoutForm.threshold_window_minutes,
     });
     Object.assign(streamTimeoutForm, updated);
+    markCardSaved("stream-timeout");
     appStore.showSuccess(t("admin.settings.streamTimeout.saved"));
   } catch (error: unknown) {
     appStore.showError(
@@ -12757,6 +12812,7 @@ async function saveRectifierSettings() {
     if (!Array.isArray(rectifierForm.apikey_signature_patterns)) {
       rectifierForm.apikey_signature_patterns = [];
     }
+    markCardSaved("rectifier");
     appStore.showSuccess(t("admin.settings.rectifier.saved"));
   } catch (error: unknown) {
     appStore.showError(
@@ -12956,6 +13012,7 @@ async function saveBetaPolicySettings() {
       rules: cleanedRules,
     });
     betaPolicyForm.rules = updated.rules;
+    markCardSaved("beta-policy");
     appStore.showSuccess(t("admin.settings.betaPolicy.saved"));
   } catch (error: unknown) {
     appStore.showError(

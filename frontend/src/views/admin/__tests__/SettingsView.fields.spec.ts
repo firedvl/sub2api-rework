@@ -102,6 +102,10 @@ function field(wrapper: VueWrapper, label: string) {
   return new DOMWrapper(around!.querySelector("input")!);
 }
 
+function cardOf(node: DOMWrapper<Element>) {
+  return new DOMWrapper(node.element.closest(".card")!);
+}
+
 function openTabName(wrapper: VueWrapper) {
   return wrapper.get('[role="tab"][aria-selected="true"]').attributes("id");
 }
@@ -246,21 +250,18 @@ describe("SettingsView: a number that cannot be saved", () => {
     expect(lastPayload().default_balance).toBe(0.125);
   });
 
-  it("a card with its own save button checks its own numbers and nothing else", async () => {
+  it("a card with its own save button sends no wrong number either", async () => {
     const wrapper = await mountSettings();
     const minutes = field(wrapper, "Cooldown Duration (minutes)");
     await minutes.setValue("");
-    await save(wrapper);
-    expect(settingsAPI.updateSettings).toHaveBeenCalledOnce();
-
-    const card = new DOMWrapper(minutes.element.closest(".card")!);
-    await card.get("button.btn-primary").trigger("click");
+    await cardOf(minutes).get("button.btn-primary").trigger("click");
     await flushPromises();
     expect(settingsAPI.updateOverloadCooldownSettings).not.toHaveBeenCalled();
 
+    // A mistake elsewhere on the page is not the card's business.
     await minutes.setValue("15");
     await field(wrapper, "Default User RPM Limit").setValue("-5");
-    await card.get("button.btn-primary").trigger("click");
+    await cardOf(minutes).get("button.btn-primary").trigger("click");
     await flushPromises();
     expect(settingsAPI.updateOverloadCooldownSettings).toHaveBeenCalledWith({
       enabled: true,
@@ -371,5 +372,78 @@ describe("SettingsView: unsaved changes", () => {
     expect(unload()).toBe(true);
     await router.push("/login");
     expect(unload()).toBe(false);
+  });
+});
+
+describe("SettingsView: cards with their own save button", () => {
+  const unsaved = (wrapper: VueWrapper) =>
+    wrapper.get("form").classes().includes("settings-form-dirty");
+  const minutesOf = (wrapper: VueWrapper) => field(wrapper, "Cooldown Duration (minutes)");
+  const saveCard = settingsAPI.updateOverloadCooldownSettings;
+
+  it("count as unsaved changes until they are saved, by either button", async () => {
+    const wrapper = await mountSettings();
+    expect(unsaved(wrapper)).toBe(false);
+
+    await openTab(wrapper, "gateway");
+    await minutesOf(wrapper).setValue("15");
+    expect(unsaved(wrapper)).toBe(true);
+    expect(wrapper.find('#settings-tab-gateway [data-testid="settings-tab-dirty"]').exists()).toBe(true);
+
+    await save(wrapper);
+    expect(saveCard).toHaveBeenCalledOnce();
+    expect(saveCard).toHaveBeenLastCalledWith({ enabled: true, cooldown_minutes: 15 });
+    expect(settingsAPI.updateSettings).not.toHaveBeenCalled();
+    expect(unsaved(wrapper)).toBe(false);
+
+    await minutesOf(wrapper).setValue("20");
+    await cardOf(minutesOf(wrapper)).get("button.btn-primary").trigger("click");
+    await flushPromises();
+    expect(saveCard).toHaveBeenLastCalledWith({ enabled: true, cooldown_minutes: 20 });
+    expect(unsaved(wrapper)).toBe(false);
+  });
+
+  it("are saved together with the rest of the page", async () => {
+    const wrapper = await mountSettings();
+    await minutesOf(wrapper).setValue("15");
+    await wrapper.get('[data-testid="settings-site-name"]').setValue("My gateway");
+    await save(wrapper);
+    expect(lastPayload().site_name).toBe("My gateway");
+    expect(saveCard).toHaveBeenCalledOnce();
+    expect(unsaved(wrapper)).toBe(false);
+  });
+
+  it("are not saved when the rest of the page is refused, and stay marked when they fail", async () => {
+    const wrapper = await mountSettings();
+    await minutesOf(wrapper).setValue("15");
+    await field(wrapper, "Default User RPM Limit").setValue("-5");
+    await save(wrapper);
+    expect(settingsAPI.updateSettings).not.toHaveBeenCalled();
+    expect(saveCard).not.toHaveBeenCalled();
+
+    await field(wrapper, "Default User RPM Limit").setValue("5");
+    saveCard.mockRejectedValueOnce({ message: "no" });
+    await save(wrapper);
+    expect(settingsAPI.updateSettings).toHaveBeenCalledOnce();
+    expect(showError).toHaveBeenLastCalledWith("no");
+    expect(unsaved(wrapper)).toBe(true);
+  });
+
+  it("stop the whole save while one of their numbers is wrong", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-site-name"]').setValue("My gateway");
+    await minutesOf(wrapper).setValue("500");
+    await save(wrapper);
+    expect(settingsAPI.updateSettings).not.toHaveBeenCalled();
+    expect(openTabName(wrapper)).toBe("settings-tab-gateway");
+  });
+
+  it("go back to the saved values with Discard", async () => {
+    const wrapper = await mountSettings();
+    await minutesOf(wrapper).setValue("15");
+    await wrapper.get('[data-testid="settings-discard-button"]').trigger("click");
+    await flushPromises();
+    expect(minutesOf(wrapper).element.value).toBe("10");
+    expect(unsaved(wrapper)).toBe(false);
   });
 });
