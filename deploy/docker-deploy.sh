@@ -67,9 +67,9 @@ main() {
     # Never create new secrets for an existing deployment. The database keeps its old password, and
     # two-factor secrets cannot be read without the old key. find prints nothing for a directory it
     # cannot read, such as one owned by the postgres user, so that counts as in use too.
-    if [ -e ".env" ] || { [ -e "postgres_data" ] && [ -z "$(find postgres_data -maxdepth 0 -empty 2>/dev/null)" ]; }; then
+    if [ -e ".env" ] || [ -L ".env" ] || { [ -e "postgres_data" ] && [ -z "$(find postgres_data -maxdepth 0 -empty 2>/dev/null)" ]; }; then
         print_error "This directory already holds a deployment. Nothing was changed."
-        print_info "To update it, set SUB2API_IMAGE in .env, then run: docker compose pull && docker compose up -d"
+        print_info "Use the backup and update procedure for your existing deployment and Compose files."
         print_info "To start over, first move .env, data, postgres_data and redis_data somewhere safe."
         exit 1
     fi
@@ -104,29 +104,36 @@ main() {
     TOTP_ENCRYPTION_KEY=$(generate_secret)
     POSTGRES_PASSWORD=$(generate_secret)
 
-    # Create .env from .env.example
-    cp .env.example .env
-
-    # Update .env with generated secrets (cross-platform compatible)
-    if sed --version >/dev/null 2>&1; then
-        # GNU sed (Linux)
-        sed -i "s/^JWT_SECRET=.*/JWT_SECRET=${JWT_SECRET}/" .env
-        sed -i "s/^TOTP_ENCRYPTION_KEY=.*/TOTP_ENCRYPTION_KEY=${TOTP_ENCRYPTION_KEY}/" .env
-        sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${POSTGRES_PASSWORD}/" .env
-    else
-        # BSD sed (macOS)
-        sed -i '' "s/^JWT_SECRET=.*/JWT_SECRET=${JWT_SECRET}/" .env
-        sed -i '' "s/^TOTP_ENCRYPTION_KEY=.*/TOTP_ENCRYPTION_KEY=${TOTP_ENCRYPTION_KEY}/" .env
-        sed -i '' "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${POSTGRES_PASSWORD}/" .env
-    fi
-
     # Create data directories
     print_info "Creating data directories..."
     mkdir -p data postgres_data redis_data
     print_success "Created data directories"
 
-    # Set secure permissions for .env file (readable/writable only by owner)
-    chmod 600 .env
+    # Keep secrets out of process arguments and publish only a complete file.
+    (
+        umask 077
+        pending=$(mktemp .env.tmp.XXXXXXXX)
+        trap 'rm -f "$pending"' EXIT
+        trap 'exit 1' HUP INT TERM
+        sed -f /dev/stdin .env.example >"$pending" <<EOF
+s/^JWT_SECRET=.*/JWT_SECRET=${JWT_SECRET}/
+s/^TOTP_ENCRYPTION_KEY=.*/TOTP_ENCRYPTION_KEY=${TOTP_ENCRYPTION_KEY}/
+s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${POSTGRES_PASSWORD}/
+EOF
+        for key in JWT_SECRET TOTP_ENCRYPTION_KEY POSTGRES_PASSWORD; do
+            if [[ ! ${!key} =~ ^[0-9a-f]{64}$ ]] ||
+                [ "$(grep -c "^$key=" "$pending")" != 1 ] ||
+                [ "$(grep "^$key=" "$pending")" != "$key=${!key}" ]; then
+                print_error "Could not generate a unique $key entry. Check the template."
+                exit 1
+            fi
+        done
+        # A same-directory hard link cannot replace a concurrent installer's file.
+        if [ -e .env ] || [ -L .env ] || ! ln "$pending" .env; then
+            print_error "Could not create .env. Check for an existing deployment."
+            exit 1
+        fi
+    )
     echo ""
 
     # Display completion message

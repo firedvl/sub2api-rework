@@ -26,8 +26,26 @@ if [ "${STUB_CURL_HTTP_ERROR:-0}" = 1 ]; then
   exit 0
 fi
 cp "$STUB_CURL_SOURCE/${url##*/}" "$output"
+if [ "$output" = .env.example ] && [ "${STUB_DUPLICATE_KEY:-0}" = 1 ]; then
+  printf '\nJWT_SECRET=\n' >>"$output"
+fi
 EOS
-chmod +x "$test_root/bin/curl"
+cat >"$test_root/bin/sed" <<'EOS'
+#!/bin/sh
+case "${STUB_SED:-}" in
+  fail) echo 'JWT_SECRET=partial'; exit 1 ;;
+  missing) echo 'JWT_SECRET=partial'; exit 0 ;;
+esac
+exec /usr/bin/sed "$@"
+EOS
+cat >"$test_root/bin/ln" <<'EOS'
+#!/bin/sh
+if [ "${STUB_RACE:-0}" = 1 ]; then
+  echo 'existing' > .env
+fi
+exec /bin/ln "$@"
+EOS
+chmod +x "$test_root/bin/curl" "$test_root/bin/sed" "$test_root/bin/ln"
 
 run_deploy() {
   (cd "$1" && PATH="$test_root/bin:$PATH" STUB_CURL_SOURCE="$repo_root/deploy" \
@@ -47,6 +65,28 @@ for name in JWT_SECRET TOTP_ENCRYPTION_KEY POSTGRES_PASSWORD; do
   grep -Eq "^$name=[0-9a-f]{64}$" "$fresh/.env" || fail "$name must be generated"
 done
 grep -q '^services:' "$fresh/docker-compose.yml" || fail 'the Compose file must be saved'
+[ -n "$(find "$fresh/.env" -perm 600)" ] || fail 'only the owner may read or write .env'
+
+interrupted="$test_root/interrupted"
+mkdir "$interrupted"
+for reason in fail missing; do
+  if (STUB_SED="$reason" run_deploy "$interrupted"); then
+    fail "a $reason substitution must stop the script"
+  fi
+  [ -z "$(find "$interrupted" -name '.env' -o -name '.env.tmp.*')" ] || fail 'partial credentials left behind'
+done
+if (STUB_DUPLICATE_KEY=1 run_deploy "$interrupted"); then
+  fail 'ambiguous duplicate keys must stop the script'
+fi
+run_deploy "$interrupted" || fail 'a failed substitution must allow a clean retry'
+
+race="$test_root/race"
+mkdir "$race"
+if (STUB_RACE=1 run_deploy "$race"); then
+  fail 'another setup wrote .env during generation'
+fi
+[ "$(cat "$race/.env")" = existing ] || fail 'must preserve a concurrent .env'
+[ -z "$(find "$race" -name '.env.tmp.*')" ] || fail 'failed publish must clean up'
 
 cp "$fresh/.env" "$test_root/env.before"
 if run_deploy "$fresh"; then
