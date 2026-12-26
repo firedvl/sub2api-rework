@@ -720,11 +720,15 @@ func (r *userRepository) GetLatestUsedAtByUserIDs(ctx context.Context, userIDs [
 		return nil, fmt.Errorf("sql executor is not configured")
 	}
 
+	// Probe the (user_id, created_at) index once per distinct user. Materialize
+	// the results so filtering out users without usage cannot repeat the probe.
 	const query = `
-		SELECT user_id, MAX(created_at) AS last_used_at
-		FROM usage_logs
-		WHERE user_id = ANY($1)
-		GROUP BY user_id
+		WITH latest AS MATERIALIZED (
+			SELECT u.user_id,
+			       (SELECT MAX(created_at) FROM usage_logs WHERE user_id = u.user_id) AS last_used_at
+			FROM (SELECT DISTINCT unnest($1::bigint[]) AS user_id) u
+		)
+		SELECT user_id, last_used_at FROM latest WHERE last_used_at IS NOT NULL
 	`
 
 	rows, err := r.sql.QueryContext(ctx, query, pq.Array(userIDs))
