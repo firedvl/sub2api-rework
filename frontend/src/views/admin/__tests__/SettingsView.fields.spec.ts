@@ -14,7 +14,12 @@ import SettingsView from "../SettingsView.vue";
 
 type AnyRecord = Record<string, unknown>;
 
-const { settingsAPI, showError, showSuccess } = vi.hoisted(() => ({
+const { settingsAPI, affiliates, showError, showSuccess } = vi.hoisted(() => ({
+  affiliates: {
+    listUsers: vi.fn(async () => ({ items: [], total: 0 })),
+    lookupUsers: vi.fn(async () => [{ id: 7, email: "ann@example.com", username: "ann" }]),
+    updateUserSettings: vi.fn(async () => ({})),
+  },
   settingsAPI: {
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
@@ -39,6 +44,8 @@ vi.mock("@/api", () => {
     },
   };
 });
+
+vi.mock("@/api/admin/affiliates", () => ({ affiliatesAPI: affiliates, default: affiliates }));
 
 vi.mock("@/stores", () => ({
   useAppStore: () => ({ showError, showSuccess, fetchPublicSettings: async () => undefined }),
@@ -593,5 +600,59 @@ describe("SettingsView: web search providers", () => {
     await opener.trigger("click");
     expect(opener.attributes("aria-expanded")).toBe("true");
     expect(wrapper.text()).toContain("Quota Limit");
+  });
+});
+
+describe("SettingsView: dialogs", () => {
+  const dialog = () =>
+    new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!);
+  const press = async (wrapper: VueWrapper, text: string) => {
+    await wrapper.findAll("button").find((button) => button.text() === text)!.trigger("click");
+    await flushPromises();
+  };
+  // A browser submits the form around a field when Enter is pressed in it.
+  const pressEnterIn = async (input: DOMWrapper<Element>) => {
+    (input.element as HTMLInputElement).form!.requestSubmit();
+    await flushPromises();
+  };
+
+  it("test a web search with Enter without saving the page", async () => {
+    settingsAPI.getWebSearchEmulationConfig = vi.fn(async () => ({
+      enabled: true,
+      providers: [{ type: "brave", api_key: "", api_key_configured: true, quota_limit: 1000 }],
+    }));
+    settingsAPI.testWebSearchEmulation = vi.fn(async () => ({
+      provider: "brave",
+      results: [{ url: "https://example.com", title: "Found it", snippet: "" }],
+    }));
+    const wrapper = await mountSettings();
+    await wrapper.get('button[aria-label="Details"]').trigger("click");
+    await press(wrapper, "Test");
+    await dialog().get("input").setValue("weather");
+    await pressEnterIn(dialog().get("input"));
+    expect(settingsAPI.testWebSearchEmulation).toHaveBeenCalledWith("weather");
+    expect(dialog().text()).toContain("Found it");
+    expect(settingsAPI.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("set the rebate of a user with Enter without saving the page", async () => {
+    const wrapper = await mountSettings({ affiliate_enabled: true });
+    await press(wrapper, "+ Add Custom User");
+    const [user] = dialog().findAll("input");
+    await user.setValue("ann");
+    await vi.waitFor(() => expect(dialog().text()).toContain("ann@example.com"));
+    await dialog().findAll("button").find((button) => button.text().includes("ann@example.com"))!.trigger("click");
+    await dialog().get('input[type="number"]').setValue("30");
+    await pressEnterIn(dialog().get('input[type="number"]'));
+    expect(affiliates.updateUserSettings).toHaveBeenCalledWith(7, { aff_rebate_rate_percent: 30 });
+    expect(settingsAPI.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("close with Escape", async () => {
+    const wrapper = await mountSettings({ affiliate_enabled: true });
+    await press(wrapper, "+ Add Custom User");
+    expect(dialog().exists()).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull());
   });
 });
