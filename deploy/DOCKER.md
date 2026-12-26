@@ -17,10 +17,11 @@ exponential backoff, then continues startup when the database is ready.
 Permanent errors such as invalid credentials, migration checksum mismatches,
 SQL errors, and incompatible data fail immediately.
 
-The Compose deployment also checks PostgreSQL readiness with both `pg_isready`
-and a simple SQL query. `depends_on: condition: service_healthy` helps order a
-fresh Compose start, but application-level retries are still required when
-Docker restores existing containers after a host restart.
+Both Compose files run `pg_isready`. Only `docker-compose.yml` also runs
+`SELECT 1`. With `docker-compose.local.yml`, a healthy PostgreSQL container
+can still reject the application's login. `depends_on: condition: service_healthy`
+orders a fresh start. The application still needs retries when Docker restores
+containers after a host restart.
 
 ## Environment Variables
 

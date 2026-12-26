@@ -74,6 +74,7 @@ the host updater rejects a file with two `SUB2API_IMAGE` lines.
 | Variable | Set it to |
 |---|---|
 | `SUB2API_IMAGE` | `ghcr.io/firedvl/sub2api-rework:<version>`, with a version from the [releases](https://github.com/firedvl/sub2api-rework/releases) and without the `v` |
+| `BIND_HOST` | `127.0.0.1` for setup. The sample publishes the port on all interfaces. Check [edge security](./EDGE_SECURITY.md) before allowing remote access |
 | `POSTGRES_PASSWORD` | The first secret |
 | `JWT_SECRET` | The second secret |
 | `TOTP_ENCRYPTION_KEY` | The third secret |
@@ -94,7 +95,8 @@ docker compose -f docker-compose.local.yml ps
    docker compose -f docker-compose.local.yml exec sub2api cat /app/data/admin-bootstrap.json
    docker compose -f docker-compose.local.yml exec sub2api rm /app/data/admin-bootstrap.json
    ```
-2. Open `http://localhost:8080` and sign in.
+2. Open `http://127.0.0.1:8080` on the host and sign in. For a remote host,
+   forward the port over SSH first.
 3. In standard mode, open **Models & Routing** and create a group for your
    provider. The built-in `default` group is for Anthropic.
 4. Open **Accounts**, add a provider account to the group and test it. The test
@@ -105,9 +107,6 @@ docker compose -f docker-compose.local.yml ps
 7. Choose **Use Key** on the new key and copy the settings for your client.
    Claude Code uses the root address, such as `https://gateway.example.com`.
    Codex and other OpenAI-compatible clients use `https://gateway.example.com/v1`.
-
-Before you open the gateway to a network, read
-[EDGE_SECURITY.md](./EDGE_SECURITY.md).
 
 ### Upstream Script
 
@@ -158,11 +157,11 @@ errors with bounded exponential backoff, then starts automatically when the
 database becomes ready. Authentication errors, migration checksum mismatches,
 SQL errors, and other permanent configuration or data errors fail immediately.
 
-The Compose example also uses a PostgreSQL health check that verifies both
-server readiness and a simple SQL query. `depends_on: condition: service_healthy`
-controls dependency ordering for a fresh Compose start, but it is not a
-replacement for application-level retries when Docker restores existing
-containers after a host restart.
+Both Compose files use `pg_isready` to check whether PostgreSQL accepts
+connections. Only `docker-compose.yml` also runs `SELECT 1`. A healthy
+`docker-compose.local.yml` database can still reject the application's login.
+`depends_on: condition: service_healthy` orders a fresh start. The application
+still needs retries when Docker restores containers after a host restart.
 
 For systemd deployments, keep `Restart=always` and `RestartSec` configured in
 `sub2api.service`; the application retry covers transient database startup,
