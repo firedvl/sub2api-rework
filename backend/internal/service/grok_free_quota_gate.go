@@ -146,8 +146,8 @@ func filterGrokFreeQuotaAccountsCore(
 		return accounts
 	}
 	now := time.Now().UTC()
-	tokensByID := make(map[int64]int64)
-	missingIDs := make([]int64, 0, len(accounts))
+	blocked := make(map[int64]struct{})
+	var missingIDs []int64
 	seenMissing := make(map[int64]struct{})
 	for i := range accounts {
 		account := &accounts[i]
@@ -162,31 +162,45 @@ func filterGrokFreeQuotaAccountsCore(
 				// on first miss; refresh is only scheduled when missing/stale).
 				fresh := settings.cacheTTL <= 0 || (age >= 0 && age < settings.cacheTTL)
 				if fresh {
-					if entry.known {
-						tokensByID[account.ID] = entry.tokens
+					if entry.known && entry.tokens >= settings.gateTokens {
+						blocked[account.ID] = struct{}{}
+					} else if entry.known && len(blocked) != 0 {
+						// A refresh between duplicate IDs can change the last known value.
+						delete(blocked, account.ID)
 					}
 					continue
 				}
 			}
 		}
 		// Miss / stale: fail open on this request; refresh asynchronously.
+		if !refreshMissing {
+			continue
+		}
 		if _, exists := seenMissing[account.ID]; !exists {
+			if missingIDs == nil {
+				missingIDs = make([]int64, 0, len(accounts))
+			}
 			seenMissing[account.ID] = struct{}{}
 			missingIDs = append(missingIDs, account.ID)
 		}
 	}
 
-	if refreshMissing && len(missingIDs) > 0 {
+	if len(missingIDs) > 0 {
 		scheduleGrokFreeQuotaStatsRefresh(usageLogRepo, cache, settings, missingIDs)
 	}
 
-	filtered := make([]Account, 0, len(accounts))
+	// As with a disabled gate, reuse the caller's pool when nothing changed.
+	if len(blocked) == 0 {
+		return accounts
+	}
+	if len(blocked) == len(accounts) {
+		return []Account{}
+	}
+	filtered := make([]Account, 0, len(accounts)-len(blocked))
 	for i := range accounts {
 		account := &accounts[i]
-		if isExplicitGrokFreeOAuthAccount(account) {
-			if tokens, known := tokensByID[account.ID]; known && tokens >= settings.gateTokens {
-				continue
-			}
+		if _, over := blocked[account.ID]; over && isExplicitGrokFreeOAuthAccount(account) {
+			continue
 		}
 		filtered = append(filtered, *account)
 	}

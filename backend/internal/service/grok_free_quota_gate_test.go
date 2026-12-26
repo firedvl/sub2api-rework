@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -309,4 +310,82 @@ func accountIDs(accounts []Account) []int64 {
 		ids = append(ids, accounts[i].ID)
 	}
 	return ids
+}
+
+func TestFilterGrokFreeQuotaAccountsMixedTiersAndDuplicateIDs(t *testing.T) {
+	cfg := grokFreeQuotaTestConfig()
+	repo := &grokFreeQuotaUsageRepoStub{}
+	now := time.Now()
+	var cache sync.Map
+	cache.Store(int64(1), grokFreeQuotaGateCacheEntry{tokens: 475_000, checkedAt: now, known: true})
+	cache.Store(int64(2), grokFreeQuotaGateCacheEntry{tokens: 474_999, checkedAt: now, known: true})
+	cache.Store(int64(3), grokFreeQuotaGateCacheEntry{tokens: 500_000, checkedAt: now.Add(-time.Hour), known: true})
+	cache.Store(int64(4), grokFreeQuotaGateCacheEntry{tokens: 500_000, checkedAt: now})
+	free := func(id int64) Account {
+		return Account{ID: id, Platform: PlatformGrok, Type: AccountTypeOAuth, Extra: map[string]any{"plan_type": " Free "}}
+	}
+	paid := Account{ID: 1, Platform: PlatformGrok, Type: AccountTypeOAuth, Extra: map[string]any{"plan_type": "pro"}}
+	other := Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	input := []Account{free(1), paid, free(2), free(1), other, free(3), free(4), free(5), free(0)}
+	original := append([]Account(nil), input...)
+	got := filterGrokFreeQuotaAccountsCore(t.Context(), cfg, repo, &cache, input, false)
+	require.Equal(t, []Account{paid, free(2), other, free(3), free(4), free(5), free(0)}, got)
+	require.Equal(t, original, input)
+	require.Zero(t, repo.calls)
+
+	cache.Delete(int64(1))
+	got = filterGrokFreeQuotaAccountsCore(t.Context(), cfg, repo, &cache, input, false)
+	require.Equal(t, original, got)
+	require.Same(t, &input[0], &got[0], "an unchanged pool should not be copied")
+
+	got = filterGrokFreeQuotaAccountsCore(t.Context(), cfg, repo, &cache, input, true)
+	require.Equal(t, original, got)
+	require.Eventually(t, func() bool {
+		_, ok := cache.Load(int64(5))
+		return ok
+	}, time.Second, time.Millisecond)
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	require.Equal(t, 1, repo.calls)
+	require.Equal(t, []int64{1, 3, 5}, repo.lastIDs, "refresh unique missing or stale positive IDs in input order")
+}
+
+func BenchmarkGrokFreeQuotaFilter(b *testing.B) {
+	for _, n := range []int{1, 32, 256} {
+		for _, pool := range []string{"OpenAI", "Fresh", "Cold", "Mixed", "Blocked"} {
+			b.Run(fmt.Sprintf("%s/%d", pool, n), func(b *testing.B) {
+				cfg := grokFreeQuotaTestConfig()
+				repo := &grokFreeQuotaUsageRepoStub{}
+				accounts := make([]Account, n)
+				now := time.Now()
+				var cache sync.Map
+				want := n
+				for i := range accounts {
+					id := int64(i + 1)
+					if pool == "OpenAI" || (pool == "Mixed" && i%2 == 1) {
+						accounts[i] = Account{ID: id, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+						continue
+					}
+					accounts[i] = Account{ID: id, Platform: PlatformGrok, Type: AccountTypeOAuth, Credentials: map[string]any{"subscription_tier": "free"}}
+					if pool == "Cold" {
+						continue
+					}
+					entry := grokFreeQuotaGateCacheEntry{tokens: 100, checkedAt: now, known: true}
+					if pool == "Blocked" || (pool == "Mixed" && i%4 == 0) {
+						entry.tokens = 475_000
+						want--
+					}
+					cache.Store(id, entry)
+				}
+				ctx := b.Context()
+				b.ReportAllocs()
+				for b.Loop() {
+					// Keep cold data cold and exclude background database work.
+					if got := filterGrokFreeQuotaAccountsCore(ctx, cfg, repo, &cache, accounts, pool != "Cold"); len(got) != want {
+						b.Fatalf("got %d accounts, want %d", len(got), want)
+					}
+				}
+			})
+		}
+	}
 }
