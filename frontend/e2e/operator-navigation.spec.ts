@@ -1692,6 +1692,7 @@ test.describe('operator console navigation', () => {
         await page.setViewportSize(viewport)
         await expect.poll(stackedBelow(traffic, share)).toBe(true)
         await expect.poll(stackedBelow(page.getByTestId('stats-performance'), busy)).toBe(true)
+        await expect.poll(settledBox(traffic)).toBe(true)
         await todayChart.focus()
         await page.keyboard.press('ArrowLeft')
         await expect(trafficTip.locator('.trend-tip-row').first()).toHaveText('This period946')
