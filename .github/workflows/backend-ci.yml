@@ -187,7 +187,7 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: Validate Gateway contract examples and serialized responses
         run: node tools/check_gateway_contract.cjs
-      - name: Frontend typecheck and critical vitest
+      - name: Frontend lint, typecheck and tests
         run: make test-frontend
       - name: Verify release workflow ordering
         run: node tools/check_release_workflow.cjs

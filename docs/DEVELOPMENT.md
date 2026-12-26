@@ -49,8 +49,8 @@ pnpm run test:run
 pnpm run build
 ```
 
-The root `make test-frontend` target runs lint, type checking, and the critical
-Vitest set used by CI.
+The root `make test-frontend` target runs lint, type checking, and all Vitest
+tests, as CI does. `make test-frontend-critical` runs a small part of the tests.
 
 ### Operator UI fixture review
 
