@@ -51,7 +51,7 @@ for (const width of [390, 1280]) {
       await expect(dialog).toContainText('replay-1@example.test')
       await expect(dialog).toContainText('replay-2@example.test')
       await dialog.getByRole('button', { name: 'Retry Original Action', exact: true }).click()
-      expect(attempts).toHaveLength(2)
+      await expect.poll(() => attempts.length).toBe(2)
       expect(attempts[1].body).toEqual(attempts[0].body)
       expect(attempts[1].key).toBe(attempts[0].key)
       expect(attempts[0].replayOnly).toBeUndefined()

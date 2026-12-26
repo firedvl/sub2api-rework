@@ -50,7 +50,7 @@ test.describe('OpenAI manifest-driven Codex imports', () => {
     const dialog = await continueToCodexSessionImport(createDialog)
     await dialog.getByRole('button', { name: 'Import & Create Account', exact: true }).click()
 
-    expect(getPayload()).toBeDefined()
+    await expect.poll(getPayload).toBeDefined()
     expect(getPayload()).not.toHaveProperty('credential_extras')
   })
 
@@ -71,7 +71,7 @@ test.describe('OpenAI manifest-driven Codex imports', () => {
     await dialog.getByPlaceholder('Multiple lines supported, one token or auth.json object per line').fill('fixture-token')
     await dialog.getByRole('button', { name: 'Import & Create Account', exact: true }).click()
 
-    expect(getPayload()?.credential_extras).toEqual({
+    await expect.poll(() => getPayload()?.credential_extras).toEqual({
       model_mapping: { 'gpt-public': 'gpt-private' },
     })
   })
