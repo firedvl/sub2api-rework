@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 import { installOperatorApiMock, seedSession } from './fixtures/operatorApi'
 import { getOperatorFixtureData } from './fixtures/operatorData'
 
@@ -22,7 +23,13 @@ for (const width of [390, 1280]) {
         exportQueries.push(params)
         if (params.get('page') === '1') await held
       }
-      await route.fulfill({ json: { code: 0, data: { items: [fixture.items[0]], total: 101, pages: 2, page: Number(params.get('page')), page_size: Number(params.get('page_size')) } } })
+      const pageSize = Number(params.get('page_size'))
+      const current = Number(params.get('page'))
+      const start = (current - 1) * pageSize
+      const items = Array.from({ length: Math.min(101 - start, pageSize) }, (_, i) => ({
+        ...fixture.items[0], id: start + i + 1,
+      }))
+      await route.fulfill({ json: { code: 0, data: { items, total: 101, pages: Math.ceil(101 / pageSize), page: current, page_size: pageSize } } })
     })
     await page.goto('/usage')
     await expect(page.getByRole('button', { name: 'Export CSV', exact: true })).toBeEnabled()
@@ -41,6 +48,8 @@ for (const width of [390, 1280]) {
     expect(Object.fromEntries(exportQueries[1])).toEqual({ ...initial, page: '2' })
     expect(exportQueries[1].get('request_type')).toBeNull()
     expect(download.suggestedFilename()).toBe(`usage_${initial.start_date}_to_${initial.end_date}.csv`)
+    const csv = await readFile(await download.path(), 'utf8')
+    expect(csv.trim().split(/\r?\n/)).toHaveLength(102) // header and both pages
     expect(errors).toEqual([])
   })
 }
