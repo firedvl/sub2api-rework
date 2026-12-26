@@ -164,7 +164,7 @@
           </nav>
         </aside>
 
-        <div v-connect-labels class="settings-content">
+        <div v-connect-labels class="settings-content" :inert="saving || undefined">
 
         <!-- Tab: Security — Admin API Key -->
         <div id="settings-panel-security-key" v-show="activeTab === 'security'" role="tabpanel" aria-labelledby="settings-tab-security" tabindex="0" class="settings-panel ui-stagger space-y-6">
@@ -11748,6 +11748,7 @@ function numberOr(value: unknown, fallback: number): number {
 }
 
 async function savePage() {
+  if (saving.value) return;
   if (changedCards.value.some(revealInvalidField)) return;
   if (formDirty.value || !changedCards.value.length) {
     await saveSettings();
@@ -11755,8 +11756,11 @@ async function savePage() {
     if (formDirty.value) return;
   }
   saving.value = true;
-  for (const name of changedCards.value) await cards[name].save();
-  saving.value = false;
+  try {
+    for (const name of changedCards.value) await cards[name].save();
+  } finally {
+    saving.value = false;
+  }
 }
 
 async function saveSettings() {

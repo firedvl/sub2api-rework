@@ -917,6 +917,43 @@ describe("admin SettingsView payment visible method controls", () => {
     }));
   });
 
+  it.each(["main settings", "web search"])(
+    "locks edits and rejects duplicate submits while saving %s",
+    async (phase) => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => { finish = resolve; });
+      if (phase === "main settings") {
+        updateSettings.mockImplementationOnce(async (payload) => {
+          await pending;
+          return { ...baseSettingsResponse, ...payload };
+        });
+      } else {
+        updateWebSearchEmulationConfig.mockImplementationOnce(async () => {
+          await pending;
+          return { enabled: false, providers: [] };
+        });
+      }
+      const wrapper = mountView();
+      await flushPromises();
+      const field = wrapper.get('[data-testid="settings-site-name"]');
+      await field.setValue("Gateway Operator");
+      const form = wrapper.get("form");
+      await form.trigger("submit.prevent");
+      await flushPromises();
+      await form.trigger("submit.prevent");
+      await flushPromises();
+      expect(updateSettings).toHaveBeenCalledTimes(1);
+      expect(field.element.closest("[inert]")).not.toBeNull();
+      finish();
+      await flushPromises();
+      expect(updateWebSearchEmulationConfig).toHaveBeenCalledTimes(1);
+      expect(field.element.closest("[inert]")).toBeNull();
+      await field.setValue("Later edit");
+      expect(form.classes()).toContain("settings-form-dirty");
+      wrapper.unmount();
+    },
+  );
+
   it("clears dirty state only after both settings saves succeed", async () => {
     const wrapper = mountView();
     await flushPromises();
@@ -963,6 +1000,7 @@ describe("admin SettingsView payment visible method controls", () => {
         expect(updateWebSearchEmulationConfig).toHaveBeenCalledTimes(1);
       }
       expect(wrapper.get('[data-testid="settings-dirty-bar"]').isVisible()).toBe(true);
+      expect(wrapper.get('[data-testid="settings-site-name"]').element.closest("[inert]")).toBeNull();
     },
   );
 
