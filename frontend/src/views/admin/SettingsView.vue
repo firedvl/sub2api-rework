@@ -6427,7 +6427,7 @@
                 </label>
                 <input
                   v-model="form.api_base_url"
-                  type="text"
+                  type="url"
                   class="input font-mono text-sm"
                   :placeholder="t('admin.settings.site.apiBaseUrlPlaceholder')"
                 />

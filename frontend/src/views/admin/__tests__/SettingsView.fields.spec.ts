@@ -126,6 +126,7 @@ describe("SettingsView: a web address that cannot work", () => {
   const passwordResetOn = { email_verify_enabled: true, password_reset_enabled: true };
 
   it.each([
+    ["API Base URL", 'input[placeholder="https://api.example.com"]', "general", "api_base_url", "api.example.com"],
     ["Documentation URL", docUrl, "general", "doc_url", "docs.example.com"],
     ["Documentation URL with a port", docUrl, "general", "doc_url", "docs.example.com:8080/start"],
     ["Frontend URL", frontendUrl, "security", "frontend_url", "gateway.example.com"],
