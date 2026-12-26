@@ -49,9 +49,11 @@
         <span>{{ t('nav.search') }}</span>
         <kbd class="ui-kbd">{{ shortcutLabel }}</kbd>
       </button>
+      <!-- On narrow screens search is in the bottom tab bar and the theme is in the user menu,
+           so that the page title has room. -->
       <button
         type="button"
-        class="app-icon-button md:hidden"
+        class="app-icon-button md:hidden [.has-tabbar_&]:hidden"
         :aria-label="t('nav.search')"
         @click="palette.show()"
       >
@@ -75,7 +77,7 @@
 
       <button
         type="button"
-        class="app-icon-button"
+        class="app-icon-button hidden sm:inline-flex"
         :aria-label="isDark ? t('nav.lightMode') : t('nav.darkMode')"
         :title="isDark ? t('nav.lightMode') : t('nav.darkMode')"
         @click="toggleTheme"
