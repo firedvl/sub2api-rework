@@ -323,10 +323,8 @@ type BillingService struct {
 	pricingService *PricingService
 	fallbackPrices map[string]*ModelPricing // 硬编码回退价格
 
-	// fallbackWarnSeen 记录已打过 fallback 警告日志的(已小写化)模型名,
-	// 让 "[Billing] Using fallback pricing" 每个模型每进程最多打一条,
-	// 避免热路径上每请求刷屏(issue #3394)。零值即可用,无需在构造函数初始化。
-	fallbackWarnSeen sync.Map
+	fallbackWarnMu   sync.Mutex
+	fallbackWarnSeen map[string]struct{}
 }
 
 // NewBillingService 创建计费服务实例
@@ -1327,15 +1325,34 @@ func (s *BillingService) getModelPricingAt(model string, pricingAt time.Time) (*
 	// 2. 使用硬编码回退价格
 	fallback := s.getFallbackPricing(model)
 	if fallback != nil {
-		// 按模型名去重:每个模型每进程最多打一条 warn,避免热路径每请求刷屏（issue #3394）。
-		// model 在函数入口已 ToLower,故 GLM-5.2 / glm-5.2 视为同一条目。
-		if _, seen := s.fallbackWarnSeen.LoadOrStore(model, struct{}{}); !seen {
+		if s.shouldWarnFallback(model) {
 			log.Printf("[Billing] Using fallback pricing for model: %s", model)
 		}
 		return s.applyModelSpecificPricingPolicyEx(model, fallback, true, pricingAt), nil
 	}
 
 	return nil, fmt.Errorf("%w for model: %s", ErrModelPricingUnavailable, model)
+}
+
+// Deduplicate warnings without retaining every name supplied by clients.
+// Reset at capacity so a new model can still prompt a pricing review.
+func (s *BillingService) shouldWarnFallback(model string) bool {
+	if len(model) > 512 {
+		return false
+	}
+	s.fallbackWarnMu.Lock()
+	defer s.fallbackWarnMu.Unlock()
+	if _, seen := s.fallbackWarnSeen[model]; seen {
+		return false
+	}
+	if s.fallbackWarnSeen == nil {
+		s.fallbackWarnSeen = make(map[string]struct{})
+	} else if len(s.fallbackWarnSeen) >= 1000 {
+		clear(s.fallbackWarnSeen)
+	}
+	// The name may be a substring of the full request.
+	s.fallbackWarnSeen[strings.Clone(model)] = struct{}{}
+	return true
 }
 
 // GetModelPricingWithChannel 获取模型定价，渠道配置的价格覆盖默认值。
