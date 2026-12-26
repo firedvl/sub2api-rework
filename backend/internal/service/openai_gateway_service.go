@@ -1207,6 +1207,15 @@ func hashSensitiveValueForLog(raw string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// loginToken returns the token that requests of a ChatGPT account use. It is refreshed first if it
+// has run out: asking with an expired token fails, and the answer pauses or switches off the account.
+func (s *OpenAIGatewayService) loginToken(ctx context.Context, account *Account) (string, error) {
+	if s.openAITokenProvider == nil || account.Type != AccountTypeOAuth || account.IsOpenAIAgentIdentity() {
+		return strings.TrimSpace(account.GetOpenAIAccessToken()), nil
+	}
+	return s.openAITokenProvider.GetAccessToken(ctx, account)
+}
+
 // GetAccessToken gets the access token for an OpenAI account
 func (s *OpenAIGatewayService) GetAccessToken(ctx context.Context, account *Account) (string, string, error) {
 	if account.IsShadow() {

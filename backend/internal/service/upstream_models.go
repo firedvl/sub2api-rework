@@ -1036,13 +1036,9 @@ func (s *AccountTestService) buildAnthropicUpstreamModelsRequest(ctx context.Con
 	betaHeader := ""
 
 	if account.IsOAuth() {
-		accessToken := strings.TrimSpace(account.GetCredential("access_token"))
-		if s.claudeTokenProvider != nil {
-			token, tokenErr := s.claudeTokenProvider.GetAccessToken(ctx, account)
-			if tokenErr != nil {
-				return nil, newUpstreamModelSyncUpstreamError("Failed to get Anthropic access token", tokenErr)
-			}
-			accessToken = strings.TrimSpace(token)
+		accessToken, tokenErr := s.loginToken(ctx, account)
+		if tokenErr != nil {
+			return nil, newUpstreamModelSyncUpstreamError("Failed to get Anthropic access token", tokenErr)
 		}
 		if accessToken == "" {
 			return nil, newUpstreamModelSyncConfigError("No Anthropic access token is available", nil)
@@ -1219,7 +1215,10 @@ func (s *AccountTestService) buildOpenAIOAuthUpstreamModelsRequest(ctx context.C
 			}
 		}
 	} else {
-		accessToken := strings.TrimSpace(credentialAccount.GetOpenAIAccessToken())
+		accessToken, tokenErr := s.loginToken(ctx, credentialAccount)
+		if tokenErr != nil {
+			return nil, newUpstreamModelSyncUpstreamError("Failed to get OpenAI access token", tokenErr)
+		}
 		if accessToken == "" {
 			return nil, newUpstreamModelSyncConfigError("No OpenAI access token is available", nil)
 		}

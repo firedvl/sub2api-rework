@@ -465,6 +465,21 @@ func (s *AccountTestService) testCNProviderChatCompletionsConnection(c *gin.Cont
 	return s.testOpenAIChatCompletionsConnection(c, account, testModelID, prompt, normalizedBaseURL, authToken)
 }
 
+// loginToken returns the token that requests of a Claude or ChatGPT login use, refreshed first if it
+// has run out. Otherwise the test of a healthy account fails, and a ChatGPT account is switched off.
+func (s *AccountTestService) loginToken(ctx context.Context, account *Account) (string, error) {
+	if account.IsOpenAI() && s.openaiGatewayService != nil {
+		return s.openaiGatewayService.loginToken(ctx, account)
+	}
+	if account.Platform == PlatformAnthropic && s.claudeTokenProvider != nil {
+		if account.Type == AccountTypeOAuth {
+			return s.claudeTokenProvider.GetAccessToken(ctx, account)
+		}
+		account = s.claudeTokenProvider.RefreshSetupToken(ctx, account)
+	}
+	return strings.TrimSpace(account.GetCredential("access_token")), nil
+}
+
 // testClaudeAccountConnection tests an Anthropic Claude account's connection
 func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account *Account, modelID string) error {
 	return s.testClaudeConnection(c, account, modelID, 1024, nil)
@@ -498,7 +513,10 @@ func (s *AccountTestService) testClaudeConnection(c *gin.Context, account *Accou
 
 	if account.IsOAuth() {
 		apiURL = testClaudeAPIURL
-		authToken = account.GetCredential("access_token")
+		var err error
+		if authToken, err = s.loginToken(ctx, account); err != nil {
+			return s.sendErrorAndEnd(c, "Failed to get access token: "+err.Error())
+		}
 		if authToken == "" {
 			return s.sendErrorAndEnd(c, "No access token available")
 		}
@@ -825,8 +843,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	if credentialAccount.IsOAuth() {
 		isOAuth = true
 		// Agent Identity signs each request and does not retain the OAuth token.
-		if !credentialAccount.IsOpenAIAgentIdentity() {
-			authToken = credentialAccount.GetOpenAIAccessToken()
+		var err error
+		if authToken, err = s.loginToken(ctx, credentialAccount); err != nil {
+			return s.sendErrorAndEnd(c, "Failed to get access token: "+err.Error())
 		}
 		if authToken == "" && !credentialAccount.IsOpenAIAgentIdentity() {
 			return s.sendErrorAndEnd(c, "No access token available")
@@ -2182,8 +2201,9 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	switch {
 	case credentialAccount.IsOAuth():
 		isOAuth = true
-		if !credentialAccount.IsOpenAIAgentIdentity() {
-			authToken = credentialAccount.GetOpenAIAccessToken()
+		var err error
+		if authToken, err = s.loginToken(ctx, credentialAccount); err != nil {
+			return s.sendErrorAndEnd(c, "Failed to get access token: "+err.Error())
 		}
 		if authToken == "" && !credentialAccount.IsOpenAIAgentIdentity() {
 			return s.sendErrorAndEnd(c, "No access token available")
@@ -3166,9 +3186,9 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 		}
 		credentialAccount = resolved
 	}
-	authToken := ""
-	if !credentialAccount.IsOpenAIAgentIdentity() {
-		authToken = credentialAccount.GetOpenAIAccessToken()
+	authToken, err := s.loginToken(ctx, credentialAccount)
+	if err != nil {
+		return s.sendErrorAndEnd(c, "Failed to get access token: "+err.Error())
 	}
 	if authToken == "" && !credentialAccount.IsOpenAIAgentIdentity() {
 		return s.sendErrorAndEnd(c, "No access token available")

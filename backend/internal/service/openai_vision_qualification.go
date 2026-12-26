@@ -405,8 +405,8 @@ func (s *AccountTestService) runOpenAIVisionQualificationAttempt(ctx context.Con
 			}
 		}
 	} else {
-		token := account.GetOpenAIAccessToken()
-		if token == "" {
+		token, err := s.loginToken(ctx, account)
+		if err != nil || token == "" {
 			attempt.FailureClassification = visionFailureAuthFailed
 			return attempt
 		}
