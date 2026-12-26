@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 
 import en from "@/i18n/locales/en";
 import SettingsView from "../SettingsView.vue";
@@ -11,6 +11,8 @@ const { settingsAPI, showError, showSuccess } = vi.hoisted(() => ({
   settingsAPI: {
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
+    getOverloadCooldownSettings: vi.fn(async () => ({ enabled: true, cooldown_minutes: 10 })),
+    updateOverloadCooldownSettings: vi.fn(async (payload: unknown) => payload),
   } as Record<string, ReturnType<typeof vi.fn>>,
   showError: vi.fn(),
   showSuccess: vi.fn(),
@@ -80,6 +82,14 @@ async function save(wrapper: VueWrapper) {
 
 function lastPayload() {
   return settingsAPI.updateSettings.mock.calls.at(-1)?.[0] as AnyRecord;
+}
+
+// The first input beside or below a label.
+function field(wrapper: VueWrapper, label: string) {
+  const text = wrapper.findAll("label").find((node) => node.text().startsWith(label));
+  let around: Element | null = text?.element ?? null;
+  while (around && !around.querySelector("input")) around = around.parentElement;
+  return new DOMWrapper(around!.querySelector("input")!);
 }
 
 function openTabName(wrapper: VueWrapper) {
@@ -160,6 +170,93 @@ describe("SettingsView: a web address that cannot work", () => {
     expect(lastPayload()).toMatchObject({
       doc_url: "",
       custom_menu_items: [{ url: "md:help" }],
+    });
+  });
+});
+
+describe("SettingsView: a number that cannot be saved", () => {
+  const everythingOn = { email_verify_enabled: true, oidc_connect_enabled: true };
+
+  it.each([
+    ["Default Balance", "default_balance", 0],
+    ["Default Concurrency", "default_concurrency", 1],
+    ["Default User RPM Limit", "default_user_rpm_limit", 0],
+    ["SMTP Port", "smtp_port", 587],
+    ["Clock Skew", "oidc_connect_clock_skew_seconds", 120],
+    ["Audit Log Retention", "audit_log_retention_days", 180],
+  ])("an emptied %s is saved as its default", async (label, key, fallback) => {
+    const wrapper = await mountSettings({ ...everythingOn, [key]: 7 });
+    await field(wrapper, label).setValue("");
+    await save(wrapper);
+    expect(lastPayload()[key]).toBe(fallback);
+  });
+
+  it.each([
+    ["Default User RPM Limit", "-5", "users"],
+    ["Default User RPM Limit", "1.5", "users"],
+    ["Default Concurrency", "0", "users"],
+    ["Default Platform Quotas", "-1", "users"],
+    ["Audit Log Retention", "-1", "security"],
+    ["SMTP Port", "70000", "email"],
+    ["Platform Account Auto-Pause Thresholds", "0", "gateway"],
+    ["Default check interval", "5", "features"],
+  ])("%s does not take %s", async (label, typed, tab) => {
+    const wrapper = await mountSettings(everythingOn);
+    const input = field(wrapper, label);
+    const report = vi.spyOn(input.element, "reportValidity");
+    await input.setValue(typed);
+    await save(wrapper);
+    expect(settingsAPI.updateSettings).not.toHaveBeenCalled();
+    expect(openTabName(wrapper)).toBe(`settings-tab-${tab}`);
+    expect(report).toHaveBeenCalledOnce();
+    expect(input.element.value).toBe(typed);
+  });
+
+  it.each([
+    ["all new users", "default_subscriptions", {}],
+    [
+      "users of one sign-in source",
+      "auth_source_default_oidc_subscriptions",
+      { auth_source_default_oidc_grant_on_signup: true },
+    ],
+  ])("keeps a default subscription for %s when its days were emptied", async (_who, key, other) => {
+    const wrapper = await mountSettings({ ...other, [key]: [{ group_id: 3, validity_days: 30 }] });
+    const days = field(wrapper, "Validity (days)");
+    await days.setValue("");
+    await save(wrapper);
+    expect(settingsAPI.updateSettings).not.toHaveBeenCalled();
+    expect(days.element.isConnected).toBe(true);
+    await days.setValue("60");
+    await save(wrapper);
+    expect(lastPayload()[key]).toEqual([{ group_id: 3, validity_days: 60 }]);
+  });
+
+  it("amounts may have more decimals than the arrows of the field", async () => {
+    const wrapper = await mountSettings();
+    await field(wrapper, "Default Balance").setValue("0.125");
+    await save(wrapper);
+    expect(lastPayload().default_balance).toBe(0.125);
+  });
+
+  it("a card with its own save button checks its own numbers and nothing else", async () => {
+    const wrapper = await mountSettings();
+    const minutes = field(wrapper, "Cooldown Duration (minutes)");
+    await minutes.setValue("");
+    await save(wrapper);
+    expect(settingsAPI.updateSettings).toHaveBeenCalledOnce();
+
+    const card = new DOMWrapper(minutes.element.closest(".card")!);
+    await card.get("button.btn-primary").trigger("click");
+    await flushPromises();
+    expect(settingsAPI.updateOverloadCooldownSettings).not.toHaveBeenCalled();
+
+    await minutes.setValue("15");
+    await field(wrapper, "Default User RPM Limit").setValue("-5");
+    await card.get("button.btn-primary").trigger("click");
+    await flushPromises();
+    expect(settingsAPI.updateOverloadCooldownSettings).toHaveBeenCalledWith({
+      enabled: true,
+      cooldown_minutes: 15,
     });
   });
 });

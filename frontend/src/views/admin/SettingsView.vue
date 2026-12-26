@@ -314,7 +314,7 @@
         <!-- Tab: Gateway -->
         <div id="settings-panel-gateway-resilience" v-show="activeTab === 'gateway'" role="tabpanel" aria-labelledby="settings-tab-gateway" tabindex="0" class="settings-panel ui-stagger space-y-6">
           <!-- Overload Cooldown (529) Settings -->
-          <div class="card">
+          <div class="card" data-own-save="overload-cooldown">
             <div class="settings-card-head">
               <h2 class="settings-card-title">{{ t("admin.settings.overloadCooldown.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.overloadCooldown.description") }}</HelpTooltip>
@@ -356,6 +356,7 @@
                     <input
                       v-model.number="overloadCooldownForm.cooldown_minutes"
                       type="number"
+                      required
                       min="1"
                       max="120"
                       class="input w-32"
@@ -409,7 +410,7 @@
           </div>
 
           <!-- Rate Limit Cooldown (429) Settings -->
-          <div class="card">
+          <div class="card" data-own-save="rate-limit-429">
             <div class="settings-card-head">
               <h2 class="settings-card-title">{{ t("admin.settings.rateLimit429Cooldown.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.rateLimit429Cooldown.description") }}</HelpTooltip>
@@ -455,6 +456,7 @@
                     <input
                       v-model.number="rateLimit429CooldownForm.cooldown_seconds"
                       type="number"
+                      required
                       min="1"
                       max="7200"
                       class="input w-32"
@@ -510,7 +512,7 @@
           </div>
 
           <!-- Stream Timeout Settings -->
-          <div class="card">
+          <div class="card" data-own-save="stream-timeout">
             <div class="settings-card-head">
               <h2 class="settings-card-title">{{ t("admin.settings.streamTimeout.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.streamTimeout.description") }}</HelpTooltip>
@@ -584,6 +586,7 @@
                     <input
                       v-model.number="streamTimeoutForm.temp_unsched_minutes"
                       type="number"
+                      required
                       min="1"
                       max="60"
                       class="input w-32"
@@ -605,6 +608,7 @@
                     <input
                       v-model.number="streamTimeoutForm.threshold_count"
                       type="number"
+                      required
                       min="1"
                       max="10"
                       class="input w-32"
@@ -628,6 +632,7 @@
                         streamTimeoutForm.threshold_window_minutes
                       "
                       type="number"
+                      required
                       min="1"
                       max="60"
                       class="input w-32"
@@ -1906,7 +1911,7 @@
           </div>
 
           <!-- Panel API Rate Limit Settings -->
-          <div class="card">
+          <div class="card" data-own-save="panel-rate-limit">
             <div class="settings-card-head">
               <h2 class="settings-card-title">{{ t("admin.settings.panelRateLimit.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.panelRateLimit.description") }}</HelpTooltip>
@@ -1967,6 +1972,7 @@
                           v-model.number="panelRateLimitForm.user_rpm"
                           data-testid="panel-rate-limit-user-rpm"
                           type="number"
+                          required
                           min="0"
                           max="100000"
                           class="input w-32"
@@ -1990,6 +1996,7 @@
                         <input
                           v-model.number="panelRateLimitForm.heavy_rpm"
                           type="number"
+                          required
                           min="0"
                           max="100000"
                           class="input w-32"
@@ -2013,6 +2020,7 @@
                         <input
                           v-model.number="panelRateLimitForm.public_ip_rpm"
                           type="number"
+                          required
                           min="0"
                           max="100000"
                           class="input w-32"
@@ -4016,6 +4024,7 @@
                       <input
                         v-model.number="item.validity_days"
                         type="number"
+                        required
                         min="1"
                         max="36500"
                         class="input h-[42px]"
@@ -4344,6 +4353,7 @@
                           <input
                             v-model.number="item.validity_days"
                             type="number"
+                            required
                             min="1"
                             max="36500"
                             class="input h-[42px]"
@@ -4728,7 +4738,7 @@
           </div>
 
           <!-- Upstream Billing Probe Settings -->
-          <div class="card" data-testid="upstream-billing-probe-settings">
+          <div class="card" data-testid="upstream-billing-probe-settings" data-own-save="upstream-billing-probe">
             <div class="settings-card-head">
               <h2 class="settings-card-title">{{ t("admin.settings.upstreamBillingProbe.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.upstreamBillingProbe.description") }}</HelpTooltip>
@@ -4775,6 +4785,7 @@
                     id="upstream-billing-probe-interval"
                     v-model.number="upstreamBillingProbeForm.interval_minutes"
                     type="number"
+                    required
                     min="5"
                     max="1440"
                     class="input w-32"
@@ -4808,7 +4819,7 @@
           </div>
 
           <!-- Ollama Cloud Usage Settings -->
-          <div class="card" data-testid="ollama-cloud-usage-global-settings">
+          <div class="card" data-testid="ollama-cloud-usage-global-settings" data-own-save="ollama-cloud-usage">
             <div class="settings-card-head">
               <h2 class="settings-card-title">{{ t("admin.settings.ollamaCloudUsage.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.ollamaCloudUsage.description") }}</HelpTooltip>
@@ -4843,6 +4854,7 @@
                       id="ollama-cloud-usage-debounce"
                       v-model.number="ollamaCloudUsageForm.debounce_minutes"
                       type="number"
+                      required
                       min="1"
                       max="60"
                       class="input w-32"
@@ -4861,6 +4873,7 @@
                       id="ollama-cloud-usage-interval"
                       v-model.number="ollamaCloudUsageForm.interval_minutes"
                       type="number"
+                      required
                       min="15"
                       max="1440"
                       class="input w-32"
@@ -4888,7 +4901,7 @@
           </div>
 
           <!-- OpenCode Go Usage Settings -->
-          <div class="card" data-testid="opencode-go-usage-global-settings">
+          <div class="card" data-testid="opencode-go-usage-global-settings" data-own-save="opencode-go-usage">
             <div class="settings-card-head">
               <h2 class="settings-card-title">{{ t("admin.settings.opencodeGoUsage.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.opencodeGoUsage.description") }}</HelpTooltip>
@@ -4923,6 +4936,7 @@
                       id="opencode-go-usage-debounce"
                       v-model.number="opencodeGoUsageForm.debounce_minutes"
                       type="number"
+                      required
                       min="1"
                       max="60"
                       class="input w-32"
@@ -4941,6 +4955,7 @@
                       id="opencode-go-usage-interval"
                       v-model.number="opencodeGoUsageForm.interval_minutes"
                       type="number"
+                      required
                       min="5"
                       max="1440"
                       class="input w-32"
@@ -8737,7 +8752,7 @@
         <!-- /Tab: Email -->
 
         <!-- Tab: Backup -->
-        <div id="settings-panel-backup" v-show="activeTab === 'backup'" role="tabpanel" aria-labelledby="settings-tab-backup" tabindex="0" class="settings-panel ui-stagger">
+        <div id="settings-panel-backup" data-own-save="backup" v-show="activeTab === 'backup'" role="tabpanel" aria-labelledby="settings-tab-backup" tabindex="0" class="settings-panel ui-stagger">
           <BackupSettings />
         </div>
 
@@ -11655,18 +11670,31 @@ function isCompleteAddress(url: string): boolean {
   return !url || /^(https?:\/\/|md:)/i.test(url);
 }
 
-// The form is novalidate because a browser cannot point at a field in a section that is
-// not open. This opens the section of the first wrong field, then lets the browser explain it.
-function revealInvalidField(): boolean {
-  const fields = settingsFormRef.value?.querySelectorAll<HTMLInputElement>(
-    'input[type="url"]',
-  );
-  const wrong = Array.from(fields ?? []).find((field) => {
+function isFieldValid(field: HTMLInputElement): boolean {
+  if (field.type === "url") {
     field.setCustomValidity(
       isCompleteAddress(field.value) ? "" : t("admin.settingsUi.urlIncomplete"),
     );
-    return !field.checkValidity();
-  });
+  }
+  const { valid, stepMismatch, rangeUnderflow, rangeOverflow } = field.validity;
+  // An amount may have more decimals than one step of its arrows. A whole number may not.
+  const onlyFinerThanStep =
+    stepMismatch && field.step === "0.01" && !rangeUnderflow && !rangeOverflow;
+  return !field.willValidate || valid || onlyFinerThanStep;
+}
+
+// The form is novalidate because a browser cannot point at a field in a section that is
+// not open. This opens the section of the first wrong field, then lets the browser explain it.
+// Without a card name it checks the fields that the page's own save button sends.
+function revealInvalidField(card?: string): boolean {
+  const fields = settingsFormRef.value?.querySelectorAll<HTMLInputElement>(
+    'input[type="url"], input[type="number"]',
+  );
+  const wrong = Array.from(fields ?? []).find(
+    (field) =>
+      field.closest<HTMLElement>("[data-own-save]")?.dataset.ownSave === card &&
+      !isFieldValid(field),
+  );
   if (!wrong) return false;
 
   const tab = settingsTabForPanel(wrong.closest('[role="tabpanel"]')?.id ?? "");
@@ -11679,8 +11707,12 @@ function revealInvalidField(): boolean {
   return true;
 }
 
+// An emptied number field holds "", and the server then refuses all settings at once.
+function numberOr(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
 async function saveSettings() {
-  if (revealInvalidField()) return;
   saving.value = true;
   try {
     for (const [index, tier] of form.payment_recharge_bonus_tiers.entries()) {
@@ -11726,6 +11758,21 @@ async function saveSettings() {
 
     form.table_default_page_size = normalizedTableDefaultPageSize;
     form.table_page_size_options = normalizedTablePageSizeOptions;
+
+    const oauthSchedulingRate = form.openai_oauth_scheduling_rate_multiplier;
+    if (
+      oauthSchedulingRate !== "" &&
+      oauthSchedulingRate !== null &&
+      (!Number.isFinite(oauthSchedulingRate) || oauthSchedulingRate < 0)
+    ) {
+      appStore.showError(t("admin.settings.openaiExperimentalScheduler.oauthRateInvalid"));
+      return;
+    }
+    if (revealInvalidField()) return;
+    // This field goes away with the password reset switch, and then nobody can correct it.
+    if (!isCompleteAddress(form.frontend_url)) {
+      form.frontend_url = settingsBaseline.value?.form.frontend_url ?? "";
+    }
 
     const normalizedLoginAgreementDocuments =
       normalizeLoginAgreementDocumentsForSave();
@@ -11813,10 +11860,6 @@ async function saveSettings() {
       );
       return;
     }
-    // This field goes away with the password reset switch, and then nobody can correct it.
-    if (!isCompleteAddress(form.frontend_url)) {
-      form.frontend_url = settingsBaseline.value?.form.frontend_url ?? "";
-    }
     syncWeChatConnectMode();
     const wechatStoredMode = deriveWeChatConnectStoredMode(
       form.wechat_connect_open_enabled,
@@ -11830,16 +11873,6 @@ async function saveSettings() {
       );
     form.claude_oauth_system_prompt_blocks =
       claudeOAuthSystemPromptBlocksJSON;
-
-    const oauthSchedulingRate = form.openai_oauth_scheduling_rate_multiplier;
-    if (
-      oauthSchedulingRate !== "" &&
-      oauthSchedulingRate !== null &&
-      (!Number.isFinite(oauthSchedulingRate) || oauthSchedulingRate < 0)
-    ) {
-      appStore.showError(t("admin.settings.openaiExperimentalScheduler.oauthRateInvalid"));
-      return;
-    }
 
     const payload: UpdateSettingsRequest = {
       registration_enabled: form.registration_enabled,
@@ -11857,16 +11890,12 @@ async function saveSettings() {
       passkey_enabled: form.passkey_enabled,
       session_binding_enabled: form.session_binding_enabled,
       step_up_enabled: form.step_up_enabled,
-      // 清空数字框时 v-model.number 会得到空串，后端 int 字段解析空串会 400 拒绝整次保存；
-      // 空/非法值回退默认 180（与后端 parseAuditLogRetentionDays("") 语义一致，0 仍表示永久保留）。
-      audit_log_retention_days: Number.isFinite(form.audit_log_retention_days)
-        ? form.audit_log_retention_days
-        : 180,
+      audit_log_retention_days: numberOr(form.audit_log_retention_days, 180),
       login_agreement_enabled: form.login_agreement_enabled,
       login_agreement_mode: form.login_agreement_mode,
       login_agreement_updated_at: form.login_agreement_updated_at,
       login_agreement_documents: form.login_agreement_documents,
-      default_balance: form.default_balance,
+      default_balance: numberOr(form.default_balance, 0),
       affiliate_rebate_rate: Math.min(
         100,
         Math.max(0, Number(form.affiliate_rebate_rate) || 0),
@@ -11875,10 +11904,10 @@ async function saveSettings() {
       affiliate_rebate_duration_days: Math.max(0, Math.min(3650, Math.floor(Number(form.affiliate_rebate_duration_days) || 0))),
       affiliate_rebate_per_invitee_cap: Math.max(0, Number(form.affiliate_rebate_per_invitee_cap) || 0),
       affiliate_admin_recharge_enabled: form.affiliate_admin_recharge_enabled,
-      default_concurrency: form.default_concurrency,
+      default_concurrency: numberOr(form.default_concurrency, 1),
       default_subscriptions: normalizedDefaultSubscriptions,
       force_email_on_third_party_signup: form.force_email_on_third_party_signup,
-      default_user_rpm_limit: form.default_user_rpm_limit,
+      default_user_rpm_limit: numberOr(form.default_user_rpm_limit, 0),
       site_name: form.site_name,
       site_logo: form.site_logo,
       site_subtitle: form.site_subtitle,
@@ -11895,7 +11924,7 @@ async function saveSettings() {
       custom_endpoints: form.custom_endpoints,
       frontend_url: form.frontend_url,
       smtp_host: form.smtp_host,
-      smtp_port: form.smtp_port,
+      smtp_port: numberOr(form.smtp_port, 587),
       smtp_username: form.smtp_username,
       smtp_password: form.smtp_password || undefined,
       smtp_from_email: form.smtp_from_email,
@@ -11988,7 +12017,10 @@ async function saveSettings() {
       oidc_connect_use_pkce: form.oidc_connect_use_pkce,
       oidc_connect_validate_id_token: form.oidc_connect_validate_id_token,
       oidc_connect_allowed_signing_algs: form.oidc_connect_allowed_signing_algs,
-      oidc_connect_clock_skew_seconds: form.oidc_connect_clock_skew_seconds,
+      oidc_connect_clock_skew_seconds: numberOr(
+        form.oidc_connect_clock_skew_seconds,
+        120,
+      ),
       oidc_connect_require_email_verified:
         form.oidc_connect_require_email_verified,
       oidc_connect_userinfo_email_path: form.oidc_connect_userinfo_email_path,
@@ -12330,7 +12362,7 @@ async function testSmtpConnection() {
       : "";
     const result = await adminAPI.settings.testSmtpConnection({
       smtp_host: form.smtp_host,
-      smtp_port: form.smtp_port,
+      smtp_port: numberOr(form.smtp_port, 587),
       smtp_username: form.smtp_username,
       smtp_password: smtpPasswordForTest,
       smtp_use_tls: form.smtp_use_tls,
@@ -12362,7 +12394,7 @@ async function sendTestEmail() {
     const result = await adminAPI.settings.sendTestEmail({
       email: testEmailAddress.value,
       smtp_host: form.smtp_host,
-      smtp_port: form.smtp_port,
+      smtp_port: numberOr(form.smtp_port, 587),
       smtp_username: form.smtp_username,
       smtp_password: smtpPasswordForSend,
       smtp_from_email: form.smtp_from_email,
@@ -12457,6 +12489,7 @@ async function loadUpstreamBillingProbeSettings() {
 }
 
 async function saveUpstreamBillingProbeSettings() {
+  if (revealInvalidField("upstream-billing-probe")) return;
   upstreamBillingProbeSaving.value = true;
   try {
     const updated = await adminAPI.accounts.updateUpstreamBillingProbeSettings({
@@ -12491,6 +12524,7 @@ async function loadOllamaCloudUsageSettings() {
 }
 
 async function saveOllamaCloudUsageSettings() {
+  if (revealInvalidField("ollama-cloud-usage")) return;
   ollamaCloudUsageSaving.value = true;
   try {
     const updated = await adminAPI.accounts.updateOllamaCloudUsageSettings({
@@ -12522,6 +12556,7 @@ async function loadOpenCodeGoUsageSettings() {
 }
 
 async function saveOpenCodeGoUsageSettings() {
+  if (revealInvalidField("opencode-go-usage")) return;
   opencodeGoUsageSaving.value = true;
   try {
     const updated = await adminAPI.accounts.updateOpenCodeGoUsageSettings({
@@ -12552,6 +12587,7 @@ async function loadOverloadCooldownSettings() {
 }
 
 async function saveOverloadCooldownSettings() {
+  if (revealInvalidField("overload-cooldown")) return;
   overloadCooldownSaving.value = true;
   try {
     const updated = await adminAPI.settings.updateOverloadCooldownSettings({
@@ -12586,6 +12622,7 @@ async function loadPanelRateLimitSettings() {
 }
 
 async function savePanelRateLimitSettings() {
+  if (revealInvalidField("panel-rate-limit")) return;
   panelRateLimitSaving.value = true;
   try {
     const updated = await adminAPI.settings.updatePanelRateLimitSettings({
@@ -12623,6 +12660,7 @@ async function loadRateLimit429CooldownSettings() {
 }
 
 async function saveRateLimit429CooldownSettings() {
+  if (revealInvalidField("rate-limit-429")) return;
   rateLimit429CooldownSaving.value = true;
   try {
     const updated = await adminAPI.settings.updateRateLimit429CooldownSettings({
@@ -12657,6 +12695,7 @@ async function loadStreamTimeoutSettings() {
 }
 
 async function saveStreamTimeoutSettings() {
+  if (revealInvalidField("stream-timeout")) return;
   streamTimeoutSaving.value = true;
   try {
     const updated = await adminAPI.settings.updateStreamTimeoutSettings({
