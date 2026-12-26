@@ -14,7 +14,8 @@ import (
 )
 
 // Codex shortens a chat that no longer fits by itself, but only if the error has the code
-// context_length_exceeded. Before version 0.169 it looked for it only in a stream.
+// context_length_exceeded. Before version 0.169 it looked for it only in a stream. After
+// status 413 it sends the same request five more times.
 func TestCodexLearnsThatTheContextIsFull(t *testing.T) {
 	const (
 		openAIWords = "Your input exceeds the context window of this model. Please adjust your input and try again."
@@ -32,6 +33,9 @@ func TestCodexLearnsThatTheContextIsFull(t *testing.T) {
 		claude      = `{"type":"error","error":{"type":"invalid_request_error","message":"` + claudeWords + `"},"request_id":"req_1"}`
 		googleWords = "The input token count (1196265) exceeds the maximum number of tokens allowed (1048576)."
 		google      = `{"error":{"code":400,"message":"` + googleWords + `","status":"INVALID_ARGUMENT"}}`
+		tooLarge    = `{"type":"error","error":{"type":"request_too_large","message":"Request exceeds the maximum size"}}`
+		googleLarge = "Request payload size exceeds the limit: 20971520 bytes."
+		gatewaySays = "Request payload is too large"
 	)
 	chatGPT := service.Account{
 		ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth, Status: service.StatusActive, Schedulable: true,
@@ -68,6 +72,13 @@ func TestCodexLearnsThatTheContextIsFull(t *testing.T) {
 		{"Bedrock", bedrock, "claude-sonnet-4-6", 400, `{"message":"Input is too long for requested model."}`, "Input is too long for requested model."},
 		{"Gemini", geminiGroupAccounts()["Gemini"], "gemini-3.1-pro-high", 400, google, googleWords},
 		{"Antigravity", geminiGroupAccounts()["Antigravity"], "gemini-3.1-pro-high", 400, google, googleWords},
+		// Too many bytes, mostly from images. A shorter chat helps here as well.
+		{"OpenAI, too large", responsesAPIAccount(), "gpt-5.4", 413, `{"error":{"message":"Too large"}}`, gatewaySays},
+		{"passthrough, too large", passthrough, "gpt-5.4", 413, `{"error":{"message":"Too large"}}`, gatewaySays},
+		{"chat-only provider, too large", chatOnlyAccount(), "gpt-5.4", 413, `{"error":{"message":"Too large"}}`, gatewaySays},
+		{"Kimi, too large", nativeClaudeAccount(), "gpt-5.4", 413, tooLarge, gatewaySays},
+		{"Claude, too large", claudeKey, "claude-sonnet-4-6", 413, tooLarge, "Request exceeds the maximum size"},
+		{"Gemini, too large", geminiGroupAccounts()["Gemini"], "gemini-3.1-pro-high", 400, strings.Replace(google, googleWords, googleLarge, 1), googleLarge},
 	} {
 		request := func(stream bool) string {
 			return fmt.Sprintf(`{"model":%q,"stream":%t,"input":"hi"}`, tt.model, stream)

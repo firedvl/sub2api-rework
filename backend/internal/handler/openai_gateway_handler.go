@@ -3450,12 +3450,18 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 	}
 	if failoverErr.IsOpenAIRequestBodyTooLarge() {
 		service.SetOpsUpstreamError(c, http.StatusRequestEntityTooLarge, service.OpenAIRequestBodyTooLargeClientMessage, "")
-		h.handleStreamingAwareError(
+		code := ""
+		if isCodex(c) {
+			code = "context_length_exceeded" // see service.CodexSizeError
+		}
+		h.handleStreamingAwareErrorWithCode(
 			c,
 			http.StatusRequestEntityTooLarge,
 			"invalid_request_error",
+			code,
 			service.OpenAIRequestBodyTooLargeClientMessage,
 			streamStarted,
+			false,
 		)
 		return
 	}

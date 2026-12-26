@@ -32,8 +32,9 @@ func sendLateErrorsAsEvents(c *gin.Context) (restore func()) {
 type streamErrorWriter struct {
 	gin.ResponseWriter
 	c *gin.Context
-	// The flags are atomic because heartbeats write from another goroutine.
-	failed atomic.Bool
+	// These are atomic because heartbeats write from another goroutine.
+	// failed holds the status of an error that comes after the stream began.
+	failed atomic.Int32
 	// inStream tells that the client reads events. The header does not: error paths
 	// change it after the stream began.
 	inStream atomic.Bool
@@ -43,7 +44,7 @@ func (w *streamErrorWriter) Unwrap() http.ResponseWriter { return w.ResponseWrit
 
 func (w *streamErrorWriter) WriteHeader(status int) {
 	if status >= http.StatusBadRequest && w.inStream.Load() {
-		w.failed.Store(true)
+		w.failed.Store(int32(status))
 		return
 	}
 	w.ResponseWriter.WriteHeader(status)
@@ -62,8 +63,12 @@ func (w *streamErrorWriter) begin() {
 
 func (w *streamErrorWriter) Write(body []byte) (int, error) {
 	w.begin()
-	if w.failed.CompareAndSwap(true, false) || w.startStreamForCodex(body) {
-		if err := w.writeErrorEvent(body); err != nil {
+	status := int(w.failed.Swap(0))
+	if status == 0 {
+		status = w.startStreamForCodex(body)
+	}
+	if status != 0 {
+		if err := w.writeErrorEvent(body, status); err != nil {
 			return 0, err
 		}
 		return len(body), nil
@@ -81,19 +86,21 @@ func (w *streamErrorWriter) WriteString(body string) (int, error) {
 	return w.Write([]byte(body))
 }
 
-// startStreamForCodex opens the stream that Codex asked for, if the provider's context is
-// full. Before version 0.169, Codex shortened a chat only after a stream that failed.
-func (w *streamErrorWriter) startStreamForCodex(body []byte) bool {
+// startStreamForCodex opens the stream that Codex asked for, if the provider has no room
+// for the request, and returns the status that it replaces. Before version 0.169, Codex
+// shortened a chat only after a stream that failed.
+func (w *streamErrorWriter) startStreamForCodex(body []byte) int {
 	if !w.isErrorReply(body) || !w.c.GetBool(opsStreamKey) || !isCodex(w.c) {
-		return false
+		return 0
 	}
-	if _, tooLong := service.ResponsesContextError(body); !tooLong {
-		return false
+	status := w.Status()
+	if _, tooLong := service.CodexSizeError(body, status); !tooLong {
+		return 0
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.ResponseWriter.WriteHeader(http.StatusOK)
-	return true
+	return status
 }
 
 func (w *streamErrorWriter) isErrorReply(body []byte) bool {
@@ -118,7 +125,7 @@ func (w *streamErrorWriter) tellPromptTooLong(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 	if !isEvent && isCodex(w.c) {
-		told, tooLong := service.ResponsesContextError(body)
+		told, tooLong := service.CodexSizeError(body, w.Status())
 		if tooLong {
 			w.ResponseWriter.WriteHeader(http.StatusBadRequest)
 		}
@@ -139,8 +146,13 @@ func (w *streamErrorWriter) tellPromptTooLong(body []byte) ([]byte, bool) {
 	return reply, status != 0
 }
 
-func (w *streamErrorWriter) writeErrorEvent(body []byte) error {
+func (w *streamErrorWriter) writeErrorEvent(body []byte, status int) error {
 	service.MarkResponseCommitted(w.c)
+	if isCodex(w.c) {
+		if told, tooLong := service.CodexSizeError(body, status); tooLong {
+			body = told
+		}
+	}
 	reported := gjson.GetBytes(body, "error")
 	message := strings.TrimSpace(reported.Get("message").String())
 	if !gjson.ValidBytes(body) || message == "" {

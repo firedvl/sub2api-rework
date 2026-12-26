@@ -335,7 +335,7 @@ func buildOpenAIWSHTTPBridgeErrorEvent(statusCode int, message string) []byte {
 		message = "upstream request failed"
 	}
 	failure := map[string]any{"type": "upstream_error", "message": message}
-	if isOpenAIContextWindowError(message, nil) {
+	if statusCode == http.StatusRequestEntityTooLarge || isOpenAIContextWindowError(message, nil) {
 		// Codex shortens the chat after exactly this pair.
 		statusCode, failure["code"] = http.StatusBadRequest, "context_length_exceeded"
 	}

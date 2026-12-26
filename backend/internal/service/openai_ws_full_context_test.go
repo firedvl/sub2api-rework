@@ -28,6 +28,7 @@ func TestCodexLearnsOverWebSocketsThatTheContextIsFull(t *testing.T) {
 	}{
 		{"refused", http.StatusBadRequest, `{"error":{"message":"` + words + `","code":400}}`, "error", "error"},
 		{"refused with a server error", http.StatusInternalServerError, `{"error":{"message":"` + words + `","type":"server_error"}}`, "error", "error"},
+		{"too many bytes", http.StatusRequestEntityTooLarge, `{"error":{"message":"` + words + `"}}`, "error", "error"},
 		{"refused in the stream", http.StatusOK, `data: {"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"upstream_error","message":"` + words + `"}}}` + "\n\n", "response.failed", "response.error"},
 		{"an error event only", http.StatusOK, `data: {"type":"error","error":{"message":"` + words + `"}}` + "\n\n", "response.failed", "response.error"},
 	} {

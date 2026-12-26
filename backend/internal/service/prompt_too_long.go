@@ -71,9 +71,23 @@ func ResponsesContextError(payload []byte) ([]byte, bool) {
 	if gjson.GetBytes(payload, "response.error").Exists() {
 		path = "response.error"
 	}
-	if !isOpenAIContextWindowError(gjson.GetBytes(payload, path+".message").String(), nil) {
+	message := gjson.GetBytes(payload, path+".message").String()
+	if !isOpenAIContextWindowError(message, nil) && !strings.Contains(strings.ToLower(message), googleTooManyBytes) {
 		return nil, false
 	}
+	return withContextLengthCode(payload, path)
+}
+
+// CodexSizeError does the same for a reply to Codex with this status. A request of too
+// many bytes counts as well: Codex has no other way to make it smaller.
+func CodexSizeError(reply []byte, status int) ([]byte, bool) {
+	if status == http.StatusRequestEntityTooLarge && gjson.GetBytes(reply, "error").IsObject() {
+		return withContextLengthCode(reply, "error")
+	}
+	return ResponsesContextError(reply)
+}
+
+func withContextLengthCode(payload []byte, path string) ([]byte, bool) {
 	payload, err := sjson.SetBytes(payload, path+".code", "context_length_exceeded")
 	return payload, err == nil
 }
