@@ -14137,6 +14137,11 @@ watch(
   box-shadow: var(--operator-shadow-xs);
 }
 
+/* Text keeps its distance from the switch or button at the end of the row. */
+.settings-content .justify-between:not([class*="gap-"]) {
+  column-gap: 1rem;
+}
+
 /* One label size for every field and toggle row. */
 .settings-content .card label.font-medium {
   font-size: 0.875rem;
