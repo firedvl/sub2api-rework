@@ -51,12 +51,22 @@ const fakeAuthResponse = {
   user: { ...fakeUser },
 }
 
+function pendingRequest<T>() {
+  let resolve!: (response: T) => void
+  let reject!: (reason: unknown) => void
+  const request = new Promise<T>((accept, fail) => {
+    resolve = accept
+    reject = fail
+  })
+  return { request, resolve, reject }
+}
+
 describe('useAuthStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
     vi.useFakeTimers()
-    vi.clearAllMocks()
+    vi.resetAllMocks()
   })
 
   afterEach(() => {
@@ -136,6 +146,32 @@ describe('useAuthStore', () => {
   // --- logout ---
 
   describe('logout', () => {
+    it('clears the current session even when remote sign-out fails', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: 'password' })
+      mockLogout.mockRejectedValueOnce(new Error('network unavailable'))
+      await store.logout()
+      expect(store.isAuthenticated).toBe(false)
+      expect(localStorage.getItem('auth_token')).toBeNull()
+      expect(localStorage.getItem('refresh_token')).toBeNull()
+    })
+
+    it('keeps a replacement login when the earlier logout finishes', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: 'password' })
+      const old = pendingRequest<void>()
+      mockLogout.mockReturnValueOnce(old.request)
+      const result = store.logout()
+      mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, access_token: 'replacement', user: fakeAdminUser })
+      await store.login({ email: fakeAdminUser.email, password: 'password' })
+      old.resolve()
+      await result
+      expect(store.user).toEqual(fakeAdminUser)
+      expect(localStorage.getItem('auth_token')).toBe('replacement')
+    })
+
     it('注销后清除所有状态和 localStorage', async () => {
       mockLogin.mockResolvedValue(fakeAuthResponse)
       mockLogout.mockResolvedValue(undefined)
@@ -345,6 +381,120 @@ describe('useAuthStore', () => {
   // --- refreshUser ---
 
   describe('refreshUser', () => {
+    async function login() {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: 'password' })
+      return store
+    }
+
+    it('rejects a late profile without restoring admin data after logout', async () => {
+      const store = await login()
+      const old = pendingRequest<unknown>()
+      mockGetCurrentUser.mockReturnValueOnce(old.request)
+      const result = store.refreshUser()
+      await store.logout()
+      old.resolve({ data: { ...fakeAdminUser, run_mode: 'simple' } })
+      await expect(result).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(store.user).toBeNull()
+      expect(store.isAdmin).toBe(false)
+      expect(store.isSimpleMode).toBe(false)
+      expect(localStorage.getItem('auth_user')).toBeNull()
+    })
+
+    it('ignores an old 401 after another sign-in, even with the same token', async () => {
+      const store = await login()
+      const old = pendingRequest<unknown>()
+      mockGetCurrentUser.mockReturnValueOnce(old.request)
+      const result = store.refreshUser()
+      await store.logout()
+      await login()
+      old.reject({ status: 401 })
+      await expect(result).rejects.toMatchObject({ status: 401 })
+      expect(store.user).toEqual(fakeUser)
+      expect(localStorage.getItem('auth_token')).toBe(fakeAuthResponse.access_token)
+    })
+
+    it('leaves a restored session intact when an old profile request finishes', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, expires_in: 121 })
+      await store.login({ email: fakeUser.email, password: 'password' })
+      const old = pendingRequest<unknown>()
+      mockGetCurrentUser.mockReturnValueOnce(old.request).mockResolvedValueOnce({ data: fakeAdminUser })
+      const result = store.refreshUser()
+      localStorage.setItem('auth_token', 'restored')
+      localStorage.setItem('auth_user', JSON.stringify(fakeAdminUser))
+      localStorage.removeItem('refresh_token')
+      store.checkAuth()
+      old.resolve({ data: fakeUser })
+      await expect(result).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(store.user).toEqual(fakeAdminUser)
+      expect(localStorage.getItem('auth_user')).toBe(JSON.stringify(fakeAdminUser))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(mockRefreshToken).not.toHaveBeenCalled()
+    })
+
+    it('preserves a replacement OAuth login when the older callback finishes late', async () => {
+      const store = useAuthStore()
+      const old = pendingRequest<unknown>()
+      mockGetCurrentUser.mockReturnValueOnce(old.request).mockResolvedValueOnce({ data: fakeUser })
+      const result = store.setToken('old')
+      await store.setToken('new')
+      old.resolve({ data: fakeAdminUser })
+      await expect(result).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(store.token).toBe('new')
+      expect(store.user).toEqual(fakeUser)
+      expect(localStorage.getItem('auth_user')).toBe(JSON.stringify(fakeUser))
+      mockGetCurrentUser.mockResolvedValueOnce({ data: fakeUser })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mockGetCurrentUser).toHaveBeenCalledTimes(3)
+    })
+
+    it('respects the client session change signal and still clears a current 401', async () => {
+      const store = await login()
+      const changed = { status: 401, code: 'AUTH_SESSION_CHANGED' }
+      mockGetCurrentUser.mockRejectedValueOnce(changed).mockRejectedValueOnce({ status: 401 })
+      await expect(store.refreshUser()).rejects.toBe(changed)
+      expect(store.isAuthenticated).toBe(true)
+      await expect(store.refreshUser()).rejects.toMatchObject({ status: 401 })
+      expect(store.isAuthenticated).toBe(false)
+      expect(localStorage.getItem('auth_user')).toBeNull()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mockGetCurrentUser).toHaveBeenCalledTimes(2)
+    })
+
+    it('accepts a profile across a proactive rotation within the same session', async () => {
+      const store = useAuthStore()
+      const profile = pendingRequest<unknown>()
+      mockGetCurrentUser.mockReturnValueOnce(profile.request)
+      mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, expires_in: 121 })
+      mockRefreshToken.mockResolvedValueOnce({ ...fakeAuthResponse, access_token: 'rotated' })
+      await store.login({ email: fakeUser.email, password: 'password' })
+      const result = store.refreshUser()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(store.token).toBe('rotated')
+      profile.resolve({ data: { ...fakeUser, balance: 120 } })
+      await expect(result).resolves.toMatchObject({ balance: 120 })
+      expect(store.user?.balance).toBe(120)
+    })
+
+    it('discards a pending proactive refresh after logout without rescheduling', async () => {
+      const store = useAuthStore()
+      const rotation = pendingRequest<unknown>()
+      mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, expires_in: 121 })
+      mockRefreshToken.mockReturnValueOnce(rotation.request)
+      await store.login({ email: fakeUser.email, password: 'password' })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(mockRefreshToken).toHaveBeenCalledOnce()
+      await store.logout()
+      rotation.resolve({ ...fakeAuthResponse, access_token: 'rotated' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.token).toBeNull()
+      expect(localStorage.getItem('token_expires_at')).toBeNull()
+      await vi.advanceTimersByTimeAsync(3600_000)
+      expect(mockRefreshToken).toHaveBeenCalledOnce()
+    })
+
     it('刷新用户数据并更新 localStorage', async () => {
       mockLogin.mockResolvedValue(fakeAuthResponse)
       const store = useAuthStore()

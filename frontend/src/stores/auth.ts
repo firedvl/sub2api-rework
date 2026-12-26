@@ -74,6 +74,10 @@ function clearPendingAuthSessionStorage(): void {
   localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
 }
 
+function sessionChanged(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === 'AUTH_SESSION_CHANGED'
+}
+
 export const useAuthStore = defineStore('auth', () => {
   // ==================== State ====================
 
@@ -85,6 +89,14 @@ export const useAuthStore = defineStore('auth', () => {
   const pendingAuthSession = ref<PendingAuthSessionSummary | null>(null)
   let refreshIntervalId: ReturnType<typeof setInterval> | null = null
   let tokenRefreshTimeoutId: ReturnType<typeof setTimeout> | null = null
+  // Token rotation keeps the same session. A fresh login can reuse the same token.
+  let session = 0
+
+  function requireCurrentSession(started: number): void {
+    if (started !== session) {
+      throw Object.assign(new Error('Authentication session changed.'), { code: 'AUTH_SESSION_CHANGED' })
+    }
+  }
 
   // ==================== Computed ====================
 
@@ -115,6 +127,8 @@ export const useAuthStore = defineStore('auth', () => {
 
     if (savedToken && savedUser) {
       try {
+        session++
+        stopTokenRefresh()
         token.value = savedToken
         user.value = JSON.parse(savedUser)
         refreshTokenValue.value = savedRefreshToken
@@ -122,7 +136,7 @@ export const useAuthStore = defineStore('auth', () => {
 
         // Immediately refresh user data from backend (async, don't block)
         refreshUser().catch((error) => {
-          console.error('Failed to refresh user on init:', error)
+          if (!sessionChanged(error)) console.error('Failed to refresh user on init:', error)
         })
 
         // Start auto-refresh interval for user data
@@ -151,7 +165,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshIntervalId = setInterval(() => {
       if (token.value) {
         refreshUser().catch((error) => {
-          console.error('Auto-refresh user failed:', error)
+          if (!sessionChanged(error)) console.error('Auto-refresh user failed:', error)
         })
       }
     }, AUTO_REFRESH_INTERVAL)
@@ -212,8 +226,10 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
 
+    const started = session
     try {
       const response = await authAPI.refreshToken()
+      if (started !== session) return
 
       // Update state
       token.value = response.access_token
@@ -297,6 +313,8 @@ export const useAuthStore = defineStore('auth', () => {
    * Internal helper function
    */
   function setAuthFromResponse(response: AuthResponse): void {
+    session++
+    stopTokenRefresh()
     // Store token and user
     token.value = response.access_token
 
@@ -355,6 +373,7 @@ export const useAuthStore = defineStore('auth', () => {
    * @param newToken - 后端签发的 JWT access token
    */
   async function setToken(newToken: string): Promise<User> {
+    const started = ++session
     // Clear any previous state first (avoid mixing sessions)
     // Note: Don't clear localStorage here as OAuth callback may have set refresh_token
     stopAutoRefresh()
@@ -378,6 +397,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     try {
       const userData = await refreshUser()
+      requireCurrentSession(started)
       startAutoRefresh()
 
       // Start proactive token refresh if we have refresh token and expiry info
@@ -389,7 +409,9 @@ export const useAuthStore = defineStore('auth', () => {
       clearPendingAuthSession()
       return userData
     } catch (error) {
-      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      if (started === session && !sessionChanged(error)) {
+        clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      }
       throw error
     }
   }
@@ -414,6 +436,7 @@ export const useAuthStore = defineStore('auth', () => {
    * Clears all authentication state and persisted data
    */
   async function logout(): Promise<void> {
+    const started = session
     try {
       // Call API logout (revokes refresh token on server)
       await authAPI.logout()
@@ -421,8 +444,8 @@ export const useAuthStore = defineStore('auth', () => {
       // 服务端吊销失败（网络/5xx/超时）不应阻止本地登出，否则用户点了退出仍处于登录态。
       console.warn('Logout API call failed, clearing local session anyway', err)
     } finally {
-      // Always clear local state (tokens, user data, refresh timers)
-      clearAuth()
+      // A sign-in can finish while the old session is being revoked.
+      if (started === session) clearAuth()
     }
   }
 
@@ -437,8 +460,10 @@ export const useAuthStore = defineStore('auth', () => {
       throw new Error('Not authenticated')
     }
 
+    const started = session
     try {
       const response = await authAPI.getCurrentUser()
+      requireCurrentSession(started)
       if (response.data.run_mode) {
         runMode.value = response.data.run_mode
       }
@@ -451,7 +476,7 @@ export const useAuthStore = defineStore('auth', () => {
       return userData
     } catch (error) {
       // If refresh fails with 401, clear auth state
-      if ((error as { status?: number }).status === 401) {
+      if (started === session && !sessionChanged(error) && (error as { status?: number } | null)?.status === 401) {
         clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
       }
       throw error
@@ -463,6 +488,7 @@ export const useAuthStore = defineStore('auth', () => {
    * Internal helper function
    */
   function clearAuth(options?: { preservePendingAuthSession?: boolean }): void {
+    session++
     // Stop auto-refresh
     stopAutoRefresh()
     // Stop token refresh
