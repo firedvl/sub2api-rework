@@ -27,6 +27,7 @@ type Service struct {
 	fetcher    ManifestFetcher
 	store      *stateStore
 	healthHTTP *http.Client
+	freeBytes  func(string) (uint64, error)
 	now        func() time.Time
 	statusMu   sync.RWMutex
 	statusErr  *updatecontract.UpdaterStatus
@@ -51,7 +52,7 @@ func NewService(policy Policy, runner CommandRunner, fetcher ManifestFetcher) (*
 		fetcher = NewHTTPManifestFetcher(policy.ManifestBaseURL)
 	}
 	service := &Service{
-		policy: policy, runner: runner, fetcher: fetcher, store: newStateStore(policy), now: time.Now,
+		policy: policy, runner: runner, fetcher: fetcher, store: newStateStore(policy), now: time.Now, freeBytes: diskFreeBytes,
 		healthHTTP: &http.Client{
 			Timeout:       5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -164,6 +165,15 @@ func (s *Service) Start(action updatecontract.Operation, request updatecontract.
 		return nil, fmt.Errorf("target version must be newer than the installed version")
 	}
 
+	// Accepting an install clears the rollback target. Accepting a rescue
+	// puts the application into critical state even on a preflight failure.
+	if action == updatecontract.OperationInstall || (action == updatecontract.OperationPrepareRecovery && !reuseRescue(state.Recovery)) {
+		if err := s.checkSpaceAt(s.policy.BackupDirectory); err != nil {
+			lock.release()
+			return nil, fmt.Errorf("backup destination: %w", err)
+		}
+	}
+
 	operationID, err := newOperationID()
 	if err != nil {
 		lock.release()
@@ -190,7 +200,7 @@ func (s *Service) Start(action updatecontract.Operation, request updatecontract.
 	}
 	if action == updatecontract.OperationPrepareRecovery && state.Recovery != nil {
 		state.Recovery.AuthorizationID = operationID
-		if state.Recovery.Phase != recoveryRestoring && state.Recovery.Phase != recoveryDatabaseRestored {
+		if !reuseRescue(state.Recovery) {
 			state.Recovery.Phase = recoveryPreparing
 		}
 	}
@@ -315,6 +325,10 @@ func (s *Service) install(ctx context.Context, version string, summary *updateco
 	}
 	if err := s.pullAndVerify(ctx, manifest); err != nil {
 		return err
+	}
+	// The image pull may have consumed space on the backup volume.
+	if err := s.checkSpaceAt(s.policy.BackupDirectory); err != nil {
+		return fmt.Errorf("backup destination: %w", err)
 	}
 	if err := s.quiesceApplication(ctx); err != nil {
 		return s.resumeUnchangedSource(summary, state, currentMigration, "application quiescence failed")

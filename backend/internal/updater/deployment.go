@@ -80,7 +80,7 @@ func (s *Service) preflight(ctx context.Context, manifest *updatecontract.Manife
 	if err := s.validateDeploymentFiles(ctx); err != nil {
 		return 0, safeDeploymentValidationError(err)
 	}
-	if err := s.checkDiskSpace(); err != nil {
+	if err := s.checkSpaceAt(s.policy.DeploymentDirectory); err != nil {
 		return 0, err
 	}
 	if err := s.checkBackupWritable(); err != nil {
@@ -125,7 +125,7 @@ func (s *Service) preflightRecovery(ctx context.Context) error {
 	if err := s.validateDeploymentFiles(ctx); err != nil {
 		return safeDeploymentValidationError(err)
 	}
-	if err := s.checkDiskSpace(); err != nil {
+	if err := s.checkSpaceAt(s.policy.DeploymentDirectory); err != nil {
 		return err
 	}
 	if err := s.runDocker(ctx, nil, io.Discard, "version", "--format", "{{.Server.Version}}"); err != nil {
@@ -298,12 +298,19 @@ func containsString(values []string, wanted string) bool {
 	return false
 }
 
-func (s *Service) checkDiskSpace() error {
+func diskFreeBytes(path string) (uint64, error) {
 	var stat syscall.Statfs_t
-	if err := syscall.Statfs(s.policy.DeploymentDirectory, &stat); err != nil {
+	if err := syscall.Statfs(path, &stat); err != nil {
+		return 0, err
+	}
+	return uint64(stat.Bavail) * uint64(stat.Bsize), nil
+}
+
+func (s *Service) checkSpaceAt(path string) error {
+	available, err := s.freeBytes(path)
+	if err != nil {
 		return fmt.Errorf("read free disk space")
 	}
-	available := uint64(stat.Bavail) * uint64(stat.Bsize)
 	if available < s.policy.MinimumFreeBytes {
 		return fmt.Errorf("insufficient free disk space")
 	}

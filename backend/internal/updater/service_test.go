@@ -568,6 +568,75 @@ func TestInstallPreflightFailureDoesNotMutateDeployment(t *testing.T) {
 	require.False(t, runner.hasCall("/app/sub2api --migrate"))
 }
 
+func TestBackupSpaceBeforeQuiescence(t *testing.T) {
+	for _, scenario := range []string{"install", "after pull", "new rescue"} {
+		t.Run(scenario, func(t *testing.T) {
+			runner := &fakeRunner{}
+			svc, policy := newUpdaterTestService(t, runner)
+			prepareUpdater(t, svc)
+			action, request := updatecontract.OperationInstall, installRequest()
+			if scenario == "new rescue" {
+				_, err := svc.Start(action, request)
+				require.NoError(t, err)
+				require.Equal(t, updatecontract.UpdaterStateSucceeded, waitForUpdater(t, svc, 5*time.Second).State)
+				action = updatecontract.OperationPrepareRecovery
+				request = updatecontract.OperationRequest{Version: policy.InitialInstalledVersion, Actor: "admin:1",
+					Confirmation: "PREPARE RECOVERY " + policy.InitialInstalledVersion}
+			}
+			checked := false
+			svc.freeBytes = func(path string) (uint64, error) {
+				if path == policy.BackupDirectory {
+					if scenario != "after pull" || checked {
+						return 0, nil
+					}
+					checked = true
+				}
+				return policy.MinimumFreeBytes, nil
+			}
+			before, err := svc.Status()
+			require.NoError(t, err)
+			stops := runner.stopCount
+			_, err = svc.Start(action, request)
+			if err == nil {
+				after := waitForUpdater(t, svc, 5*time.Second)
+				require.Equal(t, "after pull", scenario)
+				require.Equal(t, updatecontract.UpdaterStateFailed, after.State)
+				require.Contains(t, after.LastError, "disk space")
+			} else {
+				require.NotEqual(t, "after pull", scenario)
+				require.ErrorContains(t, err, "disk space")
+				after, statusErr := svc.Status()
+				require.NoError(t, statusErr)
+				require.Equal(t, before, after)
+			}
+			require.Equal(t, stops, runner.stopCount)
+			require.False(t, runner.applicationStopped)
+		})
+	}
+}
+
+func TestRollbackAndExistingRescueDoNotRequireSpaceForNewDump(t *testing.T) {
+	svc, runner, state := installedRecoveryFixture(t)
+	state.Recovery.Phase = recoveryRestoring
+	require.NoError(t, svc.store.save(state))
+	svc.freeBytes = func(path string) (uint64, error) {
+		if path == svc.policy.BackupDirectory {
+			return 0, nil
+		}
+		return svc.policy.MinimumFreeBytes, nil
+	}
+	runner.failBackup = true
+	_, err := svc.preflightRollback(t.Context())
+	require.NoError(t, err)
+	prepareRecovery(t, svc)
+	after, err := svc.store.load(svc.policy.InitialInstalledVersion, svc.policy.InitialMigration, Version)
+	require.NoError(t, err)
+	require.Equal(t, state.Recovery.Rescue, after.Recovery.Rescue)
+	_, err = svc.Start(updatecontract.OperationRecover, recoverRequest(svc))
+	require.NoError(t, err)
+	require.Equal(t, updatecontract.UpdaterStateSucceeded, waitForUpdater(t, svc, 5*time.Second).State)
+}
+
 func TestBackupFailureAbortsBeforeEnvironmentMutation(t *testing.T) {
 	runner := &fakeRunner{}
 	service, policy := newUpdaterTestService(t, runner)

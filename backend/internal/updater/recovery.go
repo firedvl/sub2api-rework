@@ -72,6 +72,10 @@ func (s *Service) validateArchive(ctx context.Context, backup *backupMetadata) e
 	return nil
 }
 
+func reuseRescue(r *recoveryMetadata) bool {
+	return r != nil && (r.Phase == recoveryRestoring || r.Phase == recoveryDatabaseRestored)
+}
+
 func (s *Service) prepareRecovery(ctx context.Context, summary *updatecontract.OperationSummary, state *persistedState) error {
 	state.Status.State = updatecontract.UpdaterStateCritical
 	if err := s.auditEvent(state, "recovery_preparation_started"); err != nil {
@@ -95,7 +99,7 @@ func (s *Service) prepareRecovery(ctx context.Context, summary *updatecontract.O
 	}
 	// Reuse the original rescue while retrying a partial restore. Never dump a
 	// partially recreated database over the last known current-data snapshot.
-	if r := state.Recovery; r != nil && (r.Phase == recoveryRestoring || r.Phase == recoveryDatabaseRestored) {
+	if r := state.Recovery; reuseRescue(r) {
 		if err := s.validateRecoveryBackup(r.Rescue); err != nil {
 			return fmt.Errorf("recorded rescue backup is invalid")
 		}
