@@ -3,10 +3,8 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log"
 	"testing"
 	"time"
 
@@ -17,10 +15,8 @@ import (
 )
 
 func TestGeminiSignInDoesNotLogTheProxyPassword(t *testing.T) {
-	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs, stop := captureStructuredLog(t)
+	defer stop()
 
 	proxies := &mockGeminiProxyRepo{getByIDFunc: func(context.Context, int64) (*Proxy, error) {
 		return &Proxy{Protocol: "http", Host: "proxy.example.com", Port: 3128, Username: "operator", Password: "s3cret-pass"}, nil
@@ -39,6 +35,6 @@ func TestGeminiSignInDoesNotLogTheProxyPassword(t *testing.T) {
 
 	require.ErrorContains(t, err, "stop here")
 	require.Equal(t, "http://operator:s3cret-pass@proxy.example.com:3128", usedProxy)
-	require.Contains(t, logs.String(), "proxy.example.com:3128")
-	require.NotContains(t, logs.String(), "s3cret")
+	require.True(t, logs.ContainsMessage("proxy.example.com:3128"))
+	require.False(t, logs.ContainsMessage("s3cret"))
 }
