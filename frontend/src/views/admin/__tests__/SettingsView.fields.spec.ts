@@ -95,7 +95,7 @@ function lastPayload() {
 }
 
 // The first input beside or below a label.
-function field(wrapper: VueWrapper, label: string) {
+function field(wrapper: VueWrapper | DOMWrapper<Element>, label: string) {
   const text = wrapper.findAll("label").find((node) => node.text().startsWith(label));
   let around: Element | null = text?.element ?? null;
   while (around && !around.querySelector("input")) around = around.parentElement;
@@ -445,5 +445,18 @@ describe("SettingsView: cards with their own save button", () => {
     await flushPromises();
     expect(minutesOf(wrapper).element.value).toBe("10");
     expect(unsaved(wrapper)).toBe(false);
+  });
+});
+
+describe("SettingsView: mail server", () => {
+  it("can be set up and tested without email verification", async () => {
+    const wrapper = await mountSettings({
+      email_verify_enabled: false,
+      smtp_host: "smtp.example.com",
+    });
+    await openTab(wrapper, "email");
+    const panel = wrapper.get("#settings-panel-email");
+    expect(field(panel, "SMTP Host").element.value).toBe("smtp.example.com");
+    expect(panel.text()).toContain("Send Test Email");
   });
 });

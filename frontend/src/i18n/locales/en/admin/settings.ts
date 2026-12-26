@@ -129,8 +129,6 @@ export default {
           },
         },
       },
-      emailTabDisabledTitle: 'Email Verification Not Enabled',
-      emailTabDisabledHint: 'Enable email verification in the Security tab to configure SMTP settings.',
       registration: {
         title: 'Registration Settings',
         description: 'Control user registration and verification',
@@ -990,7 +988,7 @@ export default {
       },
       smtp: {
         title: 'SMTP Settings',
-        description: 'Configure email sending for verification codes',
+        description: 'The mail server for verification codes, password resets, reminders and alerts',
         testConnection: 'Test Connection',
         testing: 'Testing...',
         host: 'SMTP Host',
