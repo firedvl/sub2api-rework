@@ -6,10 +6,10 @@
       @click="toggle"
       :disabled="disabled"
       :aria-expanded="isOpen"
-      :aria-haspopup="true"
+      aria-haspopup="listbox"
       :id="id"
-      :aria-label="ariaLabel ?? 'Select option'"
-      :aria-describedby="ariaDescribedby"
+      :aria-label="ariaLabel"
+      :aria-describedby="describedBy"
       :class="[
         'select-trigger operator-control',
         isOpen && 'select-trigger-open',
@@ -22,7 +22,7 @@
       @keydown.enter.prevent="onTriggerKeyDown"
       @keydown.esc.prevent="onTriggerKeyDown"
     >
-      <span class="select-value">
+      <span :id="valueId" class="select-value">
         <slot name="selected" :option="selectedOption">
           {{ selectedLabel }}
         </slot>
@@ -32,7 +32,7 @@
         class="select-clear"
         role="button"
         tabindex="-1"
-        aria-label="Clear selection"
+        :aria-label="t('common.clear')"
         @click.stop="clearSelection"
         @mousedown.stop
         @keydown.enter.stop.prevent="clearSelection"
@@ -59,6 +59,7 @@
           :style="dropdownStyle"
           role="listbox"
           tabindex="-1"
+          :aria-activedescendant="activeOptionId"
           @click.stop
           @mousedown.stop
           @keydown="onDropdownKeyDown"
@@ -72,6 +73,7 @@
               type="text"
               :placeholder="searchPlaceholderText"
               :aria-label="searchPlaceholderText"
+              :aria-activedescendant="activeOptionId"
               class="select-search-input"
               @click.stop
             />
@@ -81,6 +83,7 @@
           <div class="select-options" ref="optionsListRef">
             <div
               v-for="(option, index) in filteredOptions"
+              :id="optionId(index)"
               :key="`${typeof getOptionValue(option)}:${String(getOptionValue(option) ?? '')}`"
               role="option"
               :aria-selected="isSelected(option)"
@@ -195,6 +198,13 @@ const dropdownRef = ref<HTMLElement | null>(null)
 const optionsListRef = ref<HTMLElement | null>(null)
 const dropdownPosition = ref<'bottom' | 'top'>('bottom')
 const triggerRect = ref<DOMRect | null>(null)
+// aria-label hides the chosen value from screen readers, so the value is added as a description.
+const valueId = `${instanceId}-value`
+const describedBy = computed(() =>
+  [props.ariaLabel && valueId, props.ariaDescribedby].filter(Boolean).join(' ') || undefined
+)
+const optionId = (index: number) => `${instanceId}-option-${index}`
+const activeOptionId = computed(() => focusedIndex.value >= 0 ? optionId(focusedIndex.value) : undefined)
 const dropdownViewportPadding = 8
 const dropdownMinimumWidth = 200
 
