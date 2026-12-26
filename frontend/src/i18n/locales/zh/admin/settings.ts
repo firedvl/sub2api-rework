@@ -525,7 +525,7 @@ export default {
         rewriteMessageCacheControl: '由网关管理 Claude 提示词缓存',
         rewriteMessageCacheControlHint: '如果 Codex 或其他 OpenAI 格式的客户端使用 Claude 账号，请开启。它们无法要求 Claude 缓存，由网关代为标记：重复输入只需原价的 2.5%–10%，新输入贵 25%。在 OAuth/Setup Token 账号上，还会替换 Claude Code 以外客户端自带的 cache_control。默认关闭。',
         clientDatelineNormalization: '客户端 dateline 归一化',
-        clientDatelineNormalizationHint: '默认开启。将 Anthropic OAuth/Setup Token 请求体中 "Today\'s date is …" 语句里的撇号与日期分隔符还原为 ASCII 撇号 + 短横线 (2026-07-01) 的规范形态，抹除某些客户端在检测到非官方 base URL 时注入的隐写指纹位。仅作用于 system prompt 与 <system-reminder> 块内，API Key 账号不受影响。',
+        clientDatelineNormalizationHint: '部分客户端发现经过网关时，会在 "Today\'s date is …" 一句中隐藏标记。开启后，发往 OAuth/Setup Token 账号的请求会清除该标记。默认开启。',
         antigravityUserAgentVersion: 'Antigravity UA 版本',
         antigravityUserAgentVersionPlaceholder: '1.23.2',
         antigravityUserAgentVersionHint: '留空时使用 ANTIGRAVITY_USER_AGENT_VERSION 或内置默认值 1.23.2；填写后后台设置优先。',
@@ -748,7 +748,6 @@ export default {
         urlPlaceholder: 'https://example.com/page',
         hideOpenButton: '隐藏“新窗口打开”按钮',
         iconSvg: 'SVG 图标',
-        iconSvgPlaceholder: '<svg>...</svg>',
         iconPreview: '图标预览',
         uploadSvg: '上传 SVG',
         removeSvg: '清除',
@@ -1088,7 +1087,7 @@ export default {
         keyCopied: '密钥已复制到剪贴板',
         keyWarning: '此密钥仅显示一次，请立即复制保存。',
         securityWarning: '警告：此密钥拥有完整的管理员权限，请妥善保管。',
-        usage: '使用方法：在请求头中添加 x-api-key: <your-admin-api-key>'
+        usage: '使用方法：放在请求头 x-api-key 中。'
       },
       overloadCooldown: {
         title: '529 过载冷却',

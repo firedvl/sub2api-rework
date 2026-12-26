@@ -532,7 +532,7 @@ export default {
         rewriteMessageCacheControl: 'Claude Prompt Caching by the Gateway',
         rewriteMessageCacheControlHint: 'Turn this on if Codex or other OpenAI-format clients use Claude accounts. They cannot ask Claude to cache, so the gateway does it for them: repeated input then costs 2.5–10% of the normal price, new input 25% more. On OAuth/Setup Token accounts it also replaces the cache_control marks of clients other than Claude Code. Default off.',
         clientDatelineNormalization: 'Client Dateline Normalization',
-        clientDatelineNormalizationHint: 'Default on. Rewrites the "Today\'s date is …" sentence in Anthropic OAuth/Setup Token requests back to a canonical ASCII apostrophe and hyphen date format, erasing steganographic fingerprint bits some clients inject when they detect a non-official base URL. Applies to system prompts and <system-reminder> blocks only; API-Key accounts are unaffected.',
+        clientDatelineNormalizationHint: 'When some clients notice a gateway, they hide a mark in the sentence "Today\'s date is …". On: the mark is removed from requests to OAuth and Setup Token accounts. Default on.',
         antigravityUserAgentVersion: 'Antigravity UA Version',
         antigravityUserAgentVersionPlaceholder: '1.23.2',
         antigravityUserAgentVersionHint: 'Leave empty to use ANTIGRAVITY_USER_AGENT_VERSION or the built-in default 1.23.2; when set, the admin setting takes precedence.',
@@ -754,7 +754,6 @@ export default {
         urlPlaceholder: 'https://example.com/page',
         hideOpenButton: 'Hide the “Open in new tab” button',
         iconSvg: 'SVG Icon',
-        iconSvgPlaceholder: '<svg>...</svg>',
         iconPreview: 'Icon Preview',
         uploadSvg: 'Upload SVG',
         removeSvg: 'Remove',
@@ -1095,7 +1094,7 @@ export default {
         keyCopied: 'Key copied to clipboard',
         keyWarning: 'This key will only be shown once. Please copy it now.',
         securityWarning: 'Warning: This key provides full admin access. Keep it secure.',
-        usage: 'Usage: Add to request header - x-api-key: <your-admin-api-key>'
+        usage: 'Send it in the request header x-api-key.'
       },
       overloadCooldown: {
         title: '529 Overload Cooldown',
