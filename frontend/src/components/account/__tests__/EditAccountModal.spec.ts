@@ -332,6 +332,40 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each(['active', 'inactive', 'error'])('omits unchanged %s status when renaming an account', async (status) => {
+    const account = { ...buildAccount(), status }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    await wrapper.get('input[type="text"]').setValue('Renamed')
+    // A concurrent pause or recovery can also refresh the same account object in place.
+    account.status = status === 'active' ? 'inactive' : 'active'
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenCalledWith(account.id, expect.objectContaining({ name: 'Renamed' }))
+    expect(updateAccountMock.mock.calls[0][1]).not.toHaveProperty('status')
+    wrapper.unmount()
+  })
+
+  it('sends deliberate status changes and resets the comparison when the modal reopens', async () => {
+    const account = buildAccount()
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const statusSelect = () => wrapper.findAll('select').find((select) => select.find('option[value="inactive"]').exists())!
+    await statusSelect().setValue('inactive')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenCalledWith(account.id, expect.objectContaining({ status: 'inactive' }))
+
+    await wrapper.setProps({ show: false })
+    account.status = 'inactive'
+    await wrapper.setProps({ show: true })
+    await statusSelect().setValue('active')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenLastCalledWith(account.id, expect.objectContaining({ status: 'active' }))
+    wrapper.unmount()
+  })
+
   it('passes existing non-identity mappings to the whitelist selector and preserves them on save', async () => {
     const account = buildAccount()
     account.credentials.model_mapping = { 'gpt-5.2': 'gpt-5.2', 'gpt-latest': 'deepseek-chat' }

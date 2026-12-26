@@ -3789,6 +3789,7 @@ const form = reactive({
   group_ids: [] as number[],
   expires_at: null as number | null
 })
+let initialStatus = form.status
 
 const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
   upstreamBillingRateSyncEnabled.value = enabled
@@ -3896,6 +3897,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   form.status = (newAccount.status === 'active' || newAccount.status === 'inactive' || newAccount.status === 'error')
     ? newAccount.status
     : 'active'
+  initialStatus = form.status
   form.group_ids = newAccount.group_ids || []
   form.expires_at = newAccount.expires_at ?? null
 
@@ -4887,6 +4889,8 @@ const handleSubmit = async () => {
 	}
 
   const updatePayload: Record<string, unknown> = { ...form }
+  // Keep a pause or recovery that occurred while the operator was editing other fields.
+  if (form.status === initialStatus) delete updatePayload.status
   try {
     // 后端期望 proxy_id: 0 表示清除代理，而不是 null
     if (updatePayload.proxy_id === null) {
