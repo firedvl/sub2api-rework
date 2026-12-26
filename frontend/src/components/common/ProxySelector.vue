@@ -4,6 +4,7 @@
       ref="triggerRef"
       type="button"
       @click="toggle"
+      :aria-expanded="isOpen"
       :disabled="disabled"
       :class="[
         'select-trigger operator-control',
@@ -34,7 +35,9 @@
               v-model="searchQuery"
               type="text"
               :placeholder="t('admin.proxies.searchProxies')"
+              :aria-label="t('admin.proxies.searchProxies')"
               class="select-search-input"
+              @keydown.enter.stop.prevent
               @click.stop
             />
           </div>
@@ -68,23 +71,29 @@
         <!-- Options list -->
         <div class="select-options">
           <!-- No Proxy option -->
-          <div
+          <button
+            type="button"
+            :aria-pressed="modelValue === null"
             @click="selectOption(null)"
             :class="['select-option operator-menu-item', modelValue === null && 'select-option-selected']"
           >
             <span class="select-option-label">{{ t('admin.accounts.noProxy') }}</span>
             <Icon v-if="modelValue === null" name="check" size="sm" class="operator-menu-check" />
-          </div>
+          </button>
 
           <!-- Proxy options -->
           <div
             v-for="proxy in filteredProxies"
             :key="proxy.id"
-            @click="selectOption(proxy.id)"
             :class="['select-option operator-menu-item', modelValue === proxy.id && 'select-option-selected']"
           >
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="proxy-choice min-w-0 flex-1 text-left"
+              :aria-pressed="modelValue === proxy.id"
+              @click="selectOption(proxy.id)"
+            >
+              <span class="flex items-center gap-2">
                 <span class="truncate font-medium">{{ proxy.name }}</span>
                 <!-- Account count badge -->
                 <span
@@ -113,11 +122,11 @@
                     {{ t('admin.proxies.testFailed') }}
                   </span>
                 </template>
-              </div>
-              <div class="truncate text-xs text-gray-500 dark:text-gray-400">
+              </span>
+              <span class="block truncate text-xs text-gray-500 dark:text-gray-400">
                 {{ proxy.protocol }}://{{ proxy.host }}:{{ proxy.port }}
-              </div>
-            </div>
+              </span>
+            </button>
 
             <!-- Individual test button -->
             <button
@@ -125,6 +134,7 @@
               @click.stop="handleTestProxy(proxy)"
               :disabled="testingProxyIds.has(proxy.id)"
               class="test-btn"
+              :aria-label="`${t('admin.proxies.testConnection')} ${proxy.name}`"
               :title="t('admin.proxies.testConnection')"
             >
               <svg
@@ -251,6 +261,7 @@ const selectOption = (value: number | null) => {
   emit('update:modelValue', value)
   isOpen.value = false
   searchQuery.value = ''
+  triggerRef.value?.focus()
 }
 
 const handleTestProxy = async (proxy: Proxy) => {
@@ -427,6 +438,7 @@ onUnmounted(() => {
 }
 
 .test-btn {
+  position: relative;
   padding: 0.25rem;
 }
 
@@ -449,6 +461,8 @@ onUnmounted(() => {
 }
 
 .select-option {
+  position: relative;
+  width: 100%;
   display: flex;
   min-height: 2.25rem;
   align-items: center;
@@ -460,6 +474,13 @@ onUnmounted(() => {
   cursor: pointer;
   font-size: 0.875rem;
   transition: background-color var(--operator-duration-fast) var(--operator-ease-out);
+}
+
+/* Keep the row padding clickable. The separate test button paints above this target. */
+.proxy-choice::after {
+  content: '';
+  position: absolute;
+  inset: 0;
 }
 
 .select-option:hover {
