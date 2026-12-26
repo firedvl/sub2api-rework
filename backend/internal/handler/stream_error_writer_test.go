@@ -40,6 +40,8 @@ func TestErrorAfterWaitingIsReadable(t *testing.T) {
 		Credentials: map[string]any{"access_token": "token"},
 		Extra:       map[string]any{"codex_cli_only": true},
 	}
+	passthrough := responsesAPIAccount()
+	passthrough.Extra = map[string]any{"openai_passthrough": true}
 	tests := []struct {
 		name, path, body string
 		account          service.Account
@@ -49,6 +51,7 @@ func TestErrorAfterWaitingIsReadable(t *testing.T) {
 		{"chat from a responses upstream", "/v1/chat/completions", chat, responsesAPIAccount(), "error", "prompt is too long"},
 		{"chat rejected by the gateway", "/v1/chat/completions", chat, codexOnly, "error", "This account only allows Codex official clients"},
 		{"responses", "/v1/responses", responses, responsesAPIAccount(), "response.failed", "prompt is too long"},
+		{"responses, passthrough", "/v1/responses", responses, passthrough, "response.failed", "prompt is too long"},
 		{"responses from a chat upstream", "/v1/responses", responses, chatOnlyAccount(), "response.failed", "prompt is too long"},
 		{"responses rejected by the gateway", "/v1/responses", responses, codexOnly, "response.failed", "This account only allows Codex official clients"},
 		{"messages from a responses upstream", "/v1/messages", messagesRequest(true), responsesAPIAccount(), "error", "prompt is too long"},
@@ -91,6 +94,22 @@ func TestLateErrorBecomesAnEvent(t *testing.T) {
 			start(c)
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "no"}})
 		}, http.StatusOK, started + "event: error\ndata: {\"error\":{\"message\":\"no\"}}\n\n"},
+		{"the header changed after the stream began", func(c *gin.Context) {
+			start(c)
+			c.Header("Content-Type", "application/json; charset=utf-8")
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "no"}})
+		}, http.StatusOK, started + "event: error\ndata: {\"error\":{\"message\":\"no\"}}\n\n"},
+		{"the stream began with an empty flush", func(c *gin.Context) {
+			c.Header("Content-Type", "text/event-stream")
+			c.Writer.Flush()
+			c.Header("Content-Type", "application/json; charset=utf-8")
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "no"}})
+		}, http.StatusOK, "event: error\ndata: {\"error\":{\"message\":\"no\"}}\n\n"},
+		{"a JSON reply that was kept alive with spaces", func(c *gin.Context) {
+			c.Header("Content-Type", "application/json; charset=utf-8")
+			_, _ = c.Writer.WriteString(" ")
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "no"}})
+		}, http.StatusOK, ` {"error":{"message":"no"}}`},
 		{"upstream body over several lines", func(c *gin.Context) {
 			start(c)
 			c.Data(http.StatusTooManyRequests, "application/json", []byte("{\n  \"error\": {\n    \"message\": \"slow down\"\n  }\n}\n"))

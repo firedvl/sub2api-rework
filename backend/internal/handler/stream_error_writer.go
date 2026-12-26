@@ -31,21 +31,36 @@ func sendLateErrorsAsEvents(c *gin.Context) (restore func()) {
 type streamErrorWriter struct {
 	gin.ResponseWriter
 	c *gin.Context
-	// failed is atomic because heartbeats write from another goroutine.
+	// The flags are atomic because heartbeats write from another goroutine.
 	failed atomic.Bool
+	// inStream tells that the client reads events. The header does not: error paths
+	// change it after the stream began.
+	inStream atomic.Bool
 }
 
 func (w *streamErrorWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *streamErrorWriter) WriteHeader(status int) {
-	if status >= http.StatusBadRequest && w.Written() && strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+	if status >= http.StatusBadRequest && w.inStream.Load() {
 		w.failed.Store(true)
 		return
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
+func (w *streamErrorWriter) Flush() {
+	w.begin()
+	w.ResponseWriter.Flush()
+}
+
+func (w *streamErrorWriter) begin() {
+	if !w.Written() && strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+		w.inStream.Store(true)
+	}
+}
+
 func (w *streamErrorWriter) Write(body []byte) (int, error) {
+	w.begin()
 	if w.failed.CompareAndSwap(true, false) {
 		if err := w.writeErrorEvent(body); err != nil {
 			return 0, err
