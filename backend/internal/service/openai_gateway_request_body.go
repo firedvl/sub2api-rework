@@ -2300,12 +2300,16 @@ func buildOpenAIFastPolicyBlockedWSEvent(err *OpenAIFastBlockedError) []byte {
 }
 
 func openAIRequestBodyMayContainImageInput(body []byte) bool {
-	if len(body) == 0 {
+	// The token helper also admits Unicode escapes. Only the structural
+	// check below can distinguish an image from text mentioning a marker.
+	if !openAIRequestBodyMayContainInputImageToken(body) && !bytes.Contains(body, []byte("image_url")) {
 		return false
 	}
-	input := gjson.GetBytes(body, "input")
-	messages := gjson.GetBytes(body, "messages.#-1")
-	return openAIJSONValueMayContainImageInput(input) || openAIJSONValueMayContainImageInput(messages)
+	// Both checks are synchronous and return only booleans, so the read-only
+	// view and its results never outlive the request bytes.
+	raw := openAIWSPayloadStringView(body)
+	return openAIJSONValueMayContainImageInput(gjson.Get(raw, "input")) ||
+		openAIJSONValueMayContainImageInput(gjson.Get(raw, "messages.#-1"))
 }
 
 func OpenAIRequestBodyMayContainImageInput(body []byte) bool {
@@ -2343,10 +2347,7 @@ func openAIRequestBodyMayContainEmptyBase64InputImage(body []byte) bool {
 	if len(body) == 0 || !openAIRequestBodyMayContainInputImageToken(body) {
 		return false
 	}
-	input := gjson.GetBytes(body, "input")
-	if !input.Exists() {
-		return false
-	}
+	input := gjson.Get(openAIWSPayloadStringView(body), "input")
 	return openAIJSONValueMayContainEmptyBase64InputImage(input)
 }
 
