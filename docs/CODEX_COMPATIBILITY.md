@@ -19,6 +19,15 @@ routing and live checks, see [Codex image generation](codex-image-generation.md)
 | Native hosted web search plus custom functions through Antigravity | Known limitation | The observed `v1internal` transport rejects `googleSearch` with `functionDeclarations` in one request |
 | Standalone `web.run` search | Experimental | Matches the Codex `rust-v0.149.0` alpha-search contract; provider qualification remains transport-specific |
 
+## Native Gemini Responses
+
+For a route using the native Gemini Responses adapter, send text input and
+use plain text output. Omit the top-level `reasoning` option, image input and
+structured `text.format` values. The adapter rejects those requests before
+forwarding. It can still carry a model's encrypted reasoning across turns
+when the client replays the conversation. These limits apply to this adapter
+and do not describe Gemini's other endpoints.
+
 ## Images in tool results
 
 On the OpenAI Responses HTTP route, structured tool results can carry
