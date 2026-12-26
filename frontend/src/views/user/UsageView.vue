@@ -441,6 +441,7 @@ const applyErrorFilters = () => {
 }
 
 let abortController: AbortController | null = null
+let exportController: AbortController | null = null
 let chartReqSeq = 0
 let statsReqSeq = 0
 let modelStatsReqSeq = 0
@@ -755,17 +756,21 @@ const escapeCSVValue = (value: unknown): string => {
 
 const exportToCSV = async () => {
   if (exporting.value) return
+  exportController = new AbortController()
+  const { signal } = exportController
   exporting.value = true
   appStore.showInfo(t('usage.preparingExport'))
   try {
     const pageSize = 100
     const exportParams = buildUsageListParams(1, pageSize)
     // The table may still show the previous filter's total.
-    const first = await usageAPI.query(exportParams)
+    const first = await usageAPI.query(exportParams, { signal })
+    if (signal.aborted) return
     const allLogs = [...first.items]
     for (let page = 2; allLogs.length < first.total; page++) {
       if (allLogs.length < (page - 1) * pageSize) throw new Error('Incomplete usage export')
-      const response = await usageAPI.query({ ...exportParams, page })
+      const response = await usageAPI.query({ ...exportParams, page }, { signal })
+      if (signal.aborted) return
       allLogs.push(...response.items)
     }
     if (allLogs.length === 0) {
@@ -825,9 +830,11 @@ const exportToCSV = async () => {
     window.URL.revokeObjectURL(url)
     appStore.showSuccess(t('usage.exportSuccess'))
   } catch (error) {
+    if (signal.aborted) return
     console.error('CSV Export failed:', error)
     appStore.showError(t('usage.exportFailed'))
   } finally {
+    exportController = null
     exporting.value = false
   }
 }
@@ -1139,6 +1146,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   abortController?.abort()
+  exportController?.abort()
   document.removeEventListener('click', handleFilterClickOutside)
 })
 

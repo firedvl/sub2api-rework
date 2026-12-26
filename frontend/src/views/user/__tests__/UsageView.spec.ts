@@ -221,8 +221,8 @@ describe('user UsageView', () => {
     let resolveFirstPage!: (value: typeof pageResponse) => void
     const firstPage = new Promise<typeof pageResponse>((resolve) => { resolveFirstPage = resolve })
     query.mockClear()
-    query.mockImplementation((params, options) =>
-      !options && params.page === 1 ? firstPage : Promise.resolve(
+    query.mockImplementation((params) =>
+      params.page_size === 100 && params.page === 1 ? firstPage : Promise.resolve(
         params.page === 3 ? { ...pageResponse, items: [usageLog] } : pageResponse
       )
     )
@@ -260,8 +260,10 @@ describe('user UsageView', () => {
       resolveFirstPage(pageResponse)
       await flushPromises()
 
-      const exportCalls = query.mock.calls.filter((call) => call.length === 1)
-      expect.soft(exportCalls).toEqual([[initialParams], [{ ...initialParams, page: 2 }], [{ ...initialParams, page: 3 }]])
+      const signal = query.mock.calls[0][1].signal
+      expect(signal.aborted).toBe(false)
+      const exportCalls = query.mock.calls.filter(([, options]) => options.signal === signal)
+      expect.soft(exportCalls.map(([params]) => params)).toEqual([initialParams, { ...initialParams, page: 2 }, { ...initialParams, page: 3 }])
       expect.soft(filename).toBe('usage_2026-03-01_to_2026-03-08.csv')
       expect(showSuccess).toHaveBeenCalledWith('Export success')
       expect(showError).not.toHaveBeenCalled()
@@ -271,6 +273,28 @@ describe('user UsageView', () => {
       clickSpy.mockRestore()
       wrapper.unmount()
     }
+  })
+
+  it.each([1, 2])('cancels a CSV on unmount while reading page %i', async (page) => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    query.mockClear()
+    const full = { items: Array(100).fill(usageLog), total: 201 }
+    if (page === 2) query.mockResolvedValueOnce(full)
+    let finish!: (data: typeof full) => void
+    query.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const pending = (wrapper.vm as any).exportToCSV()
+    await flushPromises()
+    expect(query).toHaveBeenCalledTimes(page)
+    const signal = query.mock.calls.at(-1)?.[1]?.signal
+    wrapper.unmount()
+    finish(full)
+    await pending
+    expect(signal?.aborted).toBe(true)
+    expect(query).toHaveBeenCalledTimes(page)
+    expect(showError).not.toHaveBeenCalled()
+    expect(showWarning).not.toHaveBeenCalled()
+    expect(showSuccess).not.toHaveBeenCalled()
   })
 
   it('warns when the export itself is empty', async () => {
@@ -538,7 +562,7 @@ describe('user UsageView', () => {
       sort_by: 'created_at',
       sort_order: 'desc',
       native_compaction_v2: true,
-    }))
+    }), expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(clickSpy).toHaveBeenCalled()
     expect(showSuccess).toHaveBeenCalled()
     expect(csvContent.startsWith('\uFEFF')).toBe(true)
