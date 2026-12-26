@@ -267,6 +267,7 @@ func TestBackupRetention_ScheduledExecutionAndZeroDays(t *testing.T) {
 	seedS3Config(t, repo)
 	svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("backup")}, newMockObjectStore())
 	cfg := archiveSchedule(time.Now().UTC().Day())
+	cfg.Enabled = true
 	cfg.RetainDays = 0
 	raw, err := json.Marshal(cfg)
 	require.NoError(t, err)

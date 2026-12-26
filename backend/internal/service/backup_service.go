@@ -567,11 +567,12 @@ func (s *BackupService) runScheduledBackup() {
 		logger.LegacyPrintf("service.backup", "[Backup] 加载备份配置失败: %v", err)
 		return
 	}
-	expireDays := 14 // 默认14天过期
-	if schedule != nil {
-		expireDays = schedule.RetainDays
+	// A peer can disable the schedule while this instance still has a queued callback.
+	if schedule == nil || !schedule.Enabled {
+		return
 	}
 
+	expireDays := schedule.RetainDays
 	logger.LegacyPrintf("service.backup", "[Backup] 开始执行定时备份, 过期天数: %d", expireDays)
 	record, err := s.createBackup(ctx, "scheduled", expireDays, schedule)
 	if err != nil {
@@ -585,9 +586,6 @@ func (s *BackupService) runScheduledBackup() {
 	logger.LegacyPrintf("service.backup", "[Backup] 定时备份完成: id=%s size=%d", record.ID, record.SizeBytes)
 
 	// 清理过期备份（复用已加载的 schedule）
-	if schedule == nil {
-		return
-	}
 	if err := s.cleanupOldBackups(ctx, schedule); err != nil {
 		logger.LegacyPrintf("service.backup", "[Backup] 清理过期备份失败: %v", err)
 	}

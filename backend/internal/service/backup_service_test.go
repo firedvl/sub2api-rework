@@ -689,8 +689,10 @@ func TestBackupService_CreateBackup_ConcurrentBlocked(t *testing.T) {
 // afterward. Manual backups (CreateBackup/StartBackup) are intentionally left
 // ungated and are covered by the other tests.
 func TestBackupService_RunScheduledBackup_LeaderElection(t *testing.T) {
+	const enabled = `{"enabled":true,"cron_expr":"0 2 * * *","retain_days":14}`
 	t.Run("non-leader skips", func(t *testing.T) {
 		repo := newMockSettingRepo()
+		repo.data[settingKeyBackupSchedule] = enabled
 		seedS3Config(t, repo)
 		store := newMockObjectStore()
 		svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("data")}, store)
@@ -716,6 +718,7 @@ func TestBackupService_RunScheduledBackup_LeaderElection(t *testing.T) {
 
 	t.Run("leader runs and releases", func(t *testing.T) {
 		repo := newMockSettingRepo()
+		repo.data[settingKeyBackupSchedule] = enabled
 		seedS3Config(t, repo)
 		store := newMockObjectStore()
 		svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("-- dump\n")}, store)
@@ -730,6 +733,33 @@ func TestBackupService_RunScheduledBackup_LeaderElection(t *testing.T) {
 		require.Equal(t, "completed", records[0].Status)
 		require.Empty(t, cache.heldBy(backupScheduledLeaderLockKey), "leader releases the lock when done")
 	})
+
+	for _, state := range []string{"disabled", "missing"} {
+		t.Run("leader skips "+state+" schedule", func(t *testing.T) {
+			repo := newMockSettingRepo()
+			seedS3Config(t, repo)
+			if state == "disabled" {
+				repo.data[settingKeyBackupSchedule] = `{"enabled":false,"retain_days":1}`
+			}
+			store := newMockObjectStore()
+			svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("data")}, store)
+			cache := &fakeLeaderLockCache{}
+			svc.SetLeaderLock(cache, nil)
+			record := &BackupRecord{ID: "previous", S3Key: "previous.sql", Status: "completed",
+				StartedAt: time.Now().AddDate(0, 0, -30).Format(time.RFC3339)}
+			require.NoError(t, svc.saveRecord(t.Context(), record))
+
+			svc.runScheduledBackup()
+
+			require.Empty(t, cache.heldBy(backupScheduledLeaderLockKey))
+			require.Empty(t, store.deletedKeys)
+			require.Zero(t, store.uploadCalls)
+			records, err := svc.ListBackups(t.Context())
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			require.Equal(t, record.ID, records[0].ID)
+		})
+	}
 }
 
 func TestBackupService_RestoreBackup_Streaming(t *testing.T) {
