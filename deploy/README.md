@@ -58,13 +58,14 @@ See [APPLE_CONTAINER.md](./APPLE_CONTAINER.md) for configuration, upgrades, pers
 ### Install Rework
 
 You need Docker Compose 2.24 or newer. `docker compose version` prints yours.
+Start in a new directory. Stop if any command fails. For an existing installation,
+follow [Back Up, Update and Roll Back](#back-up-update-and-roll-back).
 
 ```bash
-git clone https://github.com/firedvl/sub2api-rework.git
-cd sub2api-rework/deploy
-mkdir -p data postgres_data redis_data
-cp .env.example .env
-chmod 600 .env
+git clone https://github.com/firedvl/sub2api-rework.git &&
+  cd sub2api-rework/deploy &&
+  mkdir -p data postgres_data redis_data &&
+  (umask 077 && set -C && cat .env.example > .env)
 ```
 
 Run `openssl rand -hex 32` three times to create three different secrets. Then
@@ -304,10 +305,15 @@ and a fixed `TOTP_ENCRYPTION_KEY`.
 | `GEMINI_OAUTH_SCOPES` | No | *(default)* | OAuth scopes (Gemini OAuth) |
 | `GEMINI_QUOTA_POLICY` | No | *(empty)* | JSON overrides for Gemini local quota simulation (Code Assist only). |
 
-Every setting in [.env.example](./.env.example) reaches the gateway. After a
-change, run `docker compose -f docker-compose.local.yml up -d sub2api`.
+The current Compose file passes [.env.example](./.env.example) settings to
+the gateway. For a manually managed stack, apply changes with
+`docker compose -f docker-compose.local.yml up -d --no-deps sub2api`.
 
-Compose files from before December 2026 pass only the settings they list, and
+For an updater-managed stack, keep the saved Compose files intact. Recovery
+checks their hashes against the backup. Plan configuration changes as a
+maintenance operation using the [updater guide](../docs/UPDATER.md#two-stage-destructive-recovery).
+
+Older manually managed Compose files pass only the settings they list, and
 their logs grow without a limit. To change that, copy `env_file`, `logging` and
 `stop_grace_period` from the current file. Your `.env` may hold values that had no
 effect until now, such as `SERVER_H2C_ENABLED=true` and `LOG_FORMAT=json`. Check it
