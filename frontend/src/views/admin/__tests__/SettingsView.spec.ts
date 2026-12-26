@@ -874,11 +874,11 @@ describe("admin SettingsView payment visible method controls", () => {
 
     await wrapper.get('[data-testid="settings-site-name"]').setValue("Gateway Operator");
     await wrapper.get("form").trigger("submit.prevent");
-    await flushPromises();
-    // Let the bar's leave transition finish.
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    // The bar leaves with a transition.
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-testid="settings-dirty-bar"]').exists()).toBe(false),
+    );
 
-    expect(wrapper.find('[data-testid="settings-dirty-bar"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="settings-saved-bar"]').text()).toContain(
       "admin.settingsUi.saved",
     );

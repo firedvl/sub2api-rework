@@ -158,7 +158,7 @@
           </nav>
         </aside>
 
-        <div class="settings-content">
+        <div v-connect-labels class="settings-content">
 
         <!-- Tab: Security — Admin API Key -->
         <div id="settings-panel-security-key" v-show="activeTab === 'security'" role="tabpanel" aria-labelledby="settings-tab-security" tabindex="0" class="settings-panel ui-stagger space-y-6">
@@ -802,6 +802,7 @@
                     >
                       <input
                         v-model="rectifierForm.apikey_signature_patterns[index]"
+                        :aria-label="t('admin.settings.rectifier.apikeyPatterns')"
                         type="text"
                         class="input input-sm flex-1"
                         :placeholder="
@@ -817,6 +818,7 @@
                           )
                         "
                         class="btn btn-ghost btn-xs text-red-500 hover:text-red-700"
+                        :aria-label="t('common.remove')"
                       >
                         <svg
                           class="h-4 w-4"
@@ -1008,6 +1010,7 @@
                     >
                       <input
                         v-model="rule.model_whitelist![index]"
+                        :aria-label="t('admin.settings.betaPolicy.modelWhitelist')"
                         type="text"
                         class="input input-sm flex-1"
                         :placeholder="
@@ -1017,6 +1020,7 @@
                       <button
                         type="button"
                         @click="rule.model_whitelist!.splice(index, 1)"
+                        :aria-label="t('common.remove')"
                         class="shrink-0 rounded p-1 text-red-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20"
                       >
                         <svg
@@ -1101,6 +1105,7 @@
                     <div v-if="rule.fallback_action === 'block'" class="mt-2">
                       <input
                         v-model="rule.fallback_error_message"
+                        :aria-label="t('admin.settings.betaPolicy.errorMessage')"
                         type="text"
                         class="input"
                         :placeholder="
@@ -1377,6 +1382,7 @@
                   >
                     <input
                       v-model="rule.model_whitelist![patternIdx]"
+                      :aria-label="t('admin.settings.openaiFastPolicy.modelWhitelist')"
                       type="text"
                       class="input input-sm flex-1"
                       :placeholder="
@@ -1390,6 +1396,7 @@
                       @click="
                         removeOpenAIFastPolicyModelPattern(rule, patternIdx)
                       "
+                      :aria-label="t('common.remove')"
                       class="shrink-0 rounded p-1 text-red-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20"
                     >
                       <svg
@@ -1458,6 +1465,7 @@
                   <div v-if="rule.fallback_action === 'block'" class="mt-2">
                     <input
                       v-model="rule.fallback_error_message"
+                      :aria-label="t('admin.settings.openaiFastPolicy.errorMessage')"
                       type="text"
                       class="input"
                       :placeholder="
@@ -1566,6 +1574,7 @@
                         @click="
                           removeRegistrationEmailSuffixWhitelistTag(suffix)
                         "
+                          :aria-label="`${t('common.remove')} ${suffix}`"
                       >
                         <Icon
                           name="x"
@@ -2621,7 +2630,7 @@
                         }}
                       </p>
                     </div>
-                    <Toggle v-model="form.github_oauth_enabled" />
+                    <Toggle v-model="form.github_oauth_enabled" aria-label="GitHub" />
                   </div>
 
                   <div v-if="form.github_oauth_enabled" class="mt-4 space-y-4">
@@ -2731,7 +2740,7 @@
                         }}
                       </p>
                     </div>
-                    <Toggle v-model="form.google_oauth_enabled" />
+                    <Toggle v-model="form.google_oauth_enabled" aria-label="Google" />
                   </div>
 
                   <div v-if="form.google_oauth_enabled" class="mt-4 space-y-4">
@@ -2859,6 +2868,7 @@
                       </div>
                       <Toggle
                         :model-value="form.wechat_connect_open_enabled"
+                        :aria-label="localText('PC 应用', 'PC App')"
                         data-testid="wechat-connect-open-enabled"
                         @update:model-value="handleWeChatOpenEnabledChange"
                       />
@@ -2932,6 +2942,7 @@
                       </div>
                       <Toggle
                         :model-value="form.wechat_connect_mp_enabled"
+                        :aria-label="localText('公众号', 'Official Account')"
                         data-testid="wechat-connect-mp-enabled"
                         @update:model-value="handleWeChatMPEnabledChange"
                       />
@@ -3010,6 +3021,7 @@
                       </div>
                       <Toggle
                         :model-value="form.wechat_connect_mobile_enabled"
+                        :aria-label="localText('移动应用', 'Mobile App')"
                         data-testid="wechat-connect-mobile-enabled"
                         @update:model-value="handleWeChatMobileEnabledChange"
                       />
@@ -4068,6 +4080,7 @@
                         <td class="pr-4 py-1">
                           <input
                             v-model.number="form.default_platform_quotas[p]!.daily"
+                            :aria-label="`${platformLabel(p)} ${t('admin.settings.platformQuota.daily')}`"
                             type="number"
                             step="0.01"
                             min="0"
@@ -4078,6 +4091,7 @@
                         <td class="pr-4 py-1">
                           <input
                             v-model.number="form.default_platform_quotas[p]!.weekly"
+                            :aria-label="`${platformLabel(p)} ${t('admin.settings.platformQuota.weekly')}`"
                             type="number"
                             step="0.01"
                             min="0"
@@ -4088,6 +4102,7 @@
                         <td class="py-1">
                           <input
                             v-model.number="form.default_platform_quotas[p]!.monthly"
+                            :aria-label="`${platformLabel(p)} ${t('admin.settings.platformQuota.monthly')}`"
                             type="number"
                             step="0.01"
                             min="0"
@@ -4144,6 +4159,7 @@
                         authSourceDefaults[authSource.source].grant_on_signup
                       "
                       :data-testid="`auth-source-${authSource.source}-enabled`"
+                      :aria-label="authSource.title"
                     />
                   </div>
 
@@ -4398,6 +4414,7 @@
                               <td class="pr-4 py-1">
                                 <input
                                   v-model.number="authSourceDefaults[authSource.source].platform_quotas[p]!.daily"
+                                  :aria-label="`${platformLabel(p)} ${t('admin.settings.platformQuota.daily')}`"
                                   type="number"
                                   step="0.01"
                                   min="0"
@@ -4408,6 +4425,7 @@
                               <td class="pr-4 py-1">
                                 <input
                                   v-model.number="authSourceDefaults[authSource.source].platform_quotas[p]!.weekly"
+                                  :aria-label="`${platformLabel(p)} ${t('admin.settings.platformQuota.weekly')}`"
                                   type="number"
                                   step="0.01"
                                   min="0"
@@ -4418,6 +4436,7 @@
                               <td class="py-1">
                                 <input
                                   v-model.number="authSourceDefaults[authSource.source].platform_quotas[p]!.monthly"
+                                  :aria-label="`${platformLabel(p)} ${t('admin.settings.platformQuota.monthly')}`"
                                   type="number"
                                   step="0.01"
                                   min="0"
@@ -4553,13 +4572,14 @@
                     :key="`codex-fp-${i}`"
                     class="mb-2 flex items-center gap-2"
                   >
-                    <select v-model="row.type" class="input w-32 text-sm">
+                    <select v-model="row.type" :aria-label="t('admin.settings.gatewayForwarding.codexFingerprintSignals')" class="input w-32 text-sm">
                       <option value="header_exact">{{ t("admin.settings.gatewayForwarding.codexFpTypeHeaderExact") }}</option>
                       <option value="header_prefix">{{ t("admin.settings.gatewayForwarding.codexFpTypeHeaderPrefix") }}</option>
                       <option value="body_path">{{ t("admin.settings.gatewayForwarding.codexFpTypeBodyPath") }}</option>
                     </select>
                     <input
                       v-model="row.match"
+                      :aria-label="t('admin.settings.gatewayForwarding.codexFingerprintSignals')"
                       type="text"
                       class="input flex-1 font-mono text-sm"
                       :placeholder="t('admin.settings.gatewayForwarding.codexFpMatchPlaceholder')"
@@ -4625,6 +4645,7 @@
                   >
                     <input
                       v-model="row.originator"
+                      aria-label="originator"
                       type="text"
                       class="input w-1/3 font-mono text-sm"
                       :placeholder="
@@ -4635,6 +4656,7 @@
                     />
                     <input
                       v-model="row.uaContains"
+                      aria-label="User-Agent"
                       type="text"
                       class="input flex-1 font-mono text-sm"
                       :placeholder="
@@ -4676,6 +4698,7 @@
                   >
                     <input
                       v-model="row.originator"
+                      aria-label="originator"
                       type="text"
                       class="input w-1/3 font-mono text-sm"
                       :placeholder="
@@ -4686,6 +4709,7 @@
                     />
                     <input
                       v-model="row.uaContains"
+                      aria-label="User-Agent"
                       type="text"
                       class="input flex-1 font-mono text-sm"
                       :placeholder="
@@ -5512,6 +5536,7 @@
                           class="btn btn-secondary btn-sm px-2"
                           :disabled="index === 0"
                           @click="moveClaudeOAuthSystemPromptBlock(index, -1)"
+                          :aria-label="t('admin.settings.customMenu.moveUp')"
                         >
                           <Icon name="arrowUp" size="xs" />
                         </button>
@@ -5522,14 +5547,16 @@
                             index === claudeOAuthSystemPromptBlocks.length - 1
                           "
                           @click="moveClaudeOAuthSystemPromptBlock(index, 1)"
+                          :aria-label="t('admin.settings.customMenu.moveDown')"
                         >
                           <Icon name="arrowDown" size="xs" />
                         </button>
-                        <Toggle v-model="block.enabled" />
+                        <Toggle v-model="block.enabled" :aria-label="t('admin.settings.gatewayForwarding.systemBlockTitle', { index: index + 1 })" />
                         <button
                           type="button"
                           class="btn btn-secondary btn-sm px-2 text-red-600 hover:text-red-700 dark:text-red-400"
                           @click="removeClaudeOAuthSystemPromptBlock(index)"
+                          :aria-label="t('common.remove')"
                         >
                           <Icon name="trash" size="xs" />
                         </button>
@@ -5609,6 +5636,7 @@
                         <div v-if="block.cacheControlEnabled">
                           <Select
                             v-model="block.cacheControlTTL"
+                            :aria-label="t('admin.settings.gatewayForwarding.systemBlockCacheControl')"
                             :options="claudeOAuthSystemPromptCacheTTLOptions"
                           />
                         </div>
@@ -5973,6 +6001,7 @@
                       </svg>
                       <Select
                         v-model="provider.type"
+                        :aria-label="t('admin.settings.webSearchEmulation.providerType')"
                         :options="[
                           { value: 'brave', label: 'Brave Search' },
                           { value: 'tavily', label: 'Tavily' },
@@ -6349,10 +6378,7 @@
                   {{ t('admin.settings.user_error_view.description') }}
                 </p>
               </div>
-              <label class="toggle">
-                <input v-model="form.allow_user_view_error_requests" type="checkbox" />
-                <span class="toggle-slider"></span>
-              </label>
+              <Toggle v-model="form.allow_user_view_error_requests" />
             </div>
           </div>
         </div>
@@ -6381,7 +6407,7 @@
                     {{ t("admin.settings.site.backendModeDescription") }}
                   </p>
 	                </div>
-	                <Toggle v-model="form.backend_mode_enabled" />
+	                <Toggle v-model="form.backend_mode_enabled" :aria-label="t('admin.settings.site.backendMode')" />
 	              </div>
 
 	              <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -6519,6 +6545,7 @@
                         type="button"
                         class="rounded p-1 text-red-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20"
                         @click="removeEndpoint(index)"
+                        :aria-label="t('common.remove')"
                       >
                         <svg
                           class="h-4 w-4"
@@ -6932,7 +6959,7 @@
 	                  <span class="text-sm text-gray-600 dark:text-gray-300">
 	                    {{ form.login_agreement_enabled ? localText("已启用", "Enabled") : localText("未启用", "Disabled") }}
 	                  </span>
-	                  <Toggle v-model="form.login_agreement_enabled" />
+	                  <Toggle v-model="form.login_agreement_enabled" :aria-label="localText('登录条款确认', 'Login agreement')" />
 	                </div>
 	            </div>
 
@@ -7058,6 +7085,7 @@
                           form.login_agreement_documents.length <= 1
                         "
                         @click="removeLoginAgreementDocument(index)"
+                        :aria-label="t('common.remove')"
                       >
                         <Icon name="trash" size="sm" />
                       </button>
@@ -7221,7 +7249,7 @@
                       {{ t('admin.settings.features.channelMonitor.hideThroughputHint') }}
                     </p>
                   </div>
-                  <Toggle v-model="form.channel_monitor_hide_throughput" />
+                  <Toggle v-model="form.channel_monitor_hide_throughput" :aria-label="t('admin.settings.features.channelMonitor.hideThroughput')" />
                 </div>
                 <div class="flex items-start justify-between gap-4">
                   <div class="min-w-0">
@@ -7232,7 +7260,7 @@
                       {{ t('admin.settings.features.channelMonitor.hideUserRankingHint') }}
                     </p>
                   </div>
-                  <Toggle v-model="form.channel_monitor_hide_user_ranking" />
+                  <Toggle v-model="form.channel_monitor_hide_user_ranking" :aria-label="t('admin.settings.features.channelMonitor.hideUserRanking')" />
                 </div>
               </div>
 
@@ -7245,7 +7273,7 @@
                     {{ t('admin.settings.features.channelMonitor.showQuotaHint') }}
                   </p>
                 </div>
-                <Toggle v-model="form.channel_monitor_show_quota" />
+                <Toggle v-model="form.channel_monitor_show_quota" :aria-label="t('admin.settings.features.channelMonitor.showQuota')" />
               </div>
             </div>
           </div>
@@ -7511,6 +7539,7 @@
                 <div class="mb-3 flex items-center gap-2">
                   <input
                     v-model="affiliateState.search"
+                    :aria-label="t('admin.settings.features.affiliate.customUsers.searchPlaceholder')"
                     type="text"
                     class="input flex-1"
                     :placeholder="t('admin.settings.features.affiliate.customUsers.searchPlaceholder')"
@@ -7534,7 +7563,7 @@
                           <input
                             type="checkbox"
                             :checked="affiliateState.entries.length > 0 && affiliateState.selected.length === affiliateState.entries.length"
-                            @change="toggleAffiliateSelectAll"
+                            :aria-label="t('common.selectAll')" @change="toggleAffiliateSelectAll"
                           />
                         </th>
                         <th class="px-3 py-2 text-left text-xs font-medium uppercase text-gray-500">{{ t('admin.settings.features.affiliate.customUsers.col.email') }}</th>
@@ -7560,7 +7589,7 @@
                           <input
                             type="checkbox"
                             :checked="affiliateState.selected.includes(entry.user_id)"
-                            @change="toggleAffiliateSelect(entry.user_id)"
+                            :aria-label="entry.email" @change="toggleAffiliateSelect(entry.user_id)"
                           />
                         </td>
                         <td class="px-3 py-2 text-sm text-gray-900 dark:text-white">{{ entry.email }}</td>
@@ -8096,30 +8125,10 @@
                       t("admin.settings.payment.cancelRateLimit")
                     }}</label>
                     <div class="flex items-center gap-2">
-                      <button
-                        type="button"
-                        :class="[
-                          'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
-                          form.payment_cancel_rate_limit_enabled
-                            ? 'bg-primary-500'
-                            : 'bg-gray-300 dark:bg-dark-600',
-                        ]"
-                        @click="
-                          form.payment_cancel_rate_limit_enabled =
-                            !form.payment_cancel_rate_limit_enabled
-                        "
-                      >
-                        <span
-                          :class="[
-                            'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
-                            form.payment_cancel_rate_limit_enabled
-                              ? 'translate-x-5'
-                              : 'translate-x-0',
-                          ]"
-                        />
-                      </button>
+                      <Toggle v-model="form.payment_cancel_rate_limit_enabled" />
                       <Select
                         v-model="form.payment_cancel_rate_limit_window_mode"
+                        :aria-label="t('admin.settings.payment.cancelRateLimitWindowMode')"
                         :options="cancelRateLimitModeOptions"
                         class="w-24"
                         :disabled="!form.payment_cancel_rate_limit_enabled"
@@ -8137,6 +8146,7 @@
                       >
                       <input
                         v-model.number="form.payment_cancel_rate_limit_window"
+                        :aria-label="t('admin.settings.payment.cancelRateLimitWindow')"
                         type="number"
                         min="1"
                         required
@@ -8145,6 +8155,7 @@
                       />
                       <Select
                         v-model="form.payment_cancel_rate_limit_unit"
+                        :aria-label="t('admin.settings.payment.cancelRateLimitUnit')"
                         :options="cancelRateLimitUnitOptions"
                         class="w-28"
                         :disabled="!form.payment_cancel_rate_limit_enabled"
@@ -8162,6 +8173,7 @@
                       >
                       <input
                         v-model.number="form.payment_cancel_rate_limit_max"
+                        :aria-label="t('admin.settings.payment.cancelRateLimitMax')"
                         type="number"
                         min="1"
                         required
@@ -8186,28 +8198,7 @@
                       t("admin.settings.payment.alipayForceQRCode")
                     }}</label>
                     <div class="flex items-center gap-2">
-                      <button
-                        type="button"
-                        :class="[
-                          'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
-                          form.payment_alipay_force_qrcode
-                            ? 'bg-primary-500'
-                            : 'bg-gray-300 dark:bg-dark-600',
-                        ]"
-                        @click="
-                          form.payment_alipay_force_qrcode =
-                            !form.payment_alipay_force_qrcode
-                        "
-                      >
-                        <span
-                          :class="[
-                            'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
-                            form.payment_alipay_force_qrcode
-                              ? 'translate-x-5'
-                              : 'translate-x-0',
-                          ]"
-                        />
-                      </button>
+                      <Toggle v-model="form.payment_alipay_force_qrcode" />
                       <span class="text-sm text-gray-500 dark:text-gray-400">{{
                         t("admin.settings.payment.alipayForceQRCodeHint")
                       }}</span>
@@ -8218,28 +8209,7 @@
                       t("admin.settings.payment.alipayMobilePrecreateDeepLink")
                     }}</label>
                     <div class="flex items-center gap-2">
-                      <button
-                        type="button"
-                        :class="[
-                          'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
-                          form.payment_alipay_mobile_precreate_deep_link
-                            ? 'bg-primary-500'
-                            : 'bg-gray-300 dark:bg-dark-600',
-                        ]"
-                        @click="
-                          form.payment_alipay_mobile_precreate_deep_link =
-                            !form.payment_alipay_mobile_precreate_deep_link
-                        "
-                      >
-                        <span
-                          :class="[
-                            'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
-                            form.payment_alipay_mobile_precreate_deep_link
-                              ? 'translate-x-5'
-                              : 'translate-x-0',
-                          ]"
-                        />
-                      </button>
+                      <Toggle v-model="form.payment_alipay_mobile_precreate_deep_link" />
                       <span class="text-sm text-gray-500 dark:text-gray-400">{{
                         t("admin.settings.payment.alipayMobilePrecreateDeepLinkHint")
                       }}</span>
@@ -8675,21 +8645,14 @@
                     :key="index"
                     class="flex items-center gap-2"
                   >
-                    <label
-                      class="relative inline-flex items-center cursor-pointer shrink-0"
-                    >
-                      <input
-                        type="checkbox"
-                        :checked="!entry.disabled"
-                        @change="entry.disabled = !entry.disabled"
-                        class="sr-only peer"
-                      />
-                      <div
-                        class="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:after:border-gray-500 peer-checked:bg-primary-600"
-                      ></div>
-                    </label>
+                    <Toggle
+                      :model-value="!entry.disabled"
+                      :aria-label="`${t('admin.settings.quotaNotify.enabled')} ${index + 1}`"
+                      @update:model-value="entry.disabled = !$event"
+                    />
                     <input
                       v-model="entry.email"
+                      :aria-label="`${t('admin.settings.quotaNotify.emails')} ${index + 1}`"
                       type="email"
                       class="input flex-1"
                       :placeholder="
@@ -8698,6 +8661,7 @@
                     />
                     <button
                       @click="form.account_quota_notify_emails.splice(index, 1)"
+                      :aria-label="t('common.remove')"
                       class="btn btn-secondary px-2"
                       type="button"
                     >
@@ -8918,6 +8882,7 @@ import {
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
 import { affiliatesAPI, type AffiliateAdminEntry, type SimpleUser as AffiliateSimpleUser } from "@/api/admin/affiliates";
 import { extractApiErrorMessage, extractI18nErrorMessage } from "@/utils/apiError";
+import { platformLabel } from "@/utils/platformColors";
 import { useAppStore } from "@/stores";
 import { useAdminSettingsStore } from "@/stores/adminSettings";
 import { normalizeVisibleMethod } from "@/components/payment/paymentFlow";
@@ -9348,6 +9313,36 @@ function handleSettingsTabKeydown(event: KeyboardEvent, tab: SettingsTab): void 
   selectSettingsTab(nextTab);
   focusSettingsTab(nextTab);
 }
+
+// Most labels stand beside their control without being connected to it. This connects each one
+// with the control that follows it, so that a click on the text works and screen readers can
+// say what a switch is for. Controls without a label carry an aria-label.
+const labelOrControl =
+  "label, input:not([type=hidden]), select, textarea, [role=switch], .select-trigger";
+let connectedControls = 0;
+
+function connectLabels(content: HTMLElement): void {
+  const nodes = Array.from(content.querySelectorAll<HTMLElement>(labelOrControl));
+  nodes.forEach((label, index) => {
+    if (!(label instanceof HTMLLabelElement)) return;
+    if (label.htmlFor && document.getElementById(label.htmlFor)) return;
+    const control = nodes[index + 1];
+    if (!control || control instanceof HTMLLabelElement || label.contains(control)) return;
+    // The title of a list stands before a control that has a name of its own.
+    const ownName = control.getAttribute("aria-label") ?? "";
+    if (!["", "Select option", cleanLabel(label)].includes(ownName)) return;
+    control.id ||= `settings-control-${++connectedControls}`;
+    label.htmlFor = control.id;
+    // The dropdown calls itself "Select option"; its label and its value say more.
+    const value = control.querySelector(".select-value");
+    if (!value) return;
+    label.id ||= `${control.id}-label`;
+    value.id ||= `${control.id}-value`;
+    control.setAttribute("aria-labelledby", `${label.id} ${value.id}`);
+  });
+}
+
+const vConnectLabels = { mounted: connectLabels, updated: connectLabels };
 
 const { copyToClipboard } = useClipboard();
 
@@ -9907,6 +9902,8 @@ type SettingsForm = Omit<
   channel_monitor_hide_throughput: boolean;
   channel_monitor_show_quota: boolean;
   channel_monitor_hide_user_ranking: boolean;
+  payment_alipay_force_qrcode: boolean;
+  payment_alipay_mobile_precreate_deep_link: boolean;
   smtp_password: string;
   turnstile_secret_key: string;
   tencent_captcha_app_secret_key: string;

@@ -485,3 +485,98 @@ describe("SettingsView: Ops monitoring", () => {
     expect(wrapper.get(toggle).attributes("aria-checked")).toBe("false");
   });
 });
+
+describe("SettingsView: names of the controls", () => {
+  const text = (node: Element | null | undefined) =>
+    (node?.textContent ?? "").replace(/\s+/g, " ").trim();
+
+  // A placeholder is no name: it is gone as soon as the field has a value.
+  function nameOf(control: HTMLElement, labels: Map<string, string>): string {
+    const byId = (control.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+    return (
+      byId.map((id) => text(document.getElementById(id))).join(" ").trim() ||
+      control.getAttribute("aria-label")?.trim() ||
+      labels.get(control.id) ||
+      text(control.closest("label")) ||
+      (/^(BUTTON|A)$/.test(control.tagName) ? text(control) : "") ||
+      control.title
+    );
+  }
+
+  async function everythingOn() {
+    const rule = { action: "block", scope: "all", model_whitelist: ["claude-*"], fallback_action: "block" };
+    settingsAPI.getBetaPolicySettings = vi.fn(async () => ({
+      rules: [{ ...rule, beta_token: "context-1m-2025-08-07" }],
+    }));
+    settingsAPI.getRectifierSettings = vi.fn(async () => ({
+      enabled: true,
+      apikey_signature_enabled: true,
+      apikey_signature_patterns: ["thinking_error"],
+    }));
+    settingsAPI.getWebSearchEmulationConfig = vi.fn(async () => ({
+      enabled: true,
+      providers: [{ type: "brave", api_key: "", quota_limit: 1000 }],
+    }));
+    // What the page sends tells the names of all its switches.
+    const plain = await mountSettings();
+    await save(plain);
+    const switches = Object.entries(lastPayload())
+      .filter(([, value]) => typeof value === "boolean")
+      .map(([key]) => [key, true]);
+    plain.unmount();
+    return mountSettings({
+      ...Object.fromEntries(switches),
+      registration_email_suffix_whitelist: ["@example.com"],
+      default_subscriptions: [{ group_id: 3, validity_days: 30 }],
+      custom_endpoints: [{ name: "n", endpoint: "https://a.example.com", description: "" }],
+      custom_menu_items: [
+        { id: "a", label: "A", icon_svg: "", url: "md:a", visibility: "user", sort_order: 0 },
+        { id: "b", label: "B", icon_svg: "", url: "md:b", visibility: "user", sort_order: 1 },
+      ],
+      account_quota_notify_emails: [{ email: "a@example.com", disabled: false, verified: true }],
+      codex_cli_only_blacklist: '[{"originator":"x","ua_contains":["x/"]}]',
+      codex_cli_only_whitelist: '[{"originator":"y","ua_contains":["y/"]}]',
+      openai_fast_policy_settings: { rules: [{ ...rule, service_tier: "all" }] },
+      dingtalk_connect_corp_restriction_policy: "internal_only",
+      totp_encryption_key_configured: true,
+      passkey_configured: true,
+      passkey_rp_origins: [],
+    });
+  }
+
+  it("every switch, field and button has one, and the text beside it works", async () => {
+    const wrapper = await everythingOn();
+    const labels = new Map(
+      wrapper.findAll<HTMLLabelElement>("label[for]").map(({ element }) => [element.htmlFor, text(element)]),
+    );
+    const controls = wrapper.findAll<HTMLElement>(
+      ".settings-content :is(button, input, select, textarea, a[href])",
+    );
+    expect(controls.length).toBeGreaterThan(600);
+    const nameless = controls
+      .filter(({ element }) => ["", "Select option"].includes(nameOf(element, labels)))
+      .map((control) => {
+        const card = control.element.closest(".card, .settings-panel");
+        return `${text(card?.querySelector("h2, h3"))}: ${control.html().slice(0, 90)}`;
+      });
+    expect(nameless).toEqual([]);
+
+    const labelOf = (text: string, nth = 0) =>
+      wrapper.findAll<HTMLLabelElement>("label").filter((label) => label.text().startsWith(text))[nth]
+        .element.control;
+    const inputs = (selector: string) => wrapper.get(selector).element;
+    expect(labelOf("Site Name")).toBe(inputs('[data-testid="settings-site-name"]'));
+    expect(labelOf("Enable Ops Monitoring")).toBe(inputs('[data-testid="ops-monitoring-toggle"]'));
+    expect(labelOf("Passkey Sign-in")).toBe(inputs('[data-testid="passkey-toggle"]'));
+    expect(labelOf("Requests per account")).toBe(inputs('[data-testid="panel-rate-limit-user-rpm"]'));
+    // The title of a list is not the text of its first switch.
+    expect(labelOf("Claude OAuth System Blocks", 1)).toBeNull();
+    expect(labelOf("Notification Emails")).toBeNull();
+
+    const toggle = wrapper.get('[data-testid="ops-monitoring-toggle"]');
+    const before = toggle.attributes("aria-checked");
+    wrapper.findAll("label").find((label) => label.text() === "Enable Ops Monitoring")!.element.click();
+    await flushPromises();
+    expect(toggle.attributes("aria-checked")).not.toBe(before);
+  });
+});

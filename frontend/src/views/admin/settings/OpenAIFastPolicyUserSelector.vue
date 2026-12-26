@@ -40,6 +40,7 @@
         autocomplete="off"
         class="input input-sm operator-control w-full pl-9"
         :placeholder="t('admin.settings.openaiFastPolicy.userSearchPlaceholder')"
+        :aria-label="t('admin.settings.openaiFastPolicy.userSearchPlaceholder')"
         @input="debounceSearch"
         @focus="showDropdown = true"
       />
