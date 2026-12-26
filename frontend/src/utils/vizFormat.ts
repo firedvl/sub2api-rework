@@ -41,12 +41,17 @@ export function formatAxisNumber(value: number, axisMax: number): string {
   return `${trim(value / 1e3)}K`
 }
 
+/** The revenue chart names its currency in the selected tab. Ticks can be smaller than a cent. */
+export function formatAxisAmount(value: number): string {
+  const amount = finite(value)
+  if (Math.abs(amount) >= 1000) return formatCompact(amount)
+  if (Number.isInteger(amount)) return String(amount)
+  if (Math.abs(amount) < 0.001) return Number(amount.toPrecision(3)).toExponential()
+  return amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+}
+
 export function formatAxisMoney(value: number): string {
-  if (value >= 1000) return `$${formatCompact(value)}`
-  if (Number.isInteger(value)) return `$${value}`
-  // Small amounts keep the digits that tell two ticks apart.
-  const digits = value < 0.1 ? Math.min(8, 2 - Math.floor(Math.log10(value))) : 2
-  return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: digits })}`
+  return `$${formatAxisAmount(value)}`
 }
 
 /**

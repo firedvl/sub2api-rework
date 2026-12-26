@@ -27,6 +27,7 @@
         :summary="chart.summary"
         :height="256"
         :format-value="chart.format"
+        :format-axis="activeMetric === ORDERS ? undefined : formatAxisAmount"
       />
       <div v-else class="ui-empty">
         <span class="ui-empty-icon"><Icon name="chart" size="md" /></span>
@@ -45,6 +46,7 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import TrendChart, { type TrendSeries } from '@/components/viz/TrendChart.vue'
 import type { DailyPaymentStats } from '@/types/payment'
+import { formatAxisAmount } from '@/utils/vizFormat'
 import { formatMoney } from './orderDisplay'
 
 const { t } = useI18n()

@@ -223,6 +223,7 @@
               :height="220"
               :type="trendData.length <= 2 ? 'bar' : 'line'"
               :format-value="activeTrendMetric.format"
+              :format-axis="trendMetric === 'cost' ? formatAxisMoney : undefined"
             />
           </div>
         </section>
@@ -346,7 +347,7 @@ import CountUp from '@/components/ui/CountUp.vue'
 import SparkLine from '@/components/viz/SparkLine.vue'
 import TrendChart from '@/components/viz/TrendChart.vue'
 import UserUsageDrawer from '@/components/user/usage/UserUsageDrawer.vue'
-import { formatCompact, formatDuration, formatInt } from '@/utils/vizFormat'
+import { formatAxisMoney, formatCompact, formatDuration, formatInt } from '@/utils/vizFormat'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'

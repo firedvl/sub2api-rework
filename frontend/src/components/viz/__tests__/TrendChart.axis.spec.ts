@@ -21,6 +21,12 @@ function axis(values: number[], formatAxis?: (value: number, axisMax: number) =>
 }
 
 describe('y axis of a trend chart', () => {
+  it('formats credits at the same precision as charges', () => {
+    expect(formatAxisMoney(-0.005)).toBe('$-0.005')
+    expect(formatAxisMoney(-0)).toBe('$0')
+    expect(formatAxisMoney(-1234)).toBe('$-1,234')
+  })
+
   it.each([
     [[0, 0, 0], ['0', '1']],
     [[0, 1, 0], ['0', '1']],
@@ -34,6 +40,7 @@ describe('y axis of a trend chart', () => {
 
   it.each([
     [[0, 0], ['$0', '$1']],
+    [[0, 0.0000004], ['$0', '$1e-7', '$2e-7', '$3e-7', '$4e-7']],
     [[0.0012, 0.004], ['$0', '$0.001', '$0.002', '$0.003', '$0.004']],
     [[0.02, 0.01], ['$0', '$0.005', '$0.01', '$0.015', '$0.02']],
     [[0.2, 0.7], ['$0', '$0.20', '$0.40', '$0.60', '$0.80']],

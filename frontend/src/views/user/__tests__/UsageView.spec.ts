@@ -6,6 +6,7 @@ import UsageView from '../UsageView.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
+import TrendChart from '@/components/viz/TrendChart.vue'
 
 const {
   query,
@@ -312,6 +313,22 @@ describe('user UsageView', () => {
     listMyErrorRequests.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
     list.mockResolvedValue({ items: [{ id: 1, name: 'demo-key' }], total: 1, page: 1, page_size: 100, pages: 1 })
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
+  })
+
+  it('shows fractional cost ticks and keeps request counts as integers', async () => {
+    getDashboardSnapshotV2.mockResolvedValueOnce({
+      trend: [{ date: '2026-03-08', actual_cost: 0.04, requests: 3, total_tokens: 30 }],
+      groups: [],
+    })
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const chart = wrapper.getComponent(TrendChart)
+    const button = (key: string) => wrapper.findAll('button').find(item => item.text() === key)!
+    await button('usage.cost').trigger('click')
+    expect(chart.props('formatAxis')!(0.01, 0.04)).toBe('$0.01')
+    await button('dashboard.requests').trigger('click')
+    expect(chart.props('formatAxis')!(2, 3)).toBe('2')
+    wrapper.unmount()
   })
 
   it('loads logs, stats, model stats, and snapshot on first render', async () => {
