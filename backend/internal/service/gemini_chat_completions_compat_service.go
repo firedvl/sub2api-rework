@@ -125,7 +125,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil, err
 			}
-			return nil, s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", err.Error())
+			return nil, s.writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", geminiBuildErrorForClient(c, account, err))
 		}
 		requestIDHeader = idHeader
 

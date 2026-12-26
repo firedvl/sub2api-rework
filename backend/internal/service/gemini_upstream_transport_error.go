@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -11,6 +13,19 @@ import (
 // geminiTransportFailoverBody 是传输层失败时挂在 failover 错误上的 Google 格式错误体，
 // 供 handler 在换号耗尽后做透传规则匹配与错误信息提取。
 var geminiTransportFailoverBody = []byte(`{"error":{"code":502,"message":"Upstream request failed","status":"INTERNAL"}}`)
+
+// geminiBuildErrorForClient returns what a client may read when its request could not be
+// prepared. The cause can contain private addresses or Google's reply to a token refresh,
+// so it goes to the log and to Ops. Only a mistake in the client's own JSON is passed on.
+func geminiBuildErrorForClient(c *gin.Context, account *Account, err error) string {
+	if strings.HasPrefix(err.Error(), "failed to parse gemini request") {
+		return err.Error()
+	}
+	cause := sanitizeUpstreamErrorMessage(err.Error())
+	slog.Warn("gemini_request_not_prepared", "account_id", account.ID, "error", cause)
+	setOpsUpstreamError(c, 0, cause, "")
+	return "Upstream request failed"
+}
 
 // handleUpstreamTransportError 处理 Gemini 三条转发路径（原生 / Claude 兼容 /
 // Chat Completions 兼容）上的传输层失败：Do 返回非 HTTP 错误（代理 / DNS / TCP / TLS /

@@ -86,7 +86,9 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 
 	res, err := h.geminiCompatService.ForwardAIStudioGET(c.Request.Context(), account, "/v1beta/models")
 	if err != nil {
-		googleError(c, http.StatusBadGateway, err.Error())
+		// The cause can contain the provider's and the proxy's address.
+		service.SetOpsUpstreamError(c, 0, err.Error(), "")
+		googleError(c, http.StatusBadGateway, "Upstream request failed")
 		return
 	}
 	if shouldFallbackGeminiModels(res) {
@@ -263,7 +265,9 @@ func (h *GatewayHandler) GeminiV1BetaGetModel(c *gin.Context) {
 
 	res, err := h.geminiCompatService.ForwardAIStudioGET(c.Request.Context(), account, "/v1beta/models/"+modelName)
 	if err != nil {
-		googleError(c, http.StatusBadGateway, err.Error())
+		// The cause can contain the provider's and the proxy's address.
+		service.SetOpsUpstreamError(c, 0, err.Error(), "")
+		googleError(c, http.StatusBadGateway, "Upstream request failed")
 		return
 	}
 	if shouldFallbackGeminiModel(modelName, res) {

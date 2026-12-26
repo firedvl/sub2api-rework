@@ -38,7 +38,7 @@ func (s *GeminiMessagesCompatService) ForwardAsResponses(ctx context.Context, c 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, writeNativeGeminiResponsesError(c, http.StatusBadGateway, "upstream_error", sanitizeUpstreamErrorMessage(err.Error()))
+		return nil, writeNativeGeminiResponsesError(c, http.StatusBadGateway, "upstream_error", geminiBuildErrorForClient(c, account, err))
 	}
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
