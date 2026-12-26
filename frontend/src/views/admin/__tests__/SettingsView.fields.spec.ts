@@ -671,3 +671,69 @@ describe("SettingsView: secrets", () => {
     expect(inputs.map((input) => input.element.value)).toEqual(["", "", ""]);
   });
 });
+
+describe("SettingsView: a card that could not be loaded", () => {
+  const cardWith = (wrapper: VueWrapper, title: string) =>
+    wrapper.findAll(".card").find((card) => card.find("h2").exists() && card.get("h2").text() === title)!;
+
+  it.each([
+    ["529 Overload Cooldown", "getOverloadCooldownSettings"],
+    ["429 Default Cooldown", "getRateLimit429CooldownSettings"],
+    ["Stream Timeout Handling", "getStreamTimeoutSettings"],
+    ["Request Rectifier", "getRectifierSettings"],
+    ["Beta Policy", "getBetaPolicySettings"],
+    ["Panel API Rate Limiting", "getPanelRateLimitSettings"],
+    ["Admin API Key", "getAdminApiKey"],
+  ])("%s says so instead of offering defaults", async (title, endpoint) => {
+    settingsAPI[endpoint] = vi.fn().mockRejectedValueOnce({ message: "busy" }).mockResolvedValue({});
+    const wrapper = await mountSettings();
+    const card = cardWith(wrapper, title);
+    expect(card.text()).toContain("Failed to load settings");
+    expect(card.findAll("button").map((button) => button.text())).not.toContain("Save");
+    expect(card.text()).not.toContain("Create Key");
+
+    await card.findAll("button").find((button) => button.text() === "Retry")!.trigger("click");
+    await flushPromises();
+    expect(card.text()).not.toContain("Failed to load settings");
+    expect(card.findAll("button").length).toBeGreaterThan(1);
+    expect(wrapper.get("form").classes()).not.toContain("settings-form-dirty");
+  });
+
+  it("does not delete the web search providers with the next save", async () => {
+    const providers = [{ type: "brave", api_key: "", api_key_configured: true, quota_limit: 1000 }];
+    settingsAPI.updateWebSearchEmulationConfig = vi.fn(async () => ({}));
+    settingsAPI.getWebSearchEmulationConfig = vi
+      .fn()
+      .mockRejectedValueOnce({ status: 503, message: "busy" })
+      .mockResolvedValue({ enabled: true, providers });
+    const wrapper = await mountSettings();
+    const card = cardWith(wrapper, "Web Search Emulation");
+    expect(card.text()).toContain("Failed to load settings");
+
+    await wrapper.get('[data-testid="settings-site-name"]').setValue("My gateway");
+    await save(wrapper);
+    expect(lastPayload().site_name).toBe("My gateway");
+    expect(settingsAPI.updateWebSearchEmulationConfig).not.toHaveBeenCalled();
+
+    // Loading it later is no unsaved change, and other edits stay.
+    await wrapper.get('[data-testid="settings-site-name"]').setValue("Another name");
+    await card.findAll("button").find((button) => button.text() === "Retry")!.trigger("click");
+    await flushPromises();
+    expect(card.text()).toContain("Configured");
+    await save(wrapper);
+    expect(lastPayload().site_name).toBe("Another name");
+    expect(settingsAPI.updateWebSearchEmulationConfig).toHaveBeenCalledWith({ enabled: true, providers });
+    expect(wrapper.get("form").classes()).not.toContain("settings-form-dirty");
+  });
+
+  it("can be the whole page", async () => {
+    store({ site_name: "Stored name" });
+    settingsAPI.getSettings.mockRejectedValueOnce({ message: "busy" });
+    const wrapper = mount(SettingsView, { attachTo: document.body, global: { plugins: [i18n], stubs } });
+    await flushPromises();
+    expect(wrapper.find("form").exists()).toBe(false);
+    await wrapper.findAll("button").find((button) => button.text() === "Retry")!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get<HTMLInputElement>('[data-testid="settings-site-name"]').element.value).toBe("Stored name");
+  });
+});

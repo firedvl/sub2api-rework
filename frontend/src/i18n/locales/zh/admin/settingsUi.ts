@@ -10,5 +10,6 @@ export default {
     leaveMessage: '现在离开此页面，更改将会丢失。',
     leave: '离开',
     stay: '留下',
+    retry: '重试',
   },
 }

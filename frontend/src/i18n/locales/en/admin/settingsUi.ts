@@ -10,5 +10,6 @@ export default {
     leaveMessage: 'They are lost if you leave this page now.',
     leave: 'Leave',
     stay: 'Stay',
+    retry: 'Retry',
   },
 }

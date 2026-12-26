@@ -7,6 +7,12 @@
           class="h-8 w-8 animate-spin rounded-full border-b-2 border-primary-600"
         ></div>
       </div>
+      <SettingsLoadState
+        v-else-if="loadFailed"
+        class="justify-center py-12"
+        failed
+        @retry="loadSettings"
+      />
 
       <!-- Settings Form -->
       <form
@@ -186,15 +192,11 @@
               </div>
 
               <!-- Loading State -->
-              <div
+              <SettingsLoadState
                 v-if="adminApiKeyLoading"
-                class="flex items-center gap-2 text-gray-500"
-              >
-                <div
-                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-                ></div>
-                {{ t("common.loading") }}
-              </div>
+                :failed="failedCards.has('admin-api-key')"
+                @retry="loadAdminApiKey"
+              />
 
               <!-- No Key Configured -->
               <div
@@ -320,15 +322,11 @@
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.overloadCooldown.description") }}</HelpTooltip>
             </div>
             <div class="space-y-5 p-6">
-              <div
+              <SettingsLoadState
                 v-if="overloadCooldownLoading"
-                class="flex items-center gap-2 text-gray-500"
-              >
-                <div
-                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-                ></div>
-                {{ t("common.loading") }}
-              </div>
+                :failed="failedCards.has('overload-cooldown')"
+                @retry="loadOverloadCooldownSettings"
+              />
 
               <template v-else>
                 <div class="flex items-center justify-between">
@@ -416,15 +414,11 @@
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.rateLimit429Cooldown.description") }}</HelpTooltip>
             </div>
             <div class="space-y-5 p-6">
-              <div
+              <SettingsLoadState
                 v-if="rateLimit429CooldownLoading"
-                class="flex items-center gap-2 text-gray-500"
-              >
-                <div
-                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-                ></div>
-                {{ t("common.loading") }}
-              </div>
+                :failed="failedCards.has('rate-limit-429')"
+                @retry="loadRateLimit429CooldownSettings"
+              />
 
               <template v-else>
                 <div class="flex items-center justify-between">
@@ -519,15 +513,11 @@
             </div>
             <div class="space-y-5 p-6">
               <!-- Loading State -->
-              <div
+              <SettingsLoadState
                 v-if="streamTimeoutLoading"
-                class="flex items-center gap-2 text-gray-500"
-              >
-                <div
-                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-                ></div>
-                {{ t("common.loading") }}
-              </div>
+                :failed="failedCards.has('stream-timeout')"
+                @retry="loadStreamTimeoutSettings"
+              />
 
               <template v-else>
                 <!-- Enable Stream Timeout -->
@@ -696,15 +686,11 @@
             </div>
             <div class="space-y-5 p-6">
               <!-- Loading State -->
-              <div
+              <SettingsLoadState
                 v-if="rectifierLoading"
-                class="flex items-center gap-2 text-gray-500"
-              >
-                <div
-                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-                ></div>
-                {{ t("common.loading") }}
-              </div>
+                :failed="failedCards.has('rectifier')"
+                @retry="loadRectifierSettings"
+              />
 
               <template v-else>
                 <!-- Master Toggle -->
@@ -891,15 +877,11 @@
             </div>
             <div class="space-y-5 p-6">
               <!-- Loading State -->
-              <div
+              <SettingsLoadState
                 v-if="betaPolicyLoading"
-                class="flex items-center gap-2 text-gray-500"
-              >
-                <div
-                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-                ></div>
-                {{ t("common.loading") }}
-              </div>
+                :failed="failedCards.has('beta-policy')"
+                @retry="loadBetaPolicySettings"
+              />
 
               <template v-else>
                 <!-- Rule Cards -->
@@ -1923,15 +1905,11 @@
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.panelRateLimit.description") }}</HelpTooltip>
             </div>
             <div class="space-y-5 p-6">
-              <div
+              <SettingsLoadState
                 v-if="panelRateLimitLoading"
-                class="flex items-center gap-2 text-gray-500"
-              >
-                <div
-                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-                ></div>
-                {{ t("common.loading") }}
-              </div>
+                :failed="failedCards.has('panel-rate-limit')"
+                @retry="loadPanelRateLimitSettings"
+              />
 
               <template v-else>
                 <!-- 计数维度说明：按账号计数，反代部署无误伤 -->
@@ -4768,15 +4746,11 @@
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.upstreamBillingProbe.description") }}</HelpTooltip>
             </div>
             <div class="space-y-5 p-6">
-              <div
+              <SettingsLoadState
                 v-if="upstreamBillingProbeLoading"
-                class="flex items-center gap-2 text-gray-500"
-              >
-                <div
-                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-                ></div>
-                {{ t("common.loading") }}
-              </div>
+                :failed="failedCards.has('upstream-billing-probe')"
+                @retry="loadUpstreamBillingProbeSettings"
+              />
 
               <template v-else>
                 <div class="flex items-center justify-between gap-4">
@@ -4849,10 +4823,11 @@
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.ollamaCloudUsage.description") }}</HelpTooltip>
             </div>
             <div class="space-y-5 p-6">
-              <div v-if="ollamaCloudUsageLoading" class="flex items-center gap-2 text-gray-500">
-                <div class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"></div>
-                {{ t("common.loading") }}
-              </div>
+              <SettingsLoadState
+                v-if="ollamaCloudUsageLoading"
+                :failed="failedCards.has('ollama-cloud-usage')"
+                @retry="loadOllamaCloudUsageSettings"
+              />
               <template v-else>
                 <div class="flex items-center justify-between gap-4">
                   <div>
@@ -4931,10 +4906,11 @@
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.opencodeGoUsage.description") }}</HelpTooltip>
             </div>
             <div class="space-y-5 p-6">
-              <div v-if="opencodeGoUsageLoading" class="flex items-center gap-2 text-gray-500">
-                <div class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"></div>
-                {{ t("common.loading") }}
-              </div>
+              <SettingsLoadState
+                v-if="opencodeGoUsageLoading"
+                :failed="failedCards.has('opencode-go-usage')"
+                @retry="loadOpenCodeGoUsageSettings"
+              />
               <template v-else>
                 <div class="flex items-center justify-between gap-4">
                   <div>
@@ -5940,8 +5916,13 @@
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.webSearchEmulation.description") }}</HelpTooltip>
             </div>
             <div class="space-y-5 p-6">
+              <SettingsLoadState
+                v-if="failedCards.has('web-search')"
+                failed
+                @retry="retryWebSearchConfig"
+              />
               <!-- Global Toggle -->
-              <div class="flex items-center justify-between">
+              <div v-else class="flex items-center justify-between">
                 <div>
                   <label
                     class="text-sm font-medium text-gray-700 dark:text-gray-300"
@@ -8861,6 +8842,7 @@ import {
   type RechargeBonusTierDraft,
 } from "@/utils/rechargeBonus";
 import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
+import SettingsLoadState from "@/views/admin/settings/SettingsLoadState.vue";
 import UpdateSettingsCard from "@/views/admin/settings/UpdateSettingsCard.vue";
 import { useClipboard } from "@/composables/useClipboard";
 import {
@@ -9347,6 +9329,10 @@ const registrationEmailSuffixWhitelistTags = ref<string[]>([]);
 const registrationEmailSuffixWhitelistDraft = ref("");
 const forwardedClientIpHeaderDraft = ref("");
 const tablePageSizeOptionsInput = ref("10, 20, 50, 100");
+
+// Cards whose request failed. They stay in their loading state, so that nobody takes the
+// built-in defaults for the saved values, or saves them.
+const failedCards = reactive(new Set<string>());
 
 // Admin API Key 状态
 const adminApiKeyLoading = ref(true);
@@ -10584,6 +10570,7 @@ async function testWebSearchProvider() {
 }
 
 async function loadWebSearchConfig() {
+  failedCards.delete("web-search");
   try {
     const [resp, proxiesResp] = await Promise.all([
       adminAPI.settings.getWebSearchEmulationConfig(),
@@ -10595,15 +10582,26 @@ async function loadWebSearchConfig() {
     }
     webSearchProxies.value = proxiesResp.items || [];
   } catch (err: unknown) {
-    // 404 is expected when config hasn't been created yet; show error for other failures
-    const status = (err as { status?: number })?.status;
-    if (status !== 404 && status !== undefined) {
-      appStore.showError(extractApiErrorMessage(err, t("common.error")));
-    }
+    // 404 is expected when config hasn't been created yet
+    if ((err as { status?: number })?.status !== 404) failedCards.add("web-search");
   }
 }
 
+async function retryWebSearchConfig() {
+  await loadWebSearchConfig();
+  const baseline = settingsBaseline.value;
+  if (!baseline || failedCards.has("web-search")) return;
+  // What was just loaded is no edit; other edits stay unsaved.
+  baseline.webSearchConfig = cloneJSON(webSearchConfig);
+  baseline.canonical = JSON.stringify({
+    ...JSON.parse(baseline.canonical),
+    webSearch: JSON.parse(canonicalSettingsJSON()).webSearch,
+  });
+}
+
 async function saveWebSearchConfig(): Promise<boolean> {
+  // Without the stored list this would delete every provider and its key.
+  if (failedCards.has("web-search")) return true;
   try {
     for (const p of webSearchConfig.providers) {
       const raw = p.quota_limit;
@@ -12461,15 +12459,14 @@ async function sendTestEmail() {
 
 // Admin API Key 方法
 async function loadAdminApiKey() {
-  adminApiKeyLoading.value = true;
+  failedCards.delete("admin-api-key");
   try {
     const status = await adminAPI.settings.getAdminApiKey();
     adminApiKeyExists.value = status.exists;
     adminApiKeyMasked.value = status.masked_key;
-  } catch (_error: unknown) {
-    // Silent fail - admin API key status is non-critical
-  } finally {
     adminApiKeyLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("admin-api-key");
   }
 }
 
@@ -12522,16 +12519,15 @@ function copyNewKey() {
 }
 
 async function loadUpstreamBillingProbeSettings() {
-  upstreamBillingProbeLoading.value = true;
+  failedCards.delete("upstream-billing-probe");
   try {
     Object.assign(
       upstreamBillingProbeForm,
       await adminAPI.accounts.getUpstreamBillingProbeSettings(),
     );
-  } catch (_error: unknown) {
-    // Keep defaults when this optional setting cannot be loaded.
-  } finally {
     upstreamBillingProbeLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("upstream-billing-probe");
   }
 }
 
@@ -12558,16 +12554,15 @@ async function saveUpstreamBillingProbeSettings() {
 }
 
 async function loadOllamaCloudUsageSettings() {
-  ollamaCloudUsageLoading.value = true;
+  failedCards.delete("ollama-cloud-usage");
   try {
     Object.assign(
       ollamaCloudUsageForm,
       await adminAPI.accounts.getOllamaCloudUsageSettings(),
     );
-  } catch (_error: unknown) {
-    // Keep the fail-safe disabled defaults when this optional setting cannot be loaded.
-  } finally {
     ollamaCloudUsageLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("ollama-cloud-usage");
   }
 }
 
@@ -12591,16 +12586,15 @@ async function saveOllamaCloudUsageSettings() {
 }
 
 async function loadOpenCodeGoUsageSettings() {
-  opencodeGoUsageLoading.value = true;
+  failedCards.delete("opencode-go-usage");
   try {
     Object.assign(
       opencodeGoUsageForm,
       await adminAPI.accounts.getOpenCodeGoUsageSettings(),
     );
-  } catch (_error: unknown) {
-    // Keep the fail-safe disabled defaults when this optional setting cannot be loaded.
-  } finally {
     opencodeGoUsageLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("opencode-go-usage");
   }
 }
 
@@ -12625,14 +12619,13 @@ async function saveOpenCodeGoUsageSettings() {
 
 // Overload Cooldown 方法
 async function loadOverloadCooldownSettings() {
-  overloadCooldownLoading.value = true;
+  failedCards.delete("overload-cooldown");
   try {
     const settings = await adminAPI.settings.getOverloadCooldownSettings();
     Object.assign(overloadCooldownForm, settings);
-  } catch (_error: unknown) {
-    // Silent fail - settings will use defaults
-  } finally {
     overloadCooldownLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("overload-cooldown");
   }
 }
 
@@ -12661,14 +12654,13 @@ async function saveOverloadCooldownSettings() {
 
 // Panel API Rate Limit 方法
 async function loadPanelRateLimitSettings() {
-  panelRateLimitLoading.value = true;
+  failedCards.delete("panel-rate-limit");
   try {
     const settings = await adminAPI.settings.getPanelRateLimitSettings();
     Object.assign(panelRateLimitForm, settings);
-  } catch (_error: unknown) {
-    // Silent fail - settings will use defaults
-  } finally {
     panelRateLimitLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("panel-rate-limit");
   }
 }
 
@@ -12700,14 +12692,13 @@ async function savePanelRateLimitSettings() {
 
 // Rate Limit Cooldown (429) 方法
 async function loadRateLimit429CooldownSettings() {
-  rateLimit429CooldownLoading.value = true;
+  failedCards.delete("rate-limit-429");
   try {
     const settings = await adminAPI.settings.getRateLimit429CooldownSettings();
     Object.assign(rateLimit429CooldownForm, settings);
-  } catch (_error: unknown) {
-    // Silent fail - settings will use defaults
-  } finally {
     rateLimit429CooldownLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("rate-limit-429");
   }
 }
 
@@ -12736,14 +12727,13 @@ async function saveRateLimit429CooldownSettings() {
 
 // Stream Timeout 方法
 async function loadStreamTimeoutSettings() {
-  streamTimeoutLoading.value = true;
+  failedCards.delete("stream-timeout");
   try {
     const settings = await adminAPI.settings.getStreamTimeoutSettings();
     Object.assign(streamTimeoutForm, settings);
-  } catch (_error: unknown) {
-    // Silent fail - settings will use defaults
-  } finally {
     streamTimeoutLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("stream-timeout");
   }
 }
 
@@ -12775,7 +12765,7 @@ async function saveStreamTimeoutSettings() {
 
 // Rectifier 方法
 async function loadRectifierSettings() {
-  rectifierLoading.value = true;
+  failedCards.delete("rectifier");
   try {
     const settings = await adminAPI.settings.getRectifierSettings();
     Object.assign(rectifierForm, settings);
@@ -12783,10 +12773,9 @@ async function loadRectifierSettings() {
     if (!Array.isArray(rectifierForm.apikey_signature_patterns)) {
       rectifierForm.apikey_signature_patterns = [];
     }
-  } catch (_error: unknown) {
-    // Silent fail - settings will use defaults
-  } finally {
     rectifierLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("rectifier");
   }
 }
 
@@ -12894,14 +12883,13 @@ function addQuickPattern(
 }
 
 async function loadBetaPolicySettings() {
-  betaPolicyLoading.value = true;
+  failedCards.delete("beta-policy");
   try {
     const settings = await adminAPI.settings.getBetaPolicySettings();
     betaPolicyForm.rules = settings.rules;
-  } catch (_error: unknown) {
-    // Silent fail - settings will use defaults
-  } finally {
     betaPolicyLoading.value = false;
+  } catch (_error: unknown) {
+    failedCards.add("beta-policy");
   }
 }
 
