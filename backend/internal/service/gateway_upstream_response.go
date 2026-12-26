@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -234,6 +235,19 @@ func (s *GatewayService) shouldFailoverOn400(respBody []byte) bool {
 	}
 
 	return false
+}
+
+const streamDisconnected = "upstream stream disconnected: "
+
+// streamEndedBeforeAnswer is for a provider that hung up before its first event. Another
+// account can still answer.
+func streamEndedBeforeAnswer(account *Account, cause error) *UpstreamFailoverError {
+	slog.Warn("upstream_stream_ended_before_answer", "account_id", account.ID, "error", cause) // may name addresses
+	body, _ := json.Marshal(map[string]any{
+		"type":  "error",
+		"error": map[string]string{"type": "upstream_disconnected", "message": streamDisconnected + sanitizeStreamError(cause)},
+	})
+	return &UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: body, RetryableOnSameAccount: true}
 }
 
 // sanitizeStreamError 返回不含网络地址的客户端可见错误描述。
@@ -753,6 +767,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	if !ok {
 		return nil, errors.New("streaming not supported")
 	}
+	writtenBefore := w.Size() // pings, if the client had to wait
 
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
@@ -1044,6 +1059,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		case ev, ok := <-events:
 			if !ok {
 				// 上游完成，返回结果
+				if !sawTerminalEvent && !clientDisconnected && w.Size() == writtenBefore {
+					return nil, streamEndedBeforeAnswer(account, io.EOF)
+				}
 				if !sawTerminalEvent {
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, fmt.Errorf("stream usage incomplete: missing terminal event")
 				}
@@ -1073,23 +1091,10 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				// 注意:面向客户端的 disconnectMsg 必须用 sanitizeStreamError 剥离地址,
 				// 默认 *net.OpError 的 Error() 会泄露内部 IP/端口和上游地址。完整 ev.err
 				// 仅在下方 LegacyPrintf 内部日志中保留供运维诊断。
-				disconnectMsg := "upstream stream disconnected: " + sanitizeStreamError(ev.err)
-				if !c.Writer.Written() {
-					logger.LegacyPrintf("service.gateway", "Upstream stream read error before any client output (account=%d), failing over: %v", account.ID, ev.err)
-					body, _ := json.Marshal(map[string]any{
-						"type": "error",
-						"error": map[string]string{
-							"type":    "upstream_disconnected",
-							"message": disconnectMsg,
-						},
-					})
-					return nil, &UpstreamFailoverError{
-						StatusCode:             http.StatusBadGateway,
-						ResponseBody:           body,
-						RetryableOnSameAccount: true,
-					}
+				if w.Size() == writtenBefore {
+					return nil, streamEndedBeforeAnswer(account, ev.err)
 				}
-				sendErrorEvent("stream_read_error", disconnectMsg)
+				sendErrorEvent("stream_read_error", streamDisconnected+sanitizeStreamError(ev.err))
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, fmt.Errorf("stream read error: %w", ev.err)
 			}
 			line := ev.line

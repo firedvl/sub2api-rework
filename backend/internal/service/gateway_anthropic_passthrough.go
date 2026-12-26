@@ -429,6 +429,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	if !ok {
 		return nil, errors.New("streaming not supported")
 	}
+	writtenBefore := w.Size() // pings, if the client had to wait
 
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
@@ -534,6 +535,9 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, fmt.Errorf("stream usage incomplete after disconnect: %w", ctx.Err())
 		case ev, ok := <-events:
 			if !ok {
+				if !sawTerminalEvent && !clientDisconnected && w.Size() == writtenBefore {
+					return nil, streamEndedBeforeAnswer(account, io.EOF)
+				}
 				if !clientDisconnected {
 					// 兜底补刷，确保最后一个未以空行结尾的事件也能及时送达客户端。
 					flusher.Flush()
@@ -562,6 +566,9 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 				if errors.Is(ev.err, bufio.ErrTooLong) {
 					logger.LegacyPrintf("service.gateway", "[Anthropic passthrough] SSE line too long: account=%d max_size=%d error=%v", account.ID, maxLineSize, ev.err)
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, ev.err
+				}
+				if w.Size() == writtenBefore {
+					return nil, streamEndedBeforeAnswer(account, ev.err)
 				}
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, fmt.Errorf("stream read error: %w", ev.err)
 			}
