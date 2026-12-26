@@ -558,7 +558,7 @@ export default {
         codexFpTypeHeaderExact: "Header exact",
         codexFpTypeHeaderPrefix: "Header prefix",
         codexFpTypeBodyPath: "Body path",
-        codexFpMatchPlaceholder: "match; '/'-separate variants (e.g. session-id / session_id or x-codex-)",
+        codexFpMatchPlaceholder: 'e.g. session-id / session_id',
         codexFpRequired: "Required",
         codexFingerprintNoRequiredWarn: "No signal is marked Required — the engine-fingerprint gate is inactive, allowing every candidate that passes identity/version. Check at least one signal to enable it.",
         codexAllowAppServer: "Codex app-server",
@@ -572,8 +572,8 @@ export default {
         codexWhitelistSkipFingerprint: "Skip engine fingerprint",
         codexWhitelistSkipFingerprintTooltip:
           "Risk: when checked this entry is allowed on originator + User-Agent alone (both forgeable), with no engine-fingerprint backstop. Use only for trusted third-party clients that genuinely do not send a codex engine fingerprint.",
-        codexOriginatorPlaceholder: "originator (exact, e.g. opencode)",
-        codexUaContainsPlaceholder: "User-Agent contains markers, comma-separated (e.g. opencode/)",
+        codexOriginatorPlaceholder: 'originator, e.g. opencode',
+        codexUaContainsPlaceholder: 'User-Agent, e.g. opencode/, node',
         codexAddRow: "Add entry",
         codexRemoveRow: "Remove",
       },
@@ -774,7 +774,7 @@ export default {
         subscriptionUsdToCnyRate: 'Subscription USD to CNY Rate',
         subscriptionUsdToCnyRateHint:
           'CNY charged per 1 USD of plan price on CNY channels (e.g. 7.15). 0 or empty = disabled, plan price is charged as-is. When enabled, all plan prices must be set in USD',
-        subscriptionUsdToCnyRateDisabled: 'Disabled (price charged as-is)',
+        subscriptionUsdToCnyRateDisabled: 'Off',
         rechargeFeeRate: 'Recharge Fee Rate',
         rechargeFeeRateHint: 'Percentage of service fee charged on top of recharge amount, 0 means no fee',
         rechargeFeePreview: 'Preview: Recharge 100, fee {fee}',

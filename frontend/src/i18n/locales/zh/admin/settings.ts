@@ -551,7 +551,7 @@ export default {
         codexFpTypeHeaderExact: '头精确',
         codexFpTypeHeaderPrefix: '头前缀',
         codexFpTypeBodyPath: 'body 路径',
-        codexFpMatchPlaceholder: '匹配，变体用 / 分隔（如 session-id / session_id 或 x-codex-）',
+        codexFpMatchPlaceholder: '如 session-id / session_id',
         codexFpRequired: '必须',
         codexFingerprintNoRequiredWarn: '未勾选任何「必须」信号——引擎指纹门当前不生效，等于放行所有通过身份/版本的候选。如需启用校验，请至少勾选一条信号。',
         codexAllowAppServer: 'Codex app-server',
@@ -565,8 +565,8 @@ export default {
         codexWhitelistSkipFingerprint: '跳过引擎指纹',
         codexWhitelistSkipFingerprintTooltip:
           '风险：勾选后该条仅凭 originator + User-Agent（均可伪造）放行，不再要求引擎指纹兜底。仅用于确属可信、但本身不发 codex 引擎指纹的第三方客户端。',
-        codexOriginatorPlaceholder: 'originator（精确，如 opencode）',
-        codexUaContainsPlaceholder: 'User-Agent 包含标记，逗号分隔（如 opencode/）',
+        codexOriginatorPlaceholder: 'originator，如 opencode',
+        codexUaContainsPlaceholder: 'User-Agent，如 opencode/, node',
         codexAddRow: '添加一条',
         codexRemoveRow: '删除',
       },
@@ -768,7 +768,7 @@ export default {
         subscriptionUsdToCnyRate: '订阅 CNY 换算汇率',
         subscriptionUsdToCnyRateHint:
           'CNY 支付通道下，套餐每 1 USD 价格收取多少 CNY（如 7.15）。0 或留空 = 不换算，订阅按 price 数值直接收款。启用后所有套餐 price 必须按 USD 定价',
-        subscriptionUsdToCnyRateDisabled: '未启用（按 price 直付）',
+        subscriptionUsdToCnyRateDisabled: '关闭',
         rechargeFeeRate: '充值手续费率',
         rechargeFeeRateHint: '用户充值时额外收取的手续费百分比，0 表示不收取手续费',
         rechargeFeePreview: '预览：充值 100 元，手续费 {fee} 元',

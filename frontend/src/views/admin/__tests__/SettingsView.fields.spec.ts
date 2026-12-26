@@ -580,3 +580,18 @@ describe("SettingsView: names of the controls", () => {
     expect(toggle.attributes("aria-checked")).not.toBe(before);
   });
 });
+
+describe("SettingsView: web search providers", () => {
+  it("open with the keyboard", async () => {
+    settingsAPI.getWebSearchEmulationConfig = vi.fn(async () => ({
+      enabled: true,
+      providers: [{ type: "brave", api_key: "", api_key_configured: true, quota_limit: 1000 }],
+    }));
+    const wrapper = await mountSettings();
+    const opener = wrapper.get('#settings-panel-gateway-policy button[aria-expanded="false"][aria-label="Details"]');
+    expect(wrapper.text()).not.toContain("Quota Limit");
+    await opener.trigger("click");
+    expect(opener.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.text()).toContain("Quota Limit");
+  });
+});

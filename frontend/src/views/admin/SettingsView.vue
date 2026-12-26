@@ -4576,9 +4576,9 @@
                   <div
                     v-for="(row, i) in codexFingerprintRows"
                     :key="`codex-fp-${i}`"
-                    class="mb-2 flex items-center gap-2"
+                    class="mb-2 flex flex-wrap items-center gap-2"
                   >
-                    <select v-model="row.type" :aria-label="t('admin.settings.gatewayForwarding.codexFingerprintSignals')" class="input w-32 text-sm">
+                    <select v-model="row.type" :aria-label="t('admin.settings.gatewayForwarding.codexFingerprintSignals')" class="input w-40 text-sm">
                       <option value="header_exact">{{ t("admin.settings.gatewayForwarding.codexFpTypeHeaderExact") }}</option>
                       <option value="header_prefix">{{ t("admin.settings.gatewayForwarding.codexFpTypeHeaderPrefix") }}</option>
                       <option value="body_path">{{ t("admin.settings.gatewayForwarding.codexFpTypeBodyPath") }}</option>
@@ -4587,7 +4587,7 @@
                       v-model="row.match"
                       :aria-label="t('admin.settings.gatewayForwarding.codexFingerprintSignals')"
                       type="text"
-                      class="input flex-1 font-mono text-sm"
+                      class="input min-w-48 flex-1 font-mono text-sm"
                       :placeholder="t('admin.settings.gatewayForwarding.codexFpMatchPlaceholder')"
                     />
                     <label class="flex shrink-0 items-center gap-1 text-xs text-gray-600 dark:text-gray-400">
@@ -4647,13 +4647,13 @@
                   <div
                     v-for="(row, i) in codexBlacklistRows"
                     :key="`codex-bl-${i}`"
-                    class="mb-2 flex gap-2"
+                    class="mb-2 flex flex-wrap gap-2"
                   >
                     <input
                       v-model="row.originator"
                       aria-label="originator"
                       type="text"
-                      class="input w-1/3 font-mono text-sm"
+                      class="input min-w-48 flex-1 font-mono text-sm"
                       :placeholder="
                         t(
                           'admin.settings.gatewayForwarding.codexOriginatorPlaceholder',
@@ -4664,7 +4664,7 @@
                       v-model="row.uaContains"
                       aria-label="User-Agent"
                       type="text"
-                      class="input flex-1 font-mono text-sm"
+                      class="input min-w-48 flex-1 font-mono text-sm"
                       :placeholder="
                         t(
                           'admin.settings.gatewayForwarding.codexUaContainsPlaceholder',
@@ -4700,13 +4700,13 @@
                   <div
                     v-for="(row, i) in codexWhitelistRows"
                     :key="`codex-wl-${i}`"
-                    class="mb-2 flex gap-2"
+                    class="mb-2 flex flex-wrap gap-2"
                   >
                     <input
                       v-model="row.originator"
                       aria-label="originator"
                       type="text"
-                      class="input w-1/3 font-mono text-sm"
+                      class="input min-w-48 flex-1 font-mono text-sm"
                       :placeholder="
                         t(
                           'admin.settings.gatewayForwarding.codexOriginatorPlaceholder',
@@ -4717,7 +4717,7 @@
                       v-model="row.uaContains"
                       aria-label="User-Agent"
                       type="text"
-                      class="input flex-1 font-mono text-sm"
+                      class="input min-w-48 flex-1 font-mono text-sm"
                       :placeholder="
                         t(
                           'admin.settings.gatewayForwarding.codexUaContainsPlaceholder',
@@ -5986,24 +5986,24 @@
                 >
                   <!-- Collapsible header -->
                   <div
-                    class="flex cursor-pointer items-center justify-between px-4 py-3"
+                    class="flex cursor-pointer flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3"
                     @click="toggleProviderExpand(pIdx)"
                   >
                     <div class="flex items-center gap-3">
-                      <svg
-                        class="h-4 w-4 text-gray-400 transition-transform"
-                        :class="{ 'rotate-90': expandedProviders[pIdx] }"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
+                      <button
+                        type="button"
+                        class="settings-provider-toggle rounded p-1 text-gray-400"
+                        :aria-expanded="Boolean(expandedProviders[pIdx])"
+                        :aria-label="t('admin.settingsUi.details')"
+                        @click.stop="toggleProviderExpand(pIdx)"
                       >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M9 5l7 7-7 7"
+                        <Icon
+                          name="chevronRight"
+                          size="sm"
+                          class="transition-transform"
+                          :class="{ 'rotate-90': expandedProviders[pIdx] }"
                         />
-                      </svg>
+                      </button>
                       <Select
                         v-model="provider.type"
                         :aria-label="t('admin.settings.webSearchEmulation.providerType')"
@@ -7915,7 +7915,7 @@
                   </div>
                 </div>
                 <!-- Row 2: Balance toggle + amounts -->
-                <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                <div class="grid grid-cols-2 gap-x-6 gap-y-4 xl:grid-cols-3">
                   <div>
                     <label class="input-label">{{
                       t("admin.settings.payment.minAmount")
@@ -8129,7 +8129,7 @@
                     <label class="input-label">{{
                       t("admin.settings.payment.cancelRateLimit")
                     }}</label>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <Toggle v-model="form.payment_cancel_rate_limit_enabled" />
                       <Select
                         v-model="form.payment_cancel_rate_limit_window_mode"
@@ -13862,6 +13862,7 @@ watch(
 .settings-search-clear:focus-visible,
 .settings-search-toggle:focus-visible,
 .settings-tab:focus-visible,
+.settings-provider-toggle:focus-visible,
 .settings-search-result:focus-visible {
   outline: 2px solid var(--operator-focus);
   outline-offset: 2px;
@@ -14082,8 +14083,10 @@ watch(
     gap: 1.75rem;
   }
 
+  /* The space above the search box is inside, so that it stays when the box sticks. */
   .settings-tabs-shell {
-    padding-bottom: 1rem;
+    margin-top: -1rem;
+    padding: 1rem 0;
   }
 }
 
