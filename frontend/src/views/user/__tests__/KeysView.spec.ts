@@ -598,6 +598,19 @@ describe('user KeysView column settings', () => {
       getAvailableGroups.mockResolvedValue(availableGroups)
     })
 
+    it('names every switch of the form and says whether it is on', async () => {
+      const wrapper = await openCreate()
+      const switches = () => wrapper.get('#key-form').findAll('[role="switch"]')
+      expect(switches().map((item) => [item.attributes('aria-label'), item.attributes('aria-checked')])).toEqual([
+        ['keys.customKeyLabel', 'false'],
+        ['keys.ipRestriction', 'false'],
+        ['keys.rateLimitSection', 'false'],
+        ['keys.expiration', 'false'],
+      ])
+      await switches()[0].trigger('click')
+      expect(switches()[0].attributes('aria-checked')).toBe('true')
+    })
+
     it('classifies all configured platforms and retains the complete table filter', async () => {
       const wrapper = await openCreate()
       expect(wrapper.findAll('input[name="key-provider"]')).toHaveLength(4)

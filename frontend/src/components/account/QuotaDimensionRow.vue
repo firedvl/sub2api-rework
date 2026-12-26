@@ -84,6 +84,7 @@ function getTimezoneOffsetLabel(tz: string): string {
       <QuotaNotifyToggle
         v-if="quotaNotifyGlobalEnabled && limit && limit > 0"
         class="flex-1 min-w-0"
+        :label="`${label}: ${t('admin.accounts.quotaNotify.alert')}`"
         :enabled="notifyEnabled" :threshold="notifyThreshold" :threshold-type="notifyThresholdType"
         @update:enabled="emit('update:notifyEnabled', $event)" @update:threshold="emit('update:notifyThreshold', $event)" @update:threshold-type="emit('update:notifyThresholdType', $event)"
       />
