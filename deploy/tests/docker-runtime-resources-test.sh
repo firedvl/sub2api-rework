@@ -28,6 +28,14 @@ test -s backend/resources/model-pricing/model_prices_and_context_window.json || 
 
 assert_line Dockerfile.goreleaser 'COPY --chown=sub2api:sub2api backend/resources /app/resources'
 assert_line deploy/Dockerfile 'COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources'
+assert_line Dockerfile.goreleaser 'COPY --chown=sub2api:sub2api sub2api /app/sub2api'
+assert_line deploy/Dockerfile 'COPY --from=backend-builder --chown=sub2api:sub2api /app/sub2api /app/sub2api'
+for file in Dockerfile.goreleaser deploy/Dockerfile; do
+  assert_line "$file" 'RUN mkdir -p /app/data && chown sub2api:sub2api /app /app/data'
+  if grep -Eq 'chown[[:space:]]+-R[[:space:]].*[[:space:]]/app(/|[[:space:]]|$)' "$file"; then
+    fail "$file copies the binary into a second layer by changing ownership recursively"
+  fi
+done
 assert_count .goreleaser.yaml '      - backend/resources' 4
 assert_count .goreleaser.simple.yaml '      - backend/resources' 1
 
