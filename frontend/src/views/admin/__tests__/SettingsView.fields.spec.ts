@@ -260,3 +260,23 @@ describe("SettingsView: a number that cannot be saved", () => {
     });
   });
 });
+
+describe("SettingsView: default Grok text model", () => {
+  const model = '[data-testid="grok-default-text-model"]';
+
+  it("does not suggest a model that the next restart or xAI replaces", async () => {
+    const wrapper = await mountSettings({ grok_default_text_model: "grok-4.6" });
+    const input = wrapper.get<HTMLInputElement>(model);
+    const suggestions = wrapper
+      .findAll(`#${input.attributes("list")} option`)
+      .map((option) => option.attributes("value"));
+    expect([input.element.placeholder, ...suggestions]).toEqual(["grok-4.6", "grok-4.6", "grok-4.3"]);
+  });
+
+  it("leaves the choice to the server when the field is empty", async () => {
+    const wrapper = await mountSettings({ grok_default_text_model: "grok-4.6" });
+    await wrapper.get(model).setValue(" ");
+    await save(wrapper);
+    expect(lastPayload().grok_default_text_model).toBe("");
+  });
+});
