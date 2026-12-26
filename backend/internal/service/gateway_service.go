@@ -1332,6 +1332,9 @@ func (s *GatewayService) getOAuthToken(ctx context.Context, account *Account) (s
 		}
 		return accessToken, "oauth", nil
 	}
+	if account.Platform == PlatformAnthropic && account.Type == AccountTypeSetupToken && s.claudeTokenProvider != nil {
+		account = s.claudeTokenProvider.RefreshSetupToken(ctx, account)
+	}
 
 	// Grok OAuth: prefer access_token from credentials (background refresher keeps it warm).
 	if account.Platform == PlatformGrok && account.Type == AccountTypeOAuth {

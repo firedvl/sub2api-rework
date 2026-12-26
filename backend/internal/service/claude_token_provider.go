@@ -161,6 +161,25 @@ func (p *ClaudeTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 	return accessToken, nil
 }
 
+// RefreshSetupToken returns the account with a new token if the stored one has run out and can be
+// refreshed. If the refresh fails, the request goes on with what there is.
+func (p *ClaudeTokenProvider) RefreshSetupToken(ctx context.Context, account *Account) *Account {
+	expiresAt := account.GetCredentialAsTime("expires_at")
+	if p.refreshAPI == nil || p.executor == nil || expiresAt == nil || time.Until(*expiresAt) > claudeTokenRefreshSkew ||
+		strings.TrimSpace(account.GetCredential("refresh_token")) == "" {
+		return account
+	}
+	result, err := p.refreshAPI.RefreshForRequest(ctx, account, p.executor, claudeTokenRefreshSkew)
+	if err != nil {
+		slog.Warn("claude_setup_token_refresh_failed", "account_id", account.ID, "error", err)
+		return account
+	}
+	if result.Account == nil { // another gateway is refreshing it
+		return account
+	}
+	return result.Account
+}
+
 func (p *ClaudeTokenProvider) getServiceAccountAccessToken(ctx context.Context, account *Account) (string, error) {
 	return getVertexServiceAccountAccessToken(ctx, p.tokenCache, account)
 }
