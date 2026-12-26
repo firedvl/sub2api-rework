@@ -81,34 +81,27 @@ def iter_vulns(data: dict):
     if isinstance(vulnerabilities, dict):
         for name, vuln in vulnerabilities.items():
             severity = vuln.get("severity")
-            via = vuln.get("via", [])
-            titles = []
-            advisories = []
-            if isinstance(via, list):
-                for item in via:
-                    if isinstance(item, dict):
-                        advisories.append(
-                            item.get("github_advisory_id")
-                            or item.get("url")
-                            or item.get("source")
-                            or item.get("title")
-                            or item.get("name")
-                        )
-                        titles.append(
-                            item.get("title")
-                            or item.get("url")
-                            or item.get("advisory")
-                            or item.get("source")
-                        )
-                    elif isinstance(item, str):
-                        advisories.append(item)
-                        titles.append(item)
-            elif isinstance(via, str):
-                advisories.append(via)
-                titles.append(via)
-            title = "; ".join([t for t in titles if t])
-            for advisory_id in [a for a in advisories if a]:
-                yield name, severity, advisory_id, title
+            via = vuln.get("via")
+            if isinstance(via, str):
+                via = [via]
+            if not isinstance(via, list) or not via:
+                yield name, severity, None, None
+                continue
+            for item in via:
+                if isinstance(item, dict):
+                    advisory_id = (
+                        item.get("github_advisory_id")
+                        or item.get("url")
+                        or item.get("source")
+                        or item.get("title")
+                        or item.get("name")
+                    )
+                    title = item.get("title") or item.get("url") or item.get("advisory")
+                    yield name, severity, advisory_id, title
+                elif isinstance(item, str):
+                    yield name, severity, item, item
+                else:
+                    yield name, severity, None, None
 
 
 def normalize_severity(severity: str) -> str:
@@ -147,7 +140,7 @@ def load_audit(path: str) -> dict | None:
         audit = json.loads(text)
     except json.JSONDecodeError:
         audit = None
-    if isinstance(audit, dict) and any(
+    if isinstance(audit, dict) and "error" not in audit and any(
         isinstance(audit.get(key), dict) for key in ("advisories", "vulnerabilities")
     ):
         return audit
@@ -209,7 +202,10 @@ def main() -> int:
     seen = set()
     for name, severity, advisory_id, title in iter_vulns(audit):
         sev = normalize_severity(severity)
-        if sev not in HIGH_SEVERITIES or not name:
+        if sev not in HIGH_SEVERITIES:
+            continue
+        if not normalize_package(name):
+            errors.append(f"High/Critical vulnerability missing package name ({sev})")
             continue
         advisory_key = normalize_advisory(advisory_id)
         if not advisory_key:

@@ -50,6 +50,39 @@ class AuditExceptionTests(unittest.TestCase):
             with self.subTest(report=report):
                 self.assertEqual(self.check(report), (0, 'Audit exceptions validated.\n'))
 
+    def test_audit_error_takes_priority_over_results(self):
+        for key in ('advisories', 'vulnerabilities'):
+            with self.subTest(key=key):
+                code, output = self.check({'error': {'message': 'audit failed'}, key: {}})
+                self.assertEqual(code, 1)
+                self.assertIn('audit failed', output)
+
+    def test_high_vulnerability_requires_an_id_for_each_entry(self):
+        current = EXCEPTION.format(expires_on='9999-12-31')
+        for fields in ({}, {'via': []}, {'via': None}, {'via': [{}]},
+                       {'via': [ADVISORY, {}]}, {'via': [None, ADVISORY]}):
+            with self.subTest(fields=fields):
+                vuln = {'severity': 'high', **fields}
+                code, output = self.check({'vulnerabilities': {'example-package': vuln}}, current)
+                self.assertEqual(code, 1)
+                self.assertIn('missing advisory id', output)
+
+    def test_high_advisory_requires_a_package_name(self):
+        report = {'advisories': {'1': {**ADVISORY, 'module_name': None}}}
+        code, output = self.check(report)
+        self.assertEqual(code, 1)
+        self.assertIn('missing package name', output)
+
+    def test_vulnerability_exception_matches_supported_ids(self):
+        identifier = ADVISORY['github_advisory_id']
+        for via, expected in ((identifier, identifier), ([identifier], identifier),
+                              ([ADVISORY], identifier), ([{'source': 123}], '123')):
+            with self.subTest(via=via):
+                report = {'vulnerabilities': {'example-package': {'severity': 'high', 'via': via}}}
+                current = EXCEPTION.format(expires_on='9999-12-31').replace(identifier, expected)
+                self.assertEqual(self.check(report)[0], 1)
+                self.assertEqual(self.check(report, current)[0], 0)
+
     def test_high_advisory_needs_a_current_exception(self):
         report = {'advisories': {'1': ADVISORY}}
         self.assertEqual(self.check(report)[0], 1)
