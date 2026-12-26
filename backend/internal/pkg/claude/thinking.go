@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,21 +28,29 @@ var modelVersionRe = regexp.MustCompile(`claude-(?:([a-z]+)-)?(\d+)(?:[-.](\d{1,
 //
 // https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration#thinking-types-by-model
 func ThinkingFor(model string) (Thinking, bool) {
-	id := normalizeEffortModelID(model)
-	if !strings.HasPrefix(id, "claude-") {
+	tier, version, isClaude := modelVersion(model)
+	if !isClaude {
 		return Thinking{}, false
 	}
-	match := modelVersionRe.FindStringSubmatch(id)
-	if match == nil {
-		return Thinking{OnByDefault: true, AlwaysOn: true}, true
-	}
-	tier := match[1]
-	major, _ := strconv.Atoi(match[2])
-	minor, _ := strconv.Atoi(match[3])
-	version := major*100 + minor
 	return Thinking{
 		NeedsBudget: version < 406,
 		OnByDefault: version >= 500,
 		AlwaysOn:    tier == "fable" || tier == "mythos" || (tier != "haiku" && version >= 505),
 	}, true
+}
+
+// modelVersion returns "opus" and 505 for Claude Opus 5.5, and false for models of other
+// vendors. A Claude model that it does not know counts as the newest.
+func modelVersion(model string) (tier string, version int, isClaude bool) {
+	id := normalizeEffortModelID(model)
+	if !strings.HasPrefix(id, "claude-") {
+		return "", 0, false
+	}
+	match := modelVersionRe.FindStringSubmatch(id)
+	if match == nil {
+		return "", math.MaxInt, true
+	}
+	major, _ := strconv.Atoi(match[2])
+	minor, _ := strconv.Atoi(match[3])
+	return match[1], major*100 + minor, true
 }

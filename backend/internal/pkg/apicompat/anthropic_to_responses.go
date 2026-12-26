@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
@@ -15,7 +17,13 @@ import (
 // Chat Completions intermediary round-trip (e.g. thinking, cache_control,
 // structured system prompts).
 func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
-	input, err := convertAnthropicToResponsesInput(req.System, req.Messages)
+	system, text := req.System, &ResponsesText{Verbosity: "medium"}
+	if req.OutputConfig != nil && len(req.OutputConfig.Format) > 0 {
+		if text.Format = openAIFormat(req.OutputConfig.Format); text.Format == nil {
+			system = addInstruction(system, formatInstruction(gjson.ParseBytes(req.OutputConfig.Format)))
+		}
+	}
+	input, err := convertAnthropicToResponsesInput(system, req.Messages)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +53,7 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 	out.Store = &storeFalse
 	parallelToolCalls := true
 	out.ParallelToolCalls = &parallelToolCalls
-	out.Text = &ResponsesText{Verbosity: "medium"}
+	out.Text = text
 
 	if req.MaxTokens > 0 {
 		v := req.MaxTokens

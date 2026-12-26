@@ -84,6 +84,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		PDF:            account.Platform != PlatformGrok,
 		URLs:           true,
 		SystemMessages: true,
+		OutputFormat:   true,
 	})
 	var anthropicReq apicompat.AnthropicRequest
 	if err := json.Unmarshal(body, &anthropicReq); err != nil {

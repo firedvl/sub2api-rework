@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	mathrand "math/rand"
 	"net/http"
@@ -3221,7 +3222,10 @@ func extractGeminiParts(geminiResp map[string]any) []map[string]any {
 }
 
 func convertClaudeMessagesToGeminiGenerateContent(body []byte, model string) ([]byte, error) {
-	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{PDF: true})
+	body = apicompat.PlainClaudeRequest(body, apicompat.ProviderReads{
+		PDF:          true,
+		OutputFormat: gemini.TakesOutputFormat(model, gjson.GetBytes(body, "tools.#").Int() > 0),
+	})
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
@@ -3261,6 +3265,12 @@ func convertClaudeMessagesToGeminiGenerateContent(body []byte, model string) ([]
 	}
 
 	generationConfig := convertClaudeGenerationConfig(req, model)
+	if format := gjson.GetBytes(body, "output_config.format"); format.Exists() {
+		if generationConfig == nil {
+			generationConfig = map[string]any{}
+		}
+		maps.Copy(generationConfig, gemini.OutputFormat(format))
+	}
 	if generationConfig != nil {
 		out["generationConfig"] = generationConfig
 	}

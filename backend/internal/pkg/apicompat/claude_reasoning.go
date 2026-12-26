@@ -27,11 +27,17 @@ const (
 func ResponsesToIntermediateAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, error) {
 	intermediate := *req
 	intermediate.Model = ""
-	out, err := ResponsesToAnthropicRequest(&intermediate)
+	out, err := responsesToAnthropicRequest(&intermediate)
 	if err != nil {
 		return nil, err
 	}
 	out.Model = req.Model
+	if format := claudeFormat(req.Text); format != nil {
+		if out.OutputConfig == nil {
+			out.OutputConfig = &AnthropicOutputConfig{}
+		}
+		out.OutputConfig.Format = format
+	}
 	if req.MaxOutputTokens == nil || *req.MaxOutputTokens <= 0 {
 		out.MaxTokens = 0
 	}

@@ -1063,8 +1063,8 @@ func TestPrepareBedrockSonnet55PreservesEffort(t *testing.T) {
 	result, err := PrepareBedrockRequestBodyWithTokens(input, "global.anthropic.claude-sonnet-5-5", nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, "medium", gjson.GetBytes(result, "output_config.effort").String())
-	assert.False(t, gjson.GetBytes(result, "output_config.format").Exists())
-	assert.Contains(t, gjson.GetBytes(result, "messages.0.content.1.text").String(), `"type":"object"`, "schema should still be included in the final user message")
+	assert.JSONEq(t, `{"type":"json_schema","schema":{"type":"object"}}`, gjson.GetBytes(result, "output_config.format").Raw, "InvokeModel enforces the schema")
+	assert.Equal(t, "hello", gjson.GetBytes(result, "messages.0.content").String())
 	assert.False(t, gjson.GetBytes(result, "model").Exists())
 }
 

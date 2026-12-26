@@ -279,16 +279,27 @@ func PrepareBedrockRequestBodyWithTokens(body []byte, modelID string, betaTokens
 		return nil, fmt.Errorf("remove stream field: %w", err)
 	}
 
-	// 转换 output_format（Bedrock Invoke 不支持此字段，但可将 schema 内联到最后一条 user message）
-	// 参考 litellm: _convert_output_format_to_inline_schema()
-	body = convertOutputFormatToInlineSchema(body)
+	// InvokeModel enforces output_config.format for Claude 4.5 and later. For older models
+	// the schema goes into the last user message.
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html
+	format := gjson.GetBytes(body, "output_config.format")
+	if !format.Exists() {
+		format = gjson.GetBytes(body, "output_format")
+	}
+	if format.Get("type").Str == "json_schema" && claude.EnforcesOutputFormat(modelID) {
+		body, _ = sjson.DeleteBytes(body, "output_format")
+	} else {
+		body, format = convertOutputFormatToInlineSchema(body), gjson.Result{}
+	}
 
 	// InvokeModel accepts output_config.effort for Claude 4.6 and later:
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
-	// Keep just that field, and only a level the model has. output_config.format
-	// has already been inlined above.
+	// Keep just these two fields, and only a level the model has.
 	effort := gjson.GetBytes(body, "output_config.effort")
 	body, err = sjson.DeleteBytes(body, "output_config")
+	if err == nil && format.IsObject() {
+		body, err = sjson.SetRawBytes(body, "output_config.format", []byte(format.Raw))
+	}
 	if thinking, isClaude := claude.ThinkingFor(modelID); err == nil && isClaude && !thinking.NeedsBudget &&
 		slices.Contains(claude.EffortLevelsForModel(modelID), effort.String()) {
 		body, err = sjson.SetBytes(body, "output_config.effort", effort.String())

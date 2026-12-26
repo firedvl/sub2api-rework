@@ -1,6 +1,7 @@
 package apicompat
 
 import (
+	"encoding/json"
 	"path"
 	"strings"
 
@@ -13,6 +14,7 @@ type ProviderReads struct {
 	PDF            bool // PDF files that are sent with the chat
 	URLs           bool // pictures and PDFs that the provider has to download
 	SystemMessages bool // system messages between the turns
+	OutputFormat   bool // a JSON Schema for the answer
 }
 
 // PlainClaudeRequest rewrites a /v1/messages request for a provider that is not Claude.
@@ -29,6 +31,7 @@ type ProviderReads struct {
 //   - Tools that the chat adds, takes away or still hides change the list of tools.
 //     Tools that run on Anthropic's servers are left out.
 //   - An effort that changes during the chat becomes the effort of the request.
+//   - A format for the answer becomes an instruction if the provider cannot enforce it.
 //
 // A request without any of this is returned unchanged.
 func PlainClaudeRequest(body []byte, reads ProviderReads) []byte {
@@ -74,7 +77,29 @@ func PlainClaudeRequest(body []byte, reads ProviderReads) []byte {
 			out = updated
 		}
 	}
-	return p.applyTools(out)
+	return p.applyFormat(p.applyTools(out))
+}
+
+func (p *plainClaude) applyFormat(body []byte) []byte {
+	format, isOld := gjson.GetBytes(body, "output_config.format"), false
+	if !format.Exists() {
+		format, isOld = gjson.GetBytes(body, "output_format"), true // its name in the beta
+	}
+	switch {
+	case !format.IsObject():
+		return body
+	case !p.reads.OutputFormat:
+		system := addInstruction(json.RawMessage(gjson.GetBytes(body, "system").Raw), formatInstruction(format))
+		body = setRaw(body, "system", string(system))
+	case isOld:
+		body = setRaw(body, "output_config.format", format.Raw)
+	default:
+		return body
+	}
+	if isOld {
+		return deleteKeys(body, "output_format")
+	}
+	return deleteKeys(body, "output_config.format")
 }
 
 type plainClaude struct {
