@@ -170,10 +170,10 @@ export default {
         passkeyValueNotConfigured: 'Not configured',
         passkeyDeploymentHint: 'Ask the server operator to set webauthn.enabled to true, configure webauthn.rp_id (domain only) and webauthn.rp_origins (full HTTPS origins), then restart the service.',
         stepUp: 'Step-up 2FA for Sensitive Operations',
-        stepUpHint: 'When enabled, sensitive operations (account/proxy export, backup creation and download, S3 config changes, promoting admins) require a recent TOTP verification (valid for 15 minutes). Your own account must have 2FA enabled before turning this on; turning it off also requires step-up verification.',
+        stepUpHint: 'Exports, backups, restores, storage settings, plugins and new admins then ask for a 2FA code, which counts for 15 minutes. Set up 2FA for your own account first. Switching this off asks for a code too.',
         stepUpEnableRequiresTotp: 'Enable 2FA (TOTP) for your own account in Profile before turning on step-up verification.',
         sessionBinding: 'Session IP/UA Binding',
-        sessionBindingHint: 'Bind login sessions to the client IP and User-Agent. Any change immediately invalidates the session and forces re-login, raising the bar for stolen-credential reuse.',
+        sessionBindingHint: 'Sign people out when their IP address or browser changes, so that a stolen session is useless elsewhere. Phones change their IP address often.',
         auditRetention: 'Audit Log Retention (days)',
         auditRetentionHint: 'Audit logs older than this are cleaned up automatically. Set to 0 to keep them forever (manual clear only).'
       },
@@ -264,12 +264,10 @@ export default {
         description:
           'Choose which client IP is used by API Key allowlists/denylists, admin audit logs, and session IP/UA binding',
         trustForwardedIp: 'Trust forwarded client IP',
-        trustForwardedIpHint:
-          'Enabled by default for upgrade compatibility. When enabled, raw CF-Connecting-IP, X-Real-IP, or X-Forwarded-For values take over server.trusted_proxies for client-IP resolution. Disable it to enforce the Gin trusted-proxy chain configured by server.trusted_proxies. Only enable takeover mode when the origin cannot be reached directly. Changing this switch changes existing session IP fingerprints.',
+        trustForwardedIpHint: 'On: the client IP is read from headers such as X-Forwarded-For. Anyone who can reach this server directly can fake them. Off: only proxies in server.trusted_proxies can set it. Switching can end sessions that are bound to an IP.',
         forwardedClientIpHeaders: 'Custom client-IP headers',
         forwardedClientIpHeadersHint: 'Add CDN or proxy header names to check before the built-in headers.',
         forwardedClientIpHeadersPlaceholder: 'X-Client-IP',
-        forwardedClientIpHeadersRiskHint: 'These raw headers can be spoofed when the origin is reachable directly. Restrict origin access before trusting them.',
         forwardedClientIpHeaderInvalid: 'Enter a valid HTTP header name.',
         forwardedClientIpHeadersLimit: 'At most {max} custom client-IP headers are allowed.',
         removeForwardedClientIpHeader: 'Remove {header}'
@@ -395,9 +393,9 @@ export default {
         affiliateRebateRateHint:
           'Rebate percentage credited to inviter after recharge (0-100%, e.g. 10 means 10%)',
         defaultConcurrency: 'Default Concurrency',
-        defaultConcurrencyHint: 'Maximum concurrent requests for new users',
+        defaultConcurrencyHint: 'Requests at the same time, for users who sign up',
         defaultUserRpmLimit: 'Default User RPM Limit',
-        defaultUserRpmLimitHint: 'Default max requests per minute for new users; 0 = unlimited. Only applied at new user creation.',
+        defaultUserRpmLimitHint: 'Requests per minute, for users who sign up. 0 = unlimited.',
         defaultSubscriptions: 'Default Subscriptions',
         defaultSubscriptionsHint: 'Auto-assign these subscriptions when a new user is created or registered',
         addDefaultSubscription: 'Add Default Subscription',
@@ -407,8 +405,7 @@ export default {
         subscriptionGroup: 'Subscription Group',
         subscriptionValidityDays: 'Validity (days)',
         defaultPlatformQuotas: 'Default Platform Quotas (on signup)',
-        defaultPlatformQuotasHint: 'Automatically assigned to new users on signup; existing users are not affected. Leave blank = unlimited.',
-        platformQuotaNotice: 'Monthly quota uses a 30-day rolling window, not a calendar month.',
+        defaultPlatformQuotasHint: 'For users who sign up, not for users you add. Empty = unlimited, 0 = blocked.',
       },
       platformQuota: {
         platform:    'Platform',
@@ -435,10 +432,7 @@ export default {
         allowUngroupedKey: 'Allow Ungrouped Key Scheduling',
         allowUngroupedKeyHint: 'When disabled, API Keys not assigned to any group cannot make requests (403 Forbidden). Keep disabled to ensure all Keys belong to a specific group.',
         accountSchedulingThresholdsTitle: 'Platform Account Auto-Pause Thresholds',
-        accountSchedulingThresholdsDescription: 'When an account\'s current native usage window (OpenAI Codex/Anthropic session, or Grok request/token utilization) reaches this percent, Sub2API temporarily removes it from scheduling until the window resets. Use 100 to disable.',
-        accountSchedulingThresholdsGlobalHint: 'System-wide default for every account on that platform. Individual accounts can still override this in the account editor.',
-        accountSchedulingThresholdsDisabledHint: '100 disables platform auto-pause. Values 1–99 pause scheduling once utilization reaches that percent.',
-        accountSchedulingThresholdsRangeHint: 'Integer 1–100 (percent). OpenAI/Anthropic/Grok only.'
+        accountSchedulingThresholdsDescription: 'Pause an account when one of its usage windows reaches this percentage, until that window resets. 100 = off. A value in the account editor comes first.'
       },
       openaiAutoWarmup: {
         title: 'OpenAI automatic warm-up',
@@ -486,7 +480,7 @@ export default {
         grokDefaultTextModel: 'Default Grok text model',
         grokDefaultTextModelHint: 'Used for empty model values and, only when the switch is enabled, requests from other client model namespaces. Custom Grok model IDs are accepted.',
         grokCrossClientMap: 'Map other clients to Grok',
-        grokCrossClientMapHint: 'Enabled by default for client compatibility. GPT, Codex, o-series, and Claude model IDs are routed to the default Grok text model above. Disable this to require Grok model IDs.',
+        grokCrossClientMapHint: 'On Grok accounts, requests for GPT, Codex, o-series and Claude models use the default Grok text model. Off: only Grok model IDs work. Default on.',
         grokDefaultBaseURLMode: 'Default Grok upstream',
         grokDefaultBaseURLModeHint: 'Used only when a Grok account has no explicit base URL. Media and voice endpoints continue to use their official API hosts.',
         grokBaseURLModeCLI: 'CLI chat proxy',
@@ -543,7 +537,7 @@ export default {
         openaiCodexClientVersionPlaceholder: 'Leave empty to follow auto-sync',
         openaiCodexClientVersionHint: 'The Codex client version this gateway declares upstream, shared by the User-Agent and the version header. Leave empty to use the auto-synced latest stable release; setting a value pins it and stops following auto-sync.',
         openaiCodexVersionAutoSync: 'Auto-sync Codex version',
-        openaiCodexVersionAutoSyncHint: 'Fetches the latest stable client version from the official repository every 6 hours, so you never need to upgrade this service just to keep the version current. When disabled, only the version above or the built-in default is used.',
+        openaiCodexVersionAutoSyncHint: 'Looks up the latest stable version every 6 hours. Off: the last version found stays in use.',
         openaiCodexVersionSyncedValue: 'Currently synced: {version}',
         claudeCodeClientVersion: 'Claude Code client version',
         claudeCodeClientVersionHint: "The client version this gateway declares upstream when impersonating the official Claude Code CLI. Leave empty to use the auto-synced latest official release; setting a value pins it and stops following auto-sync. The SUB2API_CLAUDE_CLI_VERSION environment variable or built-in version is used only when neither the manual nor synced value is valid.",
@@ -570,8 +564,7 @@ export default {
         codexFpRequired: "Required",
         codexFingerprintNoRequiredWarn: "No signal is marked Required — the engine-fingerprint gate is inactive, allowing every candidate that passes identity/version. Check at least one signal to enable it.",
         codexAllowAppServer: "Codex app-server",
-        codexAllowAppServerDesc:
-          "Allow third-party clients that embed the Codex engine and connect over the app-server protocol (e.g. Claude Code's codex plugin). Off by default; when on, such clients are allowed once they pass the engine-fingerprint gate (the signal list below); off = only official clients and the whitelist are allowed.",
+        codexAllowAppServerDesc: 'Also let in other clients that embed Codex, such as Claude Code\'s codex plugin, if they pass the fingerprint check above. Off: only official clients and the whitelist. Default off.',
         codexBlacklist: "User-Agent/Originator Blacklist",
         codexBlacklistDesc:
           "Deny if any field matches; takes precedence over any allow. originator is exact; User-Agent is a 'contains' match (comma-separated).",
@@ -1016,7 +1009,7 @@ export default {
         fromName: 'From Name',
         fromNamePlaceholder: 'Sub2API',
         useTls: 'Use TLS',
-        useTlsHint: 'Enable TLS encryption for SMTP connection'
+        useTlsHint: 'On: refuse connections without encryption. Off: encrypt only if the server offers it.'
       },
       testEmail: {
         title: 'Send Test Email',
@@ -1120,7 +1113,7 @@ export default {
         title: 'Stream Timeout Handling',
         description: 'Configure account handling strategy when upstream response times out',
         enabled: 'Enable Stream Timeout Handling',
-        enabledHint: 'Automatically handle problematic accounts when upstream times out',
+        enabledHint: 'Acts on accounts that send nothing for too long during an answer: 180 seconds, or your gateway.stream_data_interval_timeout.',
         timeoutSeconds: 'Timeout Threshold (seconds)',
         timeoutSecondsHint: 'Stream data interval exceeding this time is considered timeout (30-300s)',
         action: 'Action',

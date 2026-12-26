@@ -170,10 +170,10 @@ export default {
         passkeyValueNotConfigured: '未配置',
         passkeyDeploymentHint: '请由服务器运维在部署配置中将 webauthn.enabled 设为 true，填写 webauthn.rp_id（仅域名）与 webauthn.rp_origins（完整 HTTPS 来源），然后重启服务。',
         stepUp: '敏感操作二次验证 (step-up 2FA)',
-        stepUpHint: '开启后，账号/代理导出、备份创建与下载、S3 配置修改、提升管理员等敏感操作需要先完成 TOTP 二次验证（15 分钟内有效）。开启前需本人已启用 2FA；关闭该开关本身也需要二次验证。',
+        stepUpHint: '导出、备份、恢复、存储设置、插件和新增管理员需要 2FA 验证码，15 分钟内有效。请先为自己的账号启用 2FA。关闭本开关也需要验证码。',
         stepUpEnableRequiresTotp: '开启敏感操作二次验证前，请先在个人资料中为当前账号启用 2FA (TOTP)。',
         sessionBinding: '会话 IP/UA 绑定',
-        sessionBindingHint: '将登录会话与客户端 IP 和 User-Agent 绑定，任一变化即强制该会话失效并需重新登录（提升被盗凭证的利用门槛）。',
+        sessionBindingHint: 'IP 地址或浏览器变化时强制重新登录，使被盗的会话在别处无法使用。手机的 IP 地址会经常变化。',
         auditRetention: '操作日志保留天数',
         auditRetentionHint: '超过该天数的操作日志将被自动清理；填 0 表示永久保留（仅支持手动清空）。'
       },
@@ -263,12 +263,10 @@ export default {
         title: 'API Key IP 访问控制',
         description: '控制 API Key 白/黑名单、操作审计日志与会话 IP/UA 绑定使用哪个客户端 IP 判断',
         trustForwardedIp: '信任反代传递的客户端 IP',
-        trustForwardedIpHint:
-          '为保证升级兼容默认开启。开启后 CF-Connecting-IP、X-Real-IP 或 X-Forwarded-For 会直接接管客户端 IP 解析并覆盖 server.trusted_proxies；关闭后严格使用 server.trusted_proxies 配置的 Gin 可信代理链。仅在源站无法被直接访问时开启接管模式。切换会改变现有会话的 IP 指纹。',
+        trustForwardedIpHint: '开启：从 X-Forwarded-For 等请求头读取客户端 IP，能直接访问本服务器的人都可以伪造。关闭：只接受 server.trusted_proxies 中的代理提供的 IP。切换后，绑定 IP 的会话可能失效。',
         forwardedClientIpHeaders: '自定义客户端 IP 请求头',
         forwardedClientIpHeadersHint: '添加 CDN 或反代请求头名称，解析时优先于内置请求头。',
         forwardedClientIpHeadersPlaceholder: 'X-Client-IP',
-        forwardedClientIpHeadersRiskHint: '源站可被直接访问时，这些原始请求头可被伪造；请先限制源站访问再信任它们。',
         forwardedClientIpHeaderInvalid: '请输入有效的 HTTP 请求头名称。',
         forwardedClientIpHeadersLimit: '自定义客户端 IP 请求头最多允许 {max} 个。',
         removeForwardedClientIpHeader: '移除 {header}'
@@ -391,9 +389,9 @@ export default {
         affiliateRebateRate: '邀请返利比例',
         affiliateRebateRateHint: '充值后返给邀请人的比例（0-100%，例如填写 10 表示返利 10%）',
         defaultConcurrency: '默认并发数',
-        defaultConcurrencyHint: '新用户的最大并发请求数',
+        defaultConcurrencyHint: '自行注册的用户可同时发起的请求数',
         defaultUserRpmLimit: '默认用户 RPM 限制',
-        defaultUserRpmLimitHint: '新用户默认每分钟最大请求数，0 = 不限制；仅作用于新用户创建时初始化',
+        defaultUserRpmLimitHint: '自行注册的用户每分钟可发起的请求数，0 = 不限',
         defaultSubscriptions: '默认订阅列表',
         defaultSubscriptionsHint: '新用户创建或注册时自动分配这些订阅',
         addDefaultSubscription: '添加默认订阅',
@@ -402,8 +400,7 @@ export default {
         subscriptionGroup: '订阅分组',
         subscriptionValidityDays: '有效期（天）',
         defaultPlatformQuotas: '默认平台限额（注册时分配）',
-        defaultPlatformQuotasHint: '新用户注册时自动写入平台限额记录；已有用户不受影响。留空 = 该平台该窗口不限制。',
-        platformQuotaNotice: '月限额为 30 天滚动窗口，非自然月',
+        defaultPlatformQuotasHint: '仅对自行注册的用户生效，不包括管理员添加的用户。留空 = 不限，0 = 禁止使用。',
       },
       platformQuota: {
         platform:    '平台',
@@ -428,10 +425,7 @@ export default {
         allowUngroupedKey: '允许未分组 Key 调度',
         allowUngroupedKeyHint: '关闭后，未分配到任何分组的 API Key 将无法发起请求（返回 403）。建议保持关闭以确保所有 Key 都归属明确的分组。',
         accountSchedulingThresholdsTitle: '平台账号自动停调阈值',
-        accountSchedulingThresholdsDescription: '当账号当前原生用量窗口（OpenAI Codex/Anthropic 会话，或 Grok 请求/Token 利用率）达到该百分比时，Sub2API 会临时将其移出调度，直到窗口重置。填 100 表示禁用。',
-        accountSchedulingThresholdsGlobalHint: '系统级默认值，作用于该平台全部账号。可在账号编辑页对单个账号覆盖。',
-        accountSchedulingThresholdsDisabledHint: '100 表示禁用该平台自动停调；1–99 表示达到该利用率后暂停调度。',
-        accountSchedulingThresholdsRangeHint: '整数 1–100（百分比）。仅 OpenAI / Anthropic / Grok。'
+        accountSchedulingThresholdsDescription: '账号的任一用量窗口达到该百分比时暂停调度，直到该窗口重置。100 = 关闭。账号编辑中的单独设置优先。'
       },
       openaiAutoWarmup: {
         title: 'OpenAI 自动预热',
@@ -479,7 +473,7 @@ export default {
         grokDefaultTextModel: '默认 Grok 文本模型',
         grokDefaultTextModelHint: '用于空模型值；仅在右侧开关开启时也用于其他客户端模型命名空间。允许填写自定义 Grok 模型 ID。',
         grokCrossClientMap: '映射其他客户端模型到 Grok',
-        grokCrossClientMapHint: '为兼容客户端，默认开启。GPT、Codex、o 系列和 Claude 模型 ID 会路由到左侧默认 Grok 文本模型；关闭后必须使用 Grok 模型 ID。',
+        grokCrossClientMapHint: '使用 Grok 账号时，对 GPT、Codex、o 系列和 Claude 模型的请求改用默认 Grok 文本模型。关闭后只接受 Grok 模型 ID。默认开启。',
         grokDefaultBaseURLMode: '默认 Grok 上游',
         grokDefaultBaseURLModeHint: '仅用于 Grok 账号未配置显式 base URL 的文本请求；媒体和语音仍使用官方 API 主机。',
         grokBaseURLModeCLI: 'CLI 聊天代理',
@@ -536,7 +530,7 @@ export default {
         openaiCodexClientVersionPlaceholder: '留空则跟随自动同步',
         openaiCodexClientVersionHint: '网关对上游声明的 Codex 客户端版本号，User-Agent 与 version 头同源使用。留空表示使用自动同步到的官方最新稳定版；填写后固定为该版本，不再跟随同步。',
         openaiCodexVersionAutoSync: '自动同步 Codex 版本号',
-        openaiCodexVersionAutoSyncHint: '每 6 小时从官方仓库获取最新稳定版客户端版本号，无需为了跟版本而升级本服务。关闭后仅使用上方手填版本或内置版本。',
+        openaiCodexVersionAutoSyncHint: '每 6 小时查询最新稳定版。关闭后继续使用最后一次同步到的版本。',
         openaiCodexVersionSyncedValue: '当前同步到：{version}',
         claudeCodeClientVersion: 'Claude Code 客户端版本号',
         claudeCodeClientVersionHint: '网关伪装为官方 Claude Code CLI 时对上游声明的客户端版本号。留空表示使用自动同步到的官方最新版本；填写后固定为该版本，不再跟随同步。仅在手填值和同步值均不可用时，才回退到环境变量 SUB2API_CLAUDE_CLI_VERSION 或内置版本。',
@@ -563,8 +557,7 @@ export default {
         codexFpRequired: '必须',
         codexFingerprintNoRequiredWarn: '未勾选任何「必须」信号——引擎指纹门当前不生效，等于放行所有通过身份/版本的候选。如需启用校验，请至少勾选一条信号。',
         codexAllowAppServer: 'Codex app-server',
-        codexAllowAppServerDesc:
-          '放行内嵌 Codex 引擎、经 app-server 协议接入的第三方客户端（如 Claude Code 的 codex 插件）。默认关闭；开启后此类客户端通过引擎指纹门（下方信号列表）即放行，关闭则仅放行官方客户端与白名单。',
+        codexAllowAppServerDesc: '同时放行内嵌 Codex 的其他客户端（如 Claude Code 的 codex 插件），前提是通过上方的引擎指纹检查。关闭：仅放行官方客户端与白名单。默认关闭。',
         codexBlacklist: 'User-Agent/Originator 黑名单',
         codexBlacklistDesc:
           '命中任一字段即拒，优先于一切放行。originator 精确匹配，User-Agent 为包含匹配（多个用逗号分隔）。',
@@ -1010,7 +1003,7 @@ export default {
         fromName: '发件人名称',
         fromNamePlaceholder: 'Sub2API',
         useTls: '使用 TLS',
-        useTlsHint: '为 SMTP 连接启用 TLS 加密'
+        useTlsHint: '开启：拒绝未加密的连接。关闭：仅在服务器支持时加密。'
       },
       testEmail: {
         title: '发送测试邮件',
@@ -1113,7 +1106,7 @@ export default {
         title: '流超时处理',
         description: '配置上游响应超时时的账户处理策略，避免问题账户持续被选中',
         enabled: '启用流超时处理',
-        enabledHint: '当上游响应超时时，自动处理问题账户',
+        enabledHint: '处理响应途中长时间没有数据的账号：默认 180 秒，可用 gateway.stream_data_interval_timeout 调整。',
         timeoutSeconds: '超时阈值（秒）',
         timeoutSecondsHint: '流数据间隔超过此时间视为超时（30-300秒）',
         action: '处理方式',
