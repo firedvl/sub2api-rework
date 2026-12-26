@@ -1162,7 +1162,7 @@ export function getOperatorFixtureData(
     return { enabled: true, user_rpm: 120, heavy_rpm: 20, exempt_admin: true, public_ip_rpm: 60 }
   }
   if (pathname === '/api/v1/admin/settings/stream-timeout') {
-    return { enabled: true, action: 'temp_unschedulable', temp_unsched_minutes: 5, threshold_count: 3, threshold_window_minutes: 10 }
+    return { enabled: true, action: 'temp_unsched', temp_unsched_minutes: 5, threshold_count: 3, threshold_window_minutes: 10 }
   }
   if (pathname === '/api/v1/admin/settings/rectifier') {
     return { enabled: true, thinking_signature_enabled: true, thinking_budget_enabled: true, apikey_signature_enabled: false, apikey_signature_patterns: [] }
