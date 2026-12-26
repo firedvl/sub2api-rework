@@ -5914,8 +5914,8 @@
             </div>
             <div class="space-y-5 p-6">
               <SettingsLoadState
-                v-if="failedCards.has('web-search')"
-                failed
+                v-if="!webSearchReady"
+                :failed="webSearchState === 'failed'"
                 @retry="retryWebSearchConfig"
               />
               <!-- Global Toggle -->
@@ -5934,7 +5934,7 @@
               </div>
 
               <!-- Providers -->
-              <div v-if="webSearchConfig.enabled" class="space-y-4">
+              <div v-if="webSearchReady && webSearchConfig.enabled" class="space-y-4">
                 <div class="flex items-center justify-between">
                   <label
                     class="text-sm font-medium text-gray-700 dark:text-gray-300"
@@ -10449,6 +10449,8 @@ const webSearchProxies = ref<Proxy[]>([]);
 
 // Web Search Emulation config (loaded/saved separately)
 const DEFAULT_WEB_SEARCH_QUOTA_LIMIT = 1000;
+const webSearchState = ref<"loading" | "ready" | "failed">("loading");
+const webSearchReady = computed(() => webSearchState.value === "ready");
 
 const webSearchConfig = reactive<WebSearchEmulationConfig>({
   enabled: false,
@@ -10574,27 +10576,31 @@ async function testWebSearchProvider() {
 }
 
 async function loadWebSearchConfig() {
-  failedCards.delete("web-search");
+  webSearchState.value = "loading";
   try {
     const [resp, proxiesResp] = await Promise.all([
       adminAPI.settings.getWebSearchEmulationConfig(),
       adminAPI.proxies.list().catch(() => ({ items: [] as Proxy[] })),
     ]);
-    if (resp) {
-      webSearchConfig.enabled = resp.enabled || false;
-      webSearchConfig.providers = resp.providers || [];
+    // A first installation returns a disabled config with an empty provider list.
+    if (typeof resp?.enabled !== "boolean" || !Array.isArray(resp.providers)) {
+      webSearchState.value = "failed";
+      return;
     }
+    webSearchConfig.enabled = resp.enabled;
+    webSearchConfig.providers = resp.providers;
     webSearchProxies.value = proxiesResp.items || [];
-  } catch (err: unknown) {
-    // 404 is expected when config hasn't been created yet
-    if ((err as { status?: number })?.status !== 404) failedCards.add("web-search");
+    webSearchState.value = "ready";
+  } catch {
+    webSearchState.value = "failed";
   }
 }
 
 async function retryWebSearchConfig() {
+  if (webSearchState.value !== "failed") return;
   await loadWebSearchConfig();
   const baseline = settingsBaseline.value;
-  if (!baseline || failedCards.has("web-search")) return;
+  if (!baseline || !webSearchReady.value) return;
   // What was just loaded is no edit; other edits stay unsaved.
   baseline.webSearchConfig = cloneJSON(webSearchConfig);
   baseline.canonical = JSON.stringify({
@@ -10605,7 +10611,7 @@ async function retryWebSearchConfig() {
 
 async function saveWebSearchConfig(): Promise<boolean> {
   // Without the stored list this would delete every provider and its key.
-  if (failedCards.has("web-search")) return true;
+  if (!webSearchReady.value) return true;
   try {
     for (const p of webSearchConfig.providers) {
       const raw = p.quota_limit;

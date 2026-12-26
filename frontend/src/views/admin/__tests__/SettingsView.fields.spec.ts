@@ -804,6 +804,33 @@ describe("SettingsView: a card that could not be loaded", () => {
     expect(wrapper.get("form").classes()).not.toContain("settings-form-dirty");
   });
 
+  it.each([404, 503])("keeps web search read-only while retrying a %s", async (status) => {
+    let finish!: (value: AnyRecord) => void;
+    const pending = new Promise<AnyRecord>((resolve) => { finish = resolve; });
+    settingsAPI.getWebSearchEmulationConfig = vi.fn().mockRejectedValueOnce({ status }).mockReturnValue(pending);
+    settingsAPI.updateWebSearchEmulationConfig = vi.fn(async () => ({}));
+    const wrapper = await mountSettings();
+    const card = cardWith(wrapper, "Web Search Emulation");
+    const retry = card.findAll("button").find((button) => button.text() === "Retry");
+    expect(retry).toBeDefined();
+    await retry!.trigger("click");
+    await wrapper.get('[data-testid="settings-site-name"]').setValue("New name");
+    await save(wrapper);
+    expect(lastPayload().site_name).toBe("New name");
+    expect(settingsAPI.updateWebSearchEmulationConfig).not.toHaveBeenCalled();
+    expect(card.find('[role="switch"]').exists()).toBe(false);
+    expect(card.find('[role="status"]').exists()).toBe(true);
+
+    const providers = [{ type: "brave", api_key_configured: true, quota_limit: 1000 }];
+    finish({ enabled: true, providers });
+    await flushPromises();
+    expect(card.text()).toContain("Configured");
+    expect(wrapper.get("form").classes()).not.toContain("settings-form-dirty");
+    await wrapper.get('[data-testid="settings-site-name"]').setValue("Next name");
+    await save(wrapper);
+    expect(settingsAPI.updateWebSearchEmulationConfig).toHaveBeenCalledWith({ enabled: true, providers });
+  });
+
   it("can be the whole page", async () => {
     store({ site_name: "Stored name" });
     settingsAPI.getSettings.mockRejectedValueOnce({ message: "busy" });
