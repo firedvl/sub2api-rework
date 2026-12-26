@@ -51,8 +51,7 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 
 	storeFalse := false
 	out.Store = &storeFalse
-	parallelToolCalls := true
-	out.ParallelToolCalls = &parallelToolCalls
+	out.ParallelToolCalls = severalToolCalls(req)
 	out.Text = text
 
 	if req.MaxTokens > 0 {

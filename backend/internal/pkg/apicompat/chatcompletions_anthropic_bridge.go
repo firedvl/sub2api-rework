@@ -102,8 +102,7 @@ func AnthropicToChatCompletionsRequest(req *AnthropicRequest) (*ChatCompletionsR
 	// Match the Responses bridge, including an explicit thinking disable.
 	out.ReasoningEffort = anthropicReasoningEffort(req)
 
-	parallelToolCalls := true
-	out.ParallelToolCalls = &parallelToolCalls
+	out.ParallelToolCalls = severalToolCalls(req)
 
 	return out, nil
 }

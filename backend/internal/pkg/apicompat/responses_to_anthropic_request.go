@@ -39,6 +39,7 @@ func responsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 		Temperature: req.Temperature,
 		TopP:        req.TopP,
 		Stream:      req.Stream,
+		StopSeqs:    req.chat.stop,
 	}
 	dropOpenAISamplingDefaults(out)
 
@@ -62,12 +63,15 @@ func responsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 	}
 
 	// Convert tool_choice (reverse of convertAnthropicToolChoiceToResponses)
-	if len(req.ToolChoice) > 0 {
+	if len(req.ToolChoice) > 0 && !out.limitTools(req.ToolChoice) {
 		tc, err := convertResponsesToAnthropicToolChoice(req.ToolChoice)
 		if err != nil {
 			return nil, fmt.Errorf("convert tool_choice: %w", err)
 		}
 		out.ToolChoice = tc
+	}
+	if req.chat.oneToolCall {
+		out.allowOneToolCall()
 	}
 
 	// The 5.5 models use adaptive thinking. Haiku permits forced tool use;

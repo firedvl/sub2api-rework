@@ -268,6 +268,8 @@ type ResponsesRequest struct {
 	ServiceTier        string              `json:"service_tier,omitempty"`
 	PromptCacheKey     string              `json:"prompt_cache_key,omitempty"`
 	PreviousResponseID string              `json:"previous_response_id,omitempty"`
+
+	chat chatOnlySettings
 }
 
 // ResponsesReasoning configures reasoning effort in the Responses API.
