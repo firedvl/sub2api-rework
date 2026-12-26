@@ -400,14 +400,7 @@ func (h *RedeemHandler) Export(c *gin.Context) {
 		search = search[:100]
 	}
 
-	// Get all codes without pagination (use large page size)
-	codes, _, err := h.adminService.ListRedeemCodes(c.Request.Context(), 1, 10000, codeType, status, search, sortBy, sortOrder)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	// Create CSV buffer
+	// Keep the response uncommitted until every page is complete.
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
 
@@ -417,7 +410,42 @@ func (h *RedeemHandler) Export(c *gin.Context) {
 		return
 	}
 
-	// Write data rows
+	const pageSize = 1000 // PaginationParams.Limit caps larger requests.
+	var total, written int64
+	for page := 1; ; page++ {
+		codes, count, err := h.adminService.ListRedeemCodes(c.Request.Context(), page, pageSize, codeType, status, search, sortBy, sortOrder)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if page == 1 {
+			total = count
+		}
+		if count != total || int64(len(codes)) != min(total-written, pageSize) {
+			response.InternalError(c, "Redeem codes changed during export. Please retry.")
+			return
+		}
+		if err := writeRedeemRows(writer, codes); err != nil {
+			response.InternalError(c, "Failed to export redeem codes: "+err.Error())
+			return
+		}
+		written += int64(len(codes))
+		if written == total {
+			break
+		}
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		response.InternalError(c, "Failed to export redeem codes: "+err.Error())
+		return
+	}
+
+	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Disposition", "attachment; filename=redeem_codes.csv")
+	c.Data(200, "text/csv", buf.Bytes())
+}
+
+func writeRedeemRows(writer *csv.Writer, codes []service.RedeemCode) error {
 	for _, code := range codes {
 		usedBy := ""
 		if code.UsedBy != nil {
@@ -447,18 +475,8 @@ func (h *RedeemHandler) Export(c *gin.Context) {
 			expiresAt,
 			code.CreatedAt.Format("2006-01-02 15:04:05"),
 		}); err != nil {
-			response.InternalError(c, "Failed to export redeem codes: "+err.Error())
-			return
+			return err
 		}
 	}
-
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		response.InternalError(c, "Failed to export redeem codes: "+err.Error())
-		return
-	}
-
-	c.Header("Content-Type", "text/csv")
-	c.Header("Content-Disposition", "attachment; filename=redeem_codes.csv")
-	c.Data(200, "text/csv", buf.Bytes())
+	return nil
 }
