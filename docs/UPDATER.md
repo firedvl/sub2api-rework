@@ -193,17 +193,24 @@ storage.
    quotes spaces and backslashes, and escapes systemd `%` specifiers.
 
    ```bash
-   sudo install -o root -g root -m 0644 deploy/updater/sub2api-rework-updater.service /etc/systemd/system/
-   sudo install -d -o root -g root -m 0755 /etc/systemd/system/sub2api-rework-updater.service.d
-   sudo /usr/local/sbin/sub2api-rework-updater \
-     --config /etc/sub2api-rework/updater.json \
-     --print-systemd-drop-in \
-     | sudo tee /etc/systemd/system/sub2api-rework-updater.service.d/10-deployment.conf >/dev/null
-   sudo chmod 0644 /etc/systemd/system/sub2api-rework-updater.service.d/10-deployment.conf
-   systemd-analyze verify /etc/systemd/system/sub2api-rework-updater.service
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now sub2api-rework-updater.service
-   sudo systemctl status sub2api-rework-updater.service
+   (
+     set -e
+     umask 077
+     dropin=$(mktemp)
+     trap 'rm -f "$dropin"' EXIT
+     sudo /usr/local/sbin/sub2api-rework-updater \
+       --config /etc/sub2api-rework/updater.json \
+       --print-systemd-drop-in > "$dropin"
+     test -s "$dropin"
+     unit=sub2api-rework-updater.service
+     sudo install -o root -g root -m 0644 "deploy/updater/$unit" /etc/systemd/system/
+     sudo install -d -o root -g root -m 0755 "/etc/systemd/system/$unit.d"
+     sudo install -o root -g root -m 0644 "$dropin" "/etc/systemd/system/$unit.d/10-deployment.conf"
+     systemd-analyze verify "/etc/systemd/system/$unit"
+     sudo systemctl daemon-reload
+     sudo systemctl enable --now "$unit"
+     sudo systemctl status "$unit"
+   )
    ```
 
    The base unit sets `HOME=/var/lib/sub2api-rework-updater`, inside the private
