@@ -236,6 +236,60 @@ describe('useAuthStore', () => {
     })
   })
 
+  describe('shared browser session', () => {
+    it.each(['logout', 'poll', 'renewal', 'manual profile'])(
+      'skips %s after another tab replaces the session',
+      async action => {
+        const store = useAuthStore()
+        mockLogin.mockResolvedValueOnce({
+          ...fakeAuthResponse,
+          expires_in: action === 'renewal' ? 121 : 3600,
+        })
+        await store.login({ email: fakeUser.email, password: 'password' })
+        localStorage.setItem('auth_token', 'new-session')
+        localStorage.setItem('refresh_token', 'new-refresh')
+        localStorage.setItem('auth_user', JSON.stringify(fakeAdminUser))
+        mockGetCurrentUser.mockResolvedValue({ data: fakeAdminUser })
+        mockRefreshToken.mockResolvedValue({ ...fakeAuthResponse, access_token: 'rotated' })
+
+        if (action === 'logout') await store.logout()
+        else if (action === 'manual profile') {
+          await expect(store.refreshUser()).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+        } else await vi.advanceTimersByTimeAsync(action === 'renewal' ? 1000 : 60_000)
+
+        expect(mockLogout).not.toHaveBeenCalled()
+        expect(mockGetCurrentUser).not.toHaveBeenCalled()
+        expect(mockRefreshToken).not.toHaveBeenCalled()
+        expect(store.user).toBeNull()
+        expect(store.token).toBeNull()
+        await vi.advanceTimersByTimeAsync(3600_000)
+        expect(mockGetCurrentUser).not.toHaveBeenCalled()
+        expect(mockRefreshToken).not.toHaveBeenCalled()
+        expect(localStorage.getItem('auth_token')).toBe('new-session')
+        expect(localStorage.getItem('refresh_token')).toBe('new-refresh')
+        expect(localStorage.getItem('auth_user')).toBe(JSON.stringify(fakeAdminUser))
+      }
+    )
+
+    it('keeps polling, renewing and logging out after a peer rotates the same session', async () => {
+      const store = useAuthStore()
+      const payload = btoa(JSON.stringify({ sid: 'same' }))
+      mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, access_token: `a.${payload}.original`, expires_in: 181 })
+      await store.login({ email: fakeUser.email, password: 'password' })
+      localStorage.setItem('auth_token', `a.${payload}.peer`)
+      localStorage.setItem('refresh_token', 'peer-rotated')
+      mockGetCurrentUser.mockResolvedValueOnce({ data: fakeUser })
+      mockRefreshToken.mockResolvedValueOnce({ ...fakeAuthResponse, access_token: `a.${payload}.renewed` })
+      await vi.advanceTimersByTimeAsync(61_000)
+      expect(mockGetCurrentUser).toHaveBeenCalledOnce()
+      expect(mockRefreshToken).toHaveBeenCalledOnce()
+      expect(store.isAuthenticated).toBe(true)
+      await store.logout()
+      expect(mockLogout).toHaveBeenCalledOnce()
+      expect(localStorage.getItem('auth_token')).toBeNull()
+    })
+  })
+
   // --- logout ---
 
   describe('logout', () => {

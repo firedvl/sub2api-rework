@@ -6,7 +6,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, readonly } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
-import { isCurrentSession } from '@/api/tokenRefresh'
+import { isCurrentSession, sessionChangedError } from '@/api/tokenRefresh'
 import type {
   User,
   LoginRequest,
@@ -92,6 +92,14 @@ export const useAuthStore = defineStore('auth', () => {
   let tokenRefreshTimeoutId: ReturnType<typeof setTimeout> | null = null
   // Token rotation keeps the same session. A fresh login can reuse the same token.
   let session = 0
+
+  // The API reads shared credentials at dispatch. A stale tab must not act
+  // on a newer login, even when the replacement happened before this call.
+  function ownsStoredSession(): boolean {
+    if (isCurrentSession(token.value)) return true
+    clearLocalSession()
+    return false
+  }
 
   function requireCurrentSession(started: number): void {
     if (started !== session) {
@@ -223,7 +231,7 @@ export const useAuthStore = defineStore('auth', () => {
    * Perform the actual token refresh
    */
   async function performTokenRefresh(): Promise<void> {
-    if (!refreshTokenValue.value) {
+    if (!refreshTokenValue.value || !ownsStoredSession()) {
       return
     }
 
@@ -427,6 +435,7 @@ export const useAuthStore = defineStore('auth', () => {
    * Clears all authentication state and persisted data
    */
   async function logout(): Promise<void> {
+    if (!ownsStoredSession()) return
     const started = session
     try {
       // Call API logout (revokes refresh token on server)
@@ -453,6 +462,7 @@ export const useAuthStore = defineStore('auth', () => {
     if (!token.value) {
       throw new Error('Not authenticated')
     }
+    if (!ownsStoredSession()) throw sessionChangedError()
 
     const started = session
     try {
