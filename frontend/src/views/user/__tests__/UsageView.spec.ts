@@ -208,9 +208,9 @@ describe('user UsageView', () => {
     }
   })
 
-  it('keeps the initial filters, sort, and filename while exporting multiple pages', async () => {
-    const pageResponse = { items: [usageLog], total: 101, pages: 2 }
-    query.mockResolvedValue(pageResponse)
+  it.each([0, 20])('exports the full range with stable filters, sort and filename when the prior total was %i', async (total) => {
+    const pageResponse = { items: Array(100).fill(usageLog), total: 201, pages: 3 }
+    query.mockResolvedValue({ items: Array(total).fill(usageLog), total, pages: total ? 1 : 0 })
     const wrapper = mountUsageView()
     await flushPromises()
 
@@ -222,7 +222,9 @@ describe('user UsageView', () => {
     const firstPage = new Promise<typeof pageResponse>((resolve) => { resolveFirstPage = resolve })
     query.mockClear()
     query.mockImplementation((params, options) =>
-      !options && params.page === 1 ? firstPage : Promise.resolve(pageResponse)
+      !options && params.page === 1 ? firstPage : Promise.resolve(
+        params.page === 3 ? { ...pageResponse, items: [usageLog] } : pageResponse
+      )
     )
     const originalCreateObjectURL = window.URL.createObjectURL
     const originalRevokeObjectURL = window.URL.revokeObjectURL
@@ -235,6 +237,7 @@ describe('user UsageView', () => {
 
     try {
       await wrapper.findAll('button').find((button) => button.text() === 'Export CSV')!.trigger('click')
+      expect(query).toHaveBeenCalledTimes(1)
       const initialParams = { ...query.mock.calls[0][0] }
       expect(initialParams).toMatchObject({
         page: 1, page_size: 100, start_date: '2026-03-01', end_date: '2026-03-08',
@@ -258,7 +261,7 @@ describe('user UsageView', () => {
       await flushPromises()
 
       const exportCalls = query.mock.calls.filter((call) => call.length === 1)
-      expect.soft(exportCalls).toEqual([[initialParams], [{ ...initialParams, page: 2 }]])
+      expect.soft(exportCalls).toEqual([[initialParams], [{ ...initialParams, page: 2 }], [{ ...initialParams, page: 3 }]])
       expect.soft(filename).toBe('usage_2026-03-01_to_2026-03-08.csv')
       expect(showSuccess).toHaveBeenCalledWith('Export success')
       expect(showError).not.toHaveBeenCalled()
@@ -266,6 +269,33 @@ describe('user UsageView', () => {
       window.URL.createObjectURL = originalCreateObjectURL
       window.URL.revokeObjectURL = originalRevokeObjectURL
       clickSpy.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('warns when the export itself is empty', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    query.mockResolvedValueOnce({ items: [], total: 0, pages: 0 })
+    await (wrapper.vm as any).exportToCSV()
+    expect(showWarning).toHaveBeenCalledWith('No data')
+    expect(showSuccess).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('does not save partial CSV data if a page disappears', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    query.mockResolvedValueOnce({ items: Array(100).fill(usageLog), total: 301, pages: 4 })
+      .mockResolvedValueOnce({ items: [], total: 100, pages: 1 })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await (wrapper.vm as any).exportToCSV()
+      expect(query.mock.calls.at(-1)?.[0].page).toBe(2)
+      expect(showError).toHaveBeenCalledWith('Export failed')
+      expect(showSuccess).not.toHaveBeenCalled()
+    } finally {
+      log.mockRestore()
       wrapper.unmount()
     }
   })

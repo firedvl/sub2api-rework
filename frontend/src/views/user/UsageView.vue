@@ -754,18 +754,17 @@ const escapeCSVValue = (value: unknown): string => {
 }
 
 const exportToCSV = async () => {
-  if (pagination.total === 0) {
-    appStore.showWarning(t('usage.noDataToExport'))
-    return
-  }
+  if (exporting.value) return
   exporting.value = true
   appStore.showInfo(t('usage.preparingExport'))
   try {
-    const allLogs: UsageLog[] = []
     const pageSize = 100
     const exportParams = buildUsageListParams(1, pageSize)
-    const totalPages = Math.ceil(pagination.total / pageSize)
-    for (let page = 1; page <= totalPages; page++) {
+    // The table may still show the previous filter's total.
+    const first = await usageAPI.query(exportParams)
+    const allLogs = [...first.items]
+    for (let page = 2; allLogs.length < first.total; page++) {
+      if (allLogs.length < (page - 1) * pageSize) throw new Error('Incomplete usage export')
       const response = await usageAPI.query({ ...exportParams, page })
       allLogs.push(...response.items)
     }
