@@ -11,6 +11,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -537,6 +538,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (string
 	user, err := s.userRepo.GetByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
+			_ = s.CheckPassword(password, noAccountPasswordHash())
 			return "", nil, ErrInvalidCredentials
 		}
 		// 记录数据库错误但不暴露给用户
@@ -1467,6 +1469,13 @@ func (s *AuthService) HashPassword(password string) (string, error) {
 	}
 	return string(hashedBytes), nil
 }
+
+// noAccountPasswordHash is checked when an address has no account. Otherwise the answer comes back much
+// faster than for a wrong password and tells which addresses have one.
+var noAccountPasswordHash = sync.OnceValue(func() string {
+	hash, _ := bcrypt.GenerateFromPassword([]byte("no account"), bcrypt.DefaultCost)
+	return string(hash)
+})
 
 // CheckPassword 验证密码是否匹配
 func (s *AuthService) CheckPassword(password, hashedPassword string) bool {

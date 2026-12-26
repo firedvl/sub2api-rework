@@ -475,15 +475,16 @@ func (s *AuthService) ValidatePasswordCredentials(ctx context.Context, email, pa
 	user, err := s.userRepo.GetByEmail(ctx, strings.TrimSpace(strings.ToLower(email)))
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
+			_ = s.CheckPassword(password, noAccountPasswordHash())
 			return nil, ErrInvalidCredentials
 		}
 		return nil, ErrServiceUnavailable
 	}
-	if !user.IsActive() {
-		return nil, ErrUserNotActive
-	}
 	if !s.CheckPassword(password, user.PasswordHash) {
 		return nil, ErrInvalidCredentials
+	}
+	if !user.IsActive() {
+		return nil, ErrUserNotActive
 	}
 	return user, nil
 }
