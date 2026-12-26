@@ -242,6 +242,7 @@
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import { adminAPI } from '@/api/admin'
 import type { GroupRateMultiplierEntry } from '@/api/admin/groups'
 import type { AdminGroup, AdminUser } from '@/types'
@@ -467,7 +468,7 @@ const handleSave = async () => {
     emit('success')
     emit('close')
   } catch (error) {
-    appStore.showError(t('admin.groups.failedToSave'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.groups.failedToSave')))
     console.error('Error saving rate multipliers:', error)
   } finally {
     saving.value = false

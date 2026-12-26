@@ -2598,7 +2598,7 @@ const handleBulkToggleSchedulable = async (schedulable: boolean) => {
     }
   } catch (error) {
     console.error('Failed to bulk toggle schedulable:', error)
-    appStore.showError(t('common.error'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.failedToToggleSchedulable')))
   }
 }
 const buildBulkEditFilterSnapshot = () => {
@@ -3090,7 +3090,7 @@ const handleToggleSchedulable = async (a: Account) => {
     enterAutoRefreshSilentWindow()
   } catch (error) {
     console.error('Failed to toggle schedulable:', error)
-    appStore.showError(t('admin.accounts.failedToToggleSchedulable'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.failedToToggleSchedulable')))
   } finally {
     togglingSchedulable.value = null
   }

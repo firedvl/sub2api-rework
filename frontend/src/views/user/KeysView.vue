@@ -1076,6 +1076,7 @@
 	import { ref, reactive, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 	import { useI18n } from 'vue-i18n'
 	import { useAppStore } from '@/stores/app'
+	import { extractApiErrorMessage } from '@/utils/apiError'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 
 const { t } = useI18n()
@@ -1637,7 +1638,7 @@ const toggleKeyStatus = async (key: ApiKey) => {
     )
     loadApiKeys()
   } catch (error) {
-    appStore.showError(t('keys.failedToUpdateStatus'))
+    appStore.showError(extractApiErrorMessage(error, t('keys.failedToUpdateStatus')))
   }
 }
 
@@ -1685,7 +1686,7 @@ const changeGroup = async (key: ApiKey, newGroupId: number | null) => {
     appStore.showSuccess(t('keys.groupChangedSuccess'))
     loadApiKeys()
   } catch (error) {
-    appStore.showError(t('keys.failedToChangeGroup'))
+    appStore.showError(extractApiErrorMessage(error, t('keys.failedToChangeGroup')))
   }
 }
 

@@ -697,6 +697,15 @@ describe('user KeysView column settings', () => {
       wrapper.unmount()
     })
 
+    it('says why the status could not be changed', async () => {
+      vi.mocked(keysAPI.toggleStatus).mockRejectedValueOnce({ status: 403, code: 403, message: 'the key has expired' })
+      const wrapper = await mountView()
+      await wrapper.get('[data-testid="key-status-toggle-1"]').trigger('click')
+      await flushPromises()
+      expect(showError).toHaveBeenCalledWith('the key has expired')
+      wrapper.unmount()
+    })
+
     it('filters by status from the segmented control', async () => {
       const wrapper = await mountView()
       listKeys.mockClear()

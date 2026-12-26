@@ -24,7 +24,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string, params?: Record<string, string>) => key === 'common.copy' ? '复制' : key === 'admin.accounts.modelMappingConflict' ? `Model mapping conflict: ${params?.from} → ${params?.to}` : key
+      t: (key: string, params?: Record<string, string>) => key === 'common.copy' ? '复制' : key === 'admin.accounts.modelMappingConflict' ? `Model mapping conflict: ${params?.from} → ${params?.to}` : key === 'admin.accounts.syncUpstreamModelsError' ? `Sync failed: ${params?.message}` : key
     })
   }
 })
@@ -261,6 +261,18 @@ describe('ModelWhitelistSelector', () => {
     expect(syncUpstreamModelsPreview).toHaveBeenCalledOnce()
     expect(wrapper.emitted('upstream-synced')).toEqual([[]])
     expect(wrapper.emitted('update:modelValue')).toEqual([[['x-preview-f-free']]])
+  })
+
+  it('says why the models could not be loaded from the provider', async () => {
+    syncUpstreamModels.mockRejectedValue({ status: 502, code: 502, message: 'provider answered 401: invalid API key' })
+    const wrapper = mountSelector({ accountId: 7 })
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === 'admin.accounts.syncUpstreamModels')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(showError).toHaveBeenCalledWith('Sync failed: provider answered 401: invalid API key')
   })
 
   it('shows the upstream sync button for OpenCode Go create-account credentials', () => {

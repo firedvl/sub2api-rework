@@ -1753,7 +1753,7 @@ async function toggleChannelStatus(channel: Channel) {
       channel.status = newStatus
     }
   } catch (error) {
-    appStore.showError(t('admin.channels.updateError', 'Failed to update channel'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.channels.updateError', 'Failed to update channel')))
     console.error('Error toggling channel status:', error)
   }
 }

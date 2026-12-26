@@ -4732,8 +4732,10 @@ const syncAntigravityUpstreamModels = async () => {
       appStore.showInfo(t('admin.accounts.syncUpstreamModelsNoChanges', { count: upstreamModels.length }))
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : t('admin.accounts.syncUpstreamModelsFailed')
-    appStore.showError(t('admin.accounts.syncUpstreamModelsError', { message }))
+    const message = extractApiErrorMessage(error, '')
+    appStore.showError(message
+      ? t('admin.accounts.syncUpstreamModelsError', { message })
+      : t('admin.accounts.syncUpstreamModelsFailed'))
   } finally {
     isSyncingAntigravityUpstream.value = false
   }

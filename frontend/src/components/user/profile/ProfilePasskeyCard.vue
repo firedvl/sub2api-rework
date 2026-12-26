@@ -247,8 +247,8 @@ async function renamePasskey(credential: PasskeyCredentialSummary): Promise<void
     await passkeyAPI.rename(credential.id, name)
     credential.name = name
     appStore.showSuccess(t('profile.passkey.renamed'))
-  } catch {
-    appStore.showError(t('profile.passkey.renameFailed'))
+  } catch (error) {
+    appStore.showError(extractErrorMessage(error, t('profile.passkey.renameFailed')))
   } finally {
     busy.value = false
   }

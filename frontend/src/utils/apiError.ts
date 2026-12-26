@@ -5,6 +5,9 @@
  * This utility extracts the user-facing message from any error shape.
  */
 
+/** The backend's text for every failure it did not expect. It names neither the action nor a cause. */
+export const UNEXPECTED_FAILURE = 'internal error'
+
 interface ApiErrorLike {
   status?: number
   code?: number | string
@@ -137,7 +140,7 @@ export function extractApiErrorMessage(
   if (typeof err === 'object' && err !== null) {
     const e = err as ApiErrorLike
     // Interceptor shape: { message, error }
-    if (e.message) return e.message
+    if (e.message && e.message !== UNEXPECTED_FAILURE) return e.message
     if (e.error) return e.error
     // Legacy axios shape: { response.data.detail }
     if (e.response?.data?.detail) return e.response.data.detail

@@ -119,6 +119,7 @@
 import { ref, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -341,7 +342,7 @@ const submitCleanup = async () => {
     loadTasks()
   } catch (error) {
     console.error('Failed to create cleanup task:', error)
-    appStore.showError(t('admin.usage.cleanup.submitFailed'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.usage.cleanup.submitFailed')))
   } finally {
     submitting.value = false
   }
@@ -361,7 +362,7 @@ const cancelTask = async () => {
     loadTasks()
   } catch (error) {
     console.error('Failed to cancel cleanup task:', error)
-    appStore.showError(t('admin.usage.cleanup.cancelFailed'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.usage.cleanup.cancelFailed')))
   } finally {
     canceling.value = false
     cancelTarget.value = null
