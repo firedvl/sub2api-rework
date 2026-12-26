@@ -59,7 +59,8 @@ provider, and account behavior unless a separately tested change replaces it.
   for status and always appear with text or an icon.
 - **Contrast.** Muted and status text utilities resolve to theme-aware tokens
   that meet WCAG AA on both themes, so `text-gray-400` or `text-green-600` stay
-  readable without per-component fixes.
+  readable without per-component fixes. Fills behind white text use
+  `--accent-fill`, the shade of each accent that meets AA with white.
 - **Type.** Geist Sans for interface text and JetBrains Mono for code and
   identifiers, both bundled under `src/assets/fonts`. Numbers in tables and metrics
   use tabular figures.

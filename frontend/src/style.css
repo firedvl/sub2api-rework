@@ -47,6 +47,17 @@
   --accent-800: 60 51 168;
   --accent-900: 50 44 132;
   --accent-950: 30 26 82;
+
+  /* Behind white text, with a contrast of at least 4.5:1. */
+  --accent-fill: var(--accent-600);
+  --accent-fill-hover: var(--accent-700);
+}
+
+/* Cyan and magenta are lighter than the others. */
+:root[data-accent="cyan"],
+:root[data-accent="magenta"] {
+  --accent-fill: var(--accent-700);
+  --accent-fill-hover: var(--accent-800);
 }
 
 :root[data-accent="azure"] {
@@ -121,13 +132,13 @@
   --operator-switch-on: rgb(var(--accent-600));
 
   /* The primary action wears the accent. */
-  --operator-primary: rgb(var(--accent-600));
-  --operator-primary-hover: rgb(var(--accent-700));
+  --operator-primary: rgb(var(--accent-fill));
+  --operator-primary-hover: rgb(var(--accent-fill-hover));
   --operator-primary-foreground: #ffffff;
 
   --operator-accent-rgb: var(--accent-600);
   --operator-accent-text-rgb: var(--accent-700);
-  --operator-accent: rgb(var(--operator-accent-rgb));
+  --operator-accent: rgb(var(--accent-fill));
   --operator-accent-text: rgb(var(--operator-accent-text-rgb));
   --operator-accent-foreground: #ffffff;
   --operator-accent-soft: rgb(var(--accent-50));
@@ -224,10 +235,6 @@
   --operator-border-subtle: #1b1f2a;
   --operator-track: #323a4d;
   --operator-switch-on: rgb(var(--accent-500));
-
-  --operator-primary: rgb(var(--accent-500));
-  --operator-primary-hover: rgb(var(--accent-400));
-  --operator-primary-foreground: #ffffff;
 
   --operator-accent-rgb: var(--accent-500);
   --operator-accent-text-rgb: var(--accent-300);
@@ -445,8 +452,8 @@
   }
 
   .btn-danger {
-    border-color: var(--operator-destructive-fill);
-    background: var(--operator-destructive-fill);
+    border-color: #dc2626;
+    background: #dc2626;
     color: #ffffff;
     box-shadow: var(--operator-shadow-xs);
   }

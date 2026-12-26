@@ -4,7 +4,8 @@ import defaultColors from 'tailwindcss/colors'
  * Text utilities for status, accent, and muted hues resolve to theme-aware
  * tokens from src/style.css. Authors can keep writing `text-green-600` or
  * `dark:text-gray-400`; the rendered color always meets WCAG AA on the active
- * theme's surfaces. Backgrounds and borders keep the raw ramps below.
+ * theme's surfaces. Backgrounds and borders keep the raw ramps below, except
+ * the accent shades that carry white text.
  */
 const themeText = (token) => `rgb(var(--operator-${token}-rgb) / <alpha-value>)`
 
@@ -53,6 +54,14 @@ const primary = Object.fromEntries(
   [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((shade) => [shade, `rgb(var(--accent-${shade}) / <alpha-value>)`])
 )
 
+// White text sits on these three shades, so they follow the fill tokens.
+const primaryFill = {
+  ...primary,
+  500: 'rgb(var(--accent-fill) / <alpha-value>)',
+  600: 'rgb(var(--accent-fill) / <alpha-value>)',
+  700: 'rgb(var(--accent-fill-hover) / <alpha-value>)'
+}
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{vue,js,ts,jsx,tsx}'],
@@ -64,6 +73,9 @@ export default {
         dark,
         primary,
         accent: gray
+      },
+      backgroundColor: {
+        primary: primaryFill
       },
       textColor: {
         gray: withThemeText(gray, 'muted-foreground', mutedShades),
