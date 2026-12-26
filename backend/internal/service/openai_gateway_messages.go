@@ -88,7 +88,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		OutputFormat:   true,
 	})
 	var anthropicReq apicompat.AnthropicRequest
-	if err := json.Unmarshal(body, &anthropicReq); err != nil {
+	if err := json.Unmarshal(s.restoreReasoning(c, account, body), &anthropicReq); err != nil {
 		return nil, fmt.Errorf("parse anthropic request: %w", err)
 	}
 	anthropicDigestReq := cloneAnthropicRequestForDigest(&anthropicReq)
@@ -446,16 +446,15 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			}
 			return s.ForwardAsAnthropic(markAgentIdentityTaskRecoveryTried(ctx), c, account, body, promptCacheKey, defaultMappedModel)
 		}
-		// Grok account-switched history often fails decrypt; strip encrypted
-		// reasoning once at the client-body level so failover accounts can accept
-		// the multi-turn tool continuation instead of cascading 400s.
-		if account.Platform == PlatformGrok &&
-			isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) &&
+		// The account can refuse its own encrypted reasoning, for example if it is a
+		// relay that now uses another account. Go on without it.
+		if isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) &&
 			!grokEncryptedContentStripRetried(ctx) {
 			if strippedBody, ok := stripAnthropicThinkingSignatures(body); ok {
-				logger.L().Info("openai messages: stripping thinking signatures for Grok failover retry",
+				logger.L().Info("openai messages: retrying without the encrypted reasoning that the provider refused",
 					zap.Int64("account_id", account.ID),
 				)
+				s.markOpenAIWSInvalidEncryptedContentLineage(c, getOpenAIGroupIDFromContext(c), s.GenerateSessionHash(c, body), collectOpenAIEncryptedContentDigestsRaw(responsesBody))
 				return s.ForwardAsAnthropic(markGrokEncryptedContentStripRetried(ctx), c, account, strippedBody, promptCacheKey, defaultMappedModel)
 			}
 		}
@@ -523,6 +522,22 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 
 	stampOpenAIResponsesUpstreamEndpoint(c, result)
 	return result, handleErr
+}
+
+// restoreReasoning gives the account its encrypted reasoning back in a Claude request,
+// except what the provider already refused in this chat.
+func (s *OpenAIGatewayService) restoreReasoning(c *gin.Context, account *Account, body []byte) []byte {
+	var refused map[string]struct{}
+	if store := s.getOpenAIWSStateStore(); store != nil && store.HasAnySessionInvalidEncryptedContent() {
+		refused = s.sessionInvalidEncryptedContentDigests(c, getOpenAIGroupIDFromContext(c), s.GenerateSessionHash(c, body))
+	}
+	return apicompat.RestoreReasoning(body, account.ID, func(encrypted string) bool {
+		if len(refused) == 0 {
+			return true
+		}
+		_, known := refused[openAIEncryptedContentDigest(encrypted)]
+		return !known
+	})
 }
 
 func ensureCodexOAuthInstructionsField(reqBody map[string]any) {
@@ -632,6 +647,9 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 	// accumulated delta events so the client receives the full content.
 	acc.SupplementResponseOutput(finalResponse)
 
+	for i := range finalResponse.Output {
+		apicompat.SignReasoning(account.ID, &finalResponse.Output[i])
+	}
 	anthropicResp := apicompat.ResponsesToAnthropic(finalResponse, originalModel)
 
 	if s.responseHeaderFilter != nil {
@@ -1014,6 +1032,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			)
 			return false
 		}
+		apicompat.SignReasoning(account.ID, event.Item)
 		observer.ObserveOpenAI([]byte(payload), event.Type)
 		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 

@@ -8,7 +8,6 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
@@ -297,80 +296,61 @@ func anthropicUserToResponses(raw json.RawMessage) ([]ResponsesInputItem, error)
 	return out, nil
 }
 
-// anthropicAssistantToResponses handles an Anthropic assistant message.
-// Text content → assistant message with output_text parts.
-// tool_use blocks → function_call items.
-// thinking blocks with signature → reasoning items (encrypted_content) so
-// multi-turn Grok/Codex prompt cache can reuse prior reasoning prefixes.
-// thinking without signature remains ignored (not accepted as plain text input).
+// anthropicAssistantToResponses turns an assistant message of a Claude request into items.
+// They keep the order in which the model wrote them, because the provider's prompt cache
+// ends at the first difference. A thinking block becomes a reasoning item if it has a
+// signature, see RestoreReasoning. One that nothing follows is left out: OpenAI refuses it.
 func anthropicAssistantToResponses(raw json.RawMessage) ([]ResponsesInputItem, error) {
-	// Try plain string.
+	var items []ResponsesInputItem
+	var texts []string
+	endText := func() error {
+		if len(texts) == 0 {
+			return nil
+		}
+		content, err := json.Marshal([]ResponsesContentPart{{Type: "output_text", Text: strings.Join(texts, "\n\n")}})
+		items, texts = append(items, ResponsesInputItem{Type: "message", Role: "assistant", Content: content}), nil
+		return err
+	}
+
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		parts := []ResponsesContentPart{{Type: "output_text", Text: s}}
-		partsJSON, err := json.Marshal(parts)
-		if err != nil {
-			return nil, err
-		}
-		return []ResponsesInputItem{{Type: "message", Role: "assistant", Content: partsJSON}}, nil
+		texts = []string{s}
+		return items, endText()
 	}
 
 	var blocks []AnthropicContentBlock
 	if err := json.Unmarshal(raw, &blocks); err != nil {
 		return nil, err
 	}
-
-	var items []ResponsesInputItem
-
-	// Preserve turn order: reasoning → assistant text → tool calls. xAI/Codex
-	// multi-turn cache and tool continuations expect reasoning before the
-	// assistant message that followed it.
+	var reasoning []ResponsesInputItem // waits for what it led to
 	for _, b := range blocks {
-		if b.Type != "thinking" {
-			continue
+		switch {
+		case b.Type == "thinking" && b.Signature != "":
+			if err := endText(); err != nil {
+				return nil, err
+			}
+			reasoning = append(reasoning, ResponsesInputItem{Type: "reasoning", Summary: json.RawMessage(`[]`), EncryptedContent: b.Signature})
+		case b.Type == "text" && b.Text != "":
+			items, reasoning = append(items, reasoning...), nil
+			texts = append(texts, b.Text)
+		case b.Type == "tool_use":
+			if err := endText(); err != nil {
+				return nil, err
+			}
+			items, reasoning = append(items, reasoning...), nil
+			args := "{}"
+			if len(b.Input) > 0 {
+				args = string(b.Input)
+			}
+			items = append(items, ResponsesInputItem{
+				Type:      "function_call",
+				CallID:    toResponsesCallID(b.ID),
+				Name:      b.Name,
+				Arguments: args,
+			})
 		}
-		sig := strings.TrimSpace(b.Signature)
-		// Only replay provider ciphertext. Skip GPT/Codex-style gAAAA blobs and
-		// empty placeholders — xAI returns 400 on decrypt for foreign signatures.
-		if sig == "" || strings.HasPrefix(sig, "gAAAA") || gemini.IsCallSignature(sig) {
-			continue
-		}
-		items = append(items, ResponsesInputItem{
-			Type:             "reasoning",
-			EncryptedContent: sig,
-		})
 	}
-
-	// Text content → assistant message with output_text content parts.
-	text := extractAnthropicTextFromBlocks(blocks)
-	if text != "" {
-		parts := []ResponsesContentPart{{Type: "output_text", Text: text}}
-		partsJSON, err := json.Marshal(parts)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, ResponsesInputItem{Type: "message", Role: "assistant", Content: partsJSON})
-	}
-
-	// tool_use → function_call items.
-	for _, b := range blocks {
-		if b.Type != "tool_use" {
-			continue
-		}
-		args := "{}"
-		if len(b.Input) > 0 {
-			args = string(b.Input)
-		}
-		fcID := toResponsesCallID(b.ID)
-		items = append(items, ResponsesInputItem{
-			Type:      "function_call",
-			CallID:    fcID,
-			Name:      b.Name,
-			Arguments: args,
-		})
-	}
-
-	return items, nil
+	return items, endText()
 }
 
 // toResponsesCallID preserves Anthropic tool IDs as Responses call_id values.

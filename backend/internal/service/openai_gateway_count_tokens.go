@@ -288,7 +288,7 @@ func (s *OpenAIGatewayService) ForwardCountTokensAsAnthropic(
 		return nil
 	}
 
-	prepared, err := prepareOpenAIInputTokensCountRequest(body, account, defaultMappedModel)
+	prepared, err := prepareOpenAIInputTokensCountRequest(s.restoreReasoning(c, account, body), account, defaultMappedModel)
 	if err != nil {
 		writeAnthropicCountTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return err
@@ -684,6 +684,8 @@ func estimateOpenAIInputTokensForInputItems(codec tokenizer.Codec, items []apico
 		if err := countText(item.ID); err != nil {
 			return 0, err
 		}
+		// Codex estimates encrypted reasoning like this: https://github.com/openai/codex/issues/55928
+		total += max(0, len(item.EncryptedContent)*3/4-650) / 4
 
 		if len(bytes.TrimSpace(item.Content)) == 0 {
 			continue

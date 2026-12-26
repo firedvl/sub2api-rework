@@ -73,6 +73,12 @@ func serveOpenAIWithOps(t *testing.T, path, body string, account service.Account
 
 func serveOpenAIAccounts(t *testing.T, path, body string, accounts []service.Account, upstream service.HTTPUpstream, ops *service.OpsService, configure ...func(*OpenAIGatewayHandler)) *httptest.ResponseRecorder {
 	t.Helper()
+	return openAIServer(t, accounts, upstream, ops, configure...)(path, body)
+}
+
+// openAIServer returns a function that sends a request to one and the same gateway.
+func openAIServer(t *testing.T, accounts []service.Account, upstream service.HTTPUpstream, ops *service.OpsService, configure ...func(*OpenAIGatewayHandler)) func(path, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	if gin.Mode() != gin.TestMode { // parallel tests share it
 		gin.SetMode(gin.TestMode)
 	}
@@ -101,11 +107,13 @@ func serveOpenAIAccounts(t *testing.T, path, body string, accounts []service.Acc
 	router.POST("/v1/chat/completions", handler.ChatCompletions)
 	router.POST("/v1/messages", handler.Messages)
 
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, req)
-	return rec
+	return func(path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		return rec
+	}
 }
 
 func TestJSONErrorReplyIsNotFollowedByAnEvent(t *testing.T) {
