@@ -78,14 +78,14 @@ func (w *streamErrorWriter) tellPromptTooLong(body []byte) ([]byte, bool) {
 	}
 	if isEvent {
 		data, rest, _ := bytes.Cut(reply, []byte("\n"))
-		data, tooLong := service.ClaudePromptTooLong(data)
-		return slices.Concat([]byte(name), data, []byte("\n"), rest), tooLong
+		data, status := service.ClaudeSizeError(data)
+		return slices.Concat([]byte(name), data, []byte("\n"), rest), status != 0
 	}
-	reply, tooLong := service.ClaudePromptTooLong(reply)
-	if tooLong {
-		w.ResponseWriter.WriteHeader(http.StatusBadRequest)
+	reply, status := service.ClaudeSizeError(reply)
+	if status != 0 {
+		w.ResponseWriter.WriteHeader(status)
 	}
-	return reply, tooLong
+	return reply, status != 0
 }
 
 func (w *streamErrorWriter) writeErrorEvent(body []byte) error {

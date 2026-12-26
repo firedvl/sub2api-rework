@@ -669,6 +669,10 @@ func (s *AntigravityGatewayService) writeMappedClaudeError(c *gin.Context, accou
 		statusCode = http.StatusBadGateway
 		errType = "permission_error"
 		errMsg = "Upstream access forbidden"
+	case http.StatusRequestEntityTooLarge:
+		statusCode = http.StatusRequestEntityTooLarge
+		errType = "request_too_large"
+		errMsg = firstNonEmpty(upstreamMsg, "Request exceeds the upstream size limit")
 	case 429:
 		statusCode = http.StatusTooManyRequests
 		errType = "rate_limit_error"

@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,23 +32,33 @@ var (
 	tokenCountPattern       = regexp.MustCompile(`\b\d[\d,]{3,}\b`)
 )
 
-// ClaudePromptTooLong turns the error reply of a provider whose context is full into the
-// one Claude gives. Claude Code then shortens the chat by itself and goes on. It knows
-// no other words: a chat too long for a GPT, Gemini or Kimi model would be stuck for good.
-func ClaudePromptTooLong(reply []byte) ([]byte, bool) {
-	message, tooLong := claudePromptTooLongMessage(extractUpstreamErrorMessage(reply))
+// googleTooManyBytes is how Google refuses a request for its size, with status 400.
+const googleTooManyBytes = "request payload size exceeds the limit"
+
+// ClaudeSizeError turns the error reply of a provider that has no room for the request
+// into the one Claude gives, and returns the status that belongs to it. Claude Code then
+// shortens the chat or leaves out images by itself and goes on. It knows no other words:
+// a chat too long for a GPT, Gemini or Kimi model would be stuck for good. The status
+// is 0 for all other errors.
+func ClaudeSizeError(reply []byte) ([]byte, int) {
+	said := extractUpstreamErrorMessage(reply)
+	status, kind := http.StatusBadRequest, "invalid_request_error"
+	message, tooLong := claudePromptTooLongMessage(said)
+	if strings.Contains(strings.ToLower(said), googleTooManyBytes) {
+		status, kind, message, tooLong = http.StatusRequestEntityTooLarge, "request_too_large", said, true
+	}
 	if !tooLong || !gjson.ValidBytes(reply) {
-		return nil, false
+		return nil, 0
 	}
 	// Other fields stay, such as the request ID.
-	for _, field := range [][2]string{{"type", "error"}, {"error.type", "invalid_request_error"}, {"error.message", message}} {
+	for _, field := range [][2]string{{"type", "error"}, {"error.type", kind}, {"error.message", message}} {
 		next, err := sjson.SetBytes(reply, field[0], field[1])
 		if err != nil {
-			return nil, false
+			return nil, 0
 		}
 		reply = next
 	}
-	return reply, true
+	return reply, status
 }
 
 func claudePromptTooLongMessage(message string) (string, bool) {

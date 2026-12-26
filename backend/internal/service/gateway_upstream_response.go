@@ -494,6 +494,12 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 		statusCode = http.StatusBadGateway
 		errType = "upstream_error"
 		errMsg = "Upstream access forbidden, please contact administrator"
+	case http.StatusRequestEntityTooLarge:
+		// Claude Code makes the request smaller after this status. After a 502 it sends
+		// the same request again and again.
+		statusCode = http.StatusRequestEntityTooLarge
+		errType = "request_too_large"
+		errMsg = firstNonEmpty(upstreamMsg, "Request exceeds the upstream size limit")
 	case 429:
 		statusCode = http.StatusTooManyRequests
 		errType = "rate_limit_error"

@@ -69,6 +69,7 @@ const (
 // 匹配时使用 strings.Contains，无需完全匹配
 var antigravityPassthroughErrorMessages = []string{
 	"prompt is too long",
+	googleTooManyBytes,
 }
 
 // MODEL_CAPACITY_EXHAUSTED 全局去重：避免多个并发请求同时对同一模型进行容量耗尽重试

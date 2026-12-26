@@ -3,6 +3,7 @@
 package service
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -89,10 +90,10 @@ func TestClaudePromptTooLongKeepsOtherFields(t *testing.T) {
 		`{"type":"error","error":{"type":"api_error","message":"Your request exceeded model token limit: 262144 (requested: 291351)"},"request_id":"req_1"}`: `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 291351 tokens > 262144 maximum"},"request_id":"req_1"}`,
 		`{"message":"Input is too long for requested model."}`: `{"type":"error","error":{"type":"invalid_request_error","message":"Input is too long for requested model."},"message":"Input is too long for requested model."}`,
 	} {
-		got, ok := ClaudePromptTooLong([]byte(reply))
-		require.True(t, ok)
+		got, status := ClaudeSizeError([]byte(reply))
+		require.Equal(t, http.StatusBadRequest, status)
 		require.JSONEq(t, want, string(got))
 	}
-	_, ok := ClaudePromptTooLong([]byte("maximum context length is 8192 tokens"))
-	require.False(t, ok, "not a JSON reply")
+	_, status := ClaudeSizeError([]byte("maximum context length is 8192 tokens"))
+	require.Zero(t, status, "not a JSON reply")
 }

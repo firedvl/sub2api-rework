@@ -1915,6 +1915,10 @@ func (s *GeminiMessagesCompatService) writeGeminiMappedError(c *gin.Context, acc
 		if errMsg == "" {
 			errMsg = "Resource not found"
 		}
+	case http.StatusRequestEntityTooLarge:
+		statusCode = http.StatusRequestEntityTooLarge
+		errType = "request_too_large"
+		errMsg = firstNonEmpty(upstreamMsg, "Request exceeds the upstream size limit")
 	case 429:
 		if statusCode == 0 {
 			statusCode = http.StatusTooManyRequests
