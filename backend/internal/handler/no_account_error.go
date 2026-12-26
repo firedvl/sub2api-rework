@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -87,6 +89,16 @@ func classifySelectionFailureError(err error, fallback noAccountErrorClassificat
 		ErrType: "rate_limit_error",
 		Message: "All available accounts are currently rate-limited. Please retry later.",
 	}
+}
+
+// noAccountMessage tells an API client why no account could take the request. Any other error of the selection,
+// such as a database that is down, names private hosts: the client gets the general message and the log the cause.
+func noAccountMessage(c *gin.Context, prefix string, err error, general string) string {
+	if isOpsNoAvailableAccountError(err) || errors.Is(err, service.ErrClaudeCodeOnly) {
+		return prefix + err.Error()
+	}
+	requestLogger(c, "handler.account_selection").Warn("account_selection.failed", zap.Error(err))
+	return general
 }
 
 // classifyNoAccountError decides between 404 model_not_found, 429 usage limit

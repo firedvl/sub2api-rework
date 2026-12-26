@@ -385,7 +385,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					)
 					message := cls.Message
 					if !cls.ModelNotFound && cls.UsageLimit == nil {
-						message = "No available accounts: " + err.Error()
+						message = noAccountMessage(c, "No available accounts: ", err, cls.Message)
 					}
 					h.handleStreamingAwareError(c, cls.Status, cls.ErrType, message, streamStarted)
 					return
@@ -740,7 +740,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					)
 					message := cls.Message
 					if !cls.ModelNotFound && cls.UsageLimit == nil {
-						message = "No available accounts: " + err.Error()
+						message = noAccountMessage(c, "No available accounts: ", err, cls.Message)
 					}
 					h.handleStreamingAwareError(c, cls.Status, cls.ErrType, message, streamStarted)
 					return

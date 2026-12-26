@@ -80,7 +80,7 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 			return
 		}
 		markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
-		googleError(c, http.StatusServiceUnavailable, "No available Gemini accounts: "+err.Error())
+		googleError(c, http.StatusServiceUnavailable, noAccountMessage(c, "No available Gemini accounts: ", err, "Service temporarily unavailable"))
 		return
 	}
 
@@ -259,7 +259,7 @@ func (h *GatewayHandler) GeminiV1BetaGetModel(c *gin.Context) {
 			return
 		}
 		markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
-		googleError(c, http.StatusServiceUnavailable, "No available Gemini accounts: "+err.Error())
+		googleError(c, http.StatusServiceUnavailable, noAccountMessage(c, "No available Gemini accounts: ", err, "Service temporarily unavailable"))
 		return
 	}
 
@@ -530,7 +530,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				}
 				message := cls.Message
 				if !cls.ModelNotFound && cls.UsageLimit == nil {
-					message = "No available Gemini accounts: " + err.Error()
+					message = noAccountMessage(c, "No available Gemini accounts: ", err, cls.Message)
 				}
 				googleError(c, cls.Status, message)
 				return
