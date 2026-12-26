@@ -4,6 +4,7 @@ package service
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -11,6 +12,21 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestOpenAICompatDigestFindsLongestPrefixWithinScope(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	account := &Account{ID: 10}
+	svc.bindOpenAICompatAnthropicDigestPromptCacheKey(account, 2, "first", "short", "")
+	svc.bindOpenAICompatAnthropicDigestPromptCacheKey(account, 2, "first-second", "long", "")
+	history := "first-second" + strings.Repeat("-more", 256)
+	key, prefix := svc.findOpenAICompatAnthropicDigestPromptCacheKey(account, 2, history)
+	require.Equal(t, "long", key)
+	require.Equal(t, "first-second", prefix)
+	key, _ = svc.findOpenAICompatAnthropicDigestPromptCacheKey(account, 3, history)
+	require.Empty(t, key)
+	key, _ = svc.findOpenAICompatAnthropicDigestPromptCacheKey(&Account{ID: 11}, 2, history)
+	require.Empty(t, key)
+}
 
 func TestOpenAICompatDigestAdvanceKeepsReplacement(t *testing.T) {
 	svc := &OpenAIGatewayService{}

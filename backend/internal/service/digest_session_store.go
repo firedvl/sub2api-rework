@@ -48,9 +48,10 @@ func (s *DigestSessionStore) Find(groupID int64, prefixHash, digestChain string)
 		return "", 0, "", false
 	}
 	ns := buildNS(groupID, prefixHash)
+	lookup := ns + digestChain
 	chain := digestChain
 	for {
-		if val, ok := s.cache.Get(ns + chain); ok {
+		if val, ok := s.cache.Get(lookup[:len(ns)+len(chain)]); ok {
 			if e, ok := val.(*sessionEntry); ok {
 				return e.uuid, e.accountID, chain, true
 			}

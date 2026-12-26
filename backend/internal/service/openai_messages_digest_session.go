@@ -52,15 +52,17 @@ func (s *OpenAIGatewayService) findOpenAICompatAnthropicDigestPromptCacheKey(acc
 	if ns == "" {
 		return "", ""
 	}
+	lookup := ns + digestChain
 	chain := digestChain
 	for {
-		if raw, ok := s.openaiCompatAnthropicDigestSessions.Load(ns + chain); ok {
+		candidate := lookup[:len(ns)+len(chain)]
+		if raw, ok := s.openaiCompatAnthropicDigestSessions.Load(candidate); ok {
 			if binding, ok := raw.(openAICompatAnthropicDigestBinding); ok {
 				key := strings.TrimSpace(binding.PromptCacheKey)
 				if key != "" && (binding.ExpiresAt.IsZero() || time.Now().Before(binding.ExpiresAt)) {
 					return key, chain
 				}
-				s.openaiCompatAnthropicDigestSessions.CompareAndDelete(ns+chain, binding)
+				s.openaiCompatAnthropicDigestSessions.CompareAndDelete(candidate, binding)
 			}
 		}
 		i := strings.LastIndex(chain, "-")
