@@ -30,6 +30,15 @@ Thumbs.db
 # Build artifacts
 dist/
 build/
+backend/bin/
+backend/internal/web/dist/
+backend/.gocache/
+backend/data/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+docs-local/
+.codex/
 
 # Node modules (will be installed in container)
 frontend/node_modules/

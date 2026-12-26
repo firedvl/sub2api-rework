@@ -39,6 +39,12 @@ done
 assert_count .goreleaser.yaml '      - backend/resources' 4
 assert_count .goreleaser.simple.yaml '      - backend/resources' 1
 
+# COPY merges directories. A local web build must never contribute extra files.
+for path in backend/internal/web/dist backend/bin backend/.gocache backend/data \
+    frontend/dist frontend/playwright-report frontend/test-results; do
+  assert_line .dockerignore "$path/"
+done
+
 for compose_file in deploy/docker-compose*.yml; do
   services=$(grep -Ec '^  (sub2api|postgres|redis):$' "$compose_file")
   assert_count "$compose_file" '    stop_grace_period: 30s' 1
