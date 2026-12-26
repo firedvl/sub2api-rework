@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from './client'
-import { refreshAuthTokens, type RefreshTokenResponse } from './tokenRefresh'
+import { isCurrentSession, refreshAuthTokens, sessionChangedError, type RefreshTokenResponse } from './tokenRefresh'
 export type { RefreshTokenResponse } from './tokenRefresh'
 import type {
   LoginRequest,
@@ -193,7 +193,10 @@ export async function register(userData: RegisterRequest): Promise<AuthResponse>
  * @returns User profile data
  */
 export async function getCurrentUser() {
-  return apiClient.get<CurrentUserResponse>('/auth/me')
+  const accessToken = getAuthToken()
+  const response = await apiClient.get<CurrentUserResponse>('/auth/me')
+  if (!isCurrentSession(accessToken)) throw sessionChangedError()
+  return response
 }
 
 /**
@@ -202,6 +205,7 @@ export async function getCurrentUser() {
  * Optionally revokes the refresh token on the server
  */
 export async function logout(): Promise<void> {
+  const accessToken = getAuthToken()
   const refreshToken = getRefreshToken()
 
   // Try to revoke the refresh token on the server
@@ -213,6 +217,7 @@ export async function logout(): Promise<void> {
     }
   }
 
+  if (!isCurrentSession(accessToken)) throw sessionChangedError()
   clearAuthToken()
 }
 

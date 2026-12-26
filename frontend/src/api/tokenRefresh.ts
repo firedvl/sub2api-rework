@@ -31,7 +31,30 @@ interface AuthSnapshot {
   userID: number | null
 }
 
-let inFlightRefresh: Promise<RefreshTokenResponse> | null = null
+let inFlightRefresh: { snapshot: AuthSnapshot; pending: Promise<RefreshTokenResponse> } | null = null
+
+// The server keeps sid across refreshes and issues a new one at login. This
+// unverified claim only correlates browser requests. The server authenticates.
+function sessionID(token: string | null): string | null {
+  const payload = token?.split('.')[1]
+  if (!payload) return null
+  try {
+    const { sid } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
+    return typeof sid === 'string' && sid ? sid : null
+  } catch {
+    return null
+  }
+}
+
+export function isCurrentSession(accessToken: string | null, current = localStorage.getItem(AUTH_TOKEN_KEY)): boolean {
+  if (current === accessToken) return true
+  const sid = sessionID(accessToken)
+  return sid !== null && sid === sessionID(current)
+}
+
+export function sessionChangedError() {
+  return { status: 401, code: 'AUTH_SESSION_CHANGED', message: 'Authentication session changed.' }
+}
 
 function getStoredUserID(): number | null {
   const rawUser = localStorage.getItem(AUTH_USER_KEY)
@@ -71,6 +94,7 @@ function readStoredTokenPair(snapshot: AuthSnapshot): RefreshTokenResponse | nul
     !refreshToken ||
     !Number.isFinite(expiresAt) ||
     expiresAt <= Date.now() ||
+    sessionID(accessToken) !== sessionID(snapshot.accessToken) ||
     getStoredUserID() !== snapshot.userID
   ) {
     return null
@@ -114,6 +138,8 @@ async function waitForPeerRefresh(
   deadline = Date.now() + PEER_REFRESH_WAIT_MS
 ): Promise<RefreshTokenResponse | null> {
   while (Date.now() < deadline) {
+    if (getStoredUserID() !== snapshot.userID || !localStorage.getItem(REFRESH_TOKEN_KEY)) return null
+    if (sessionID(snapshot.accessToken) !== sessionID(localStorage.getItem(AUTH_TOKEN_KEY))) return null
     const peerResult = readPeerRefreshResult(snapshot, failedAccessToken)
     if (peerResult) {
       return peerResult
@@ -152,10 +178,7 @@ async function requestTokenPair(
       throw new Error(payload.message || 'Token refresh failed')
     }
 
-    if (
-      localStorage.getItem(REFRESH_TOKEN_KEY) !== snapshot.refreshToken ||
-      getStoredUserID() !== snapshot.userID
-    ) {
+    if (!snapshotMatches(snapshot)) {
       const peerResult = readPeerRefreshResult(snapshot, failedAccessToken)
       if (peerResult) {
         return peerResult
@@ -187,13 +210,19 @@ async function requestTokenPair(
   }
 }
 
-async function runRefresh(options: RefreshAuthTokensOptions): Promise<RefreshTokenResponse> {
-  const snapshot = readAuthSnapshot()
+function snapshotMatches(snapshot: AuthSnapshot): boolean {
+  return localStorage.getItem(REFRESH_TOKEN_KEY) === snapshot.refreshToken &&
+    localStorage.getItem(AUTH_TOKEN_KEY) === snapshot.accessToken &&
+    getStoredUserID() === snapshot.userID
+}
+
+async function runRefresh(snapshot: AuthSnapshot, options: RefreshAuthTokensOptions): Promise<RefreshTokenResponse> {
   const refresh = async (mayHaveUncoordinatedPeer = false): Promise<RefreshTokenResponse> => {
     const peerResult = readPeerRefreshResult(snapshot, options.failedAccessToken)
     if (peerResult) {
       return peerResult
     }
+    if (!snapshotMatches(snapshot)) throw new Error('Session changed during token refresh')
     return requestTokenPair(snapshot, options.failedAccessToken, mayHaveUncoordinatedPeer)
   }
 
@@ -207,23 +236,25 @@ async function runRefresh(options: RefreshAuthTokensOptions): Promise<RefreshTok
 /**
  * Refresh and persist the browser session.
  *
- * Calls in the same document share one promise. Web Locks serialize refreshes across tabs, while
+ * Calls for the same session share one promise. Web Locks serialize refreshes across tabs, while
  * the token snapshot check adopts a peer's newly rotated token instead of logging the user out.
  */
-export function refreshAuthTokens(
+export async function refreshAuthTokens(
   options: RefreshAuthTokensOptions = {}
 ): Promise<RefreshTokenResponse> {
-  if (inFlightRefresh) {
-    return inFlightRefresh
+  const snapshot = readAuthSnapshot()
+  if (options.failedAccessToken && !isCurrentSession(options.failedAccessToken, snapshot.accessToken)) {
+    throw sessionChangedError()
+  }
+  if (inFlightRefresh && snapshotMatches(inFlightRefresh.snapshot)) {
+    return inFlightRefresh.pending
   }
 
-  const pending = runRefresh(options)
-  inFlightRefresh = pending
-  const clearPending = (): void => {
-    if (inFlightRefresh === pending) {
-      inFlightRefresh = null
-    }
+  const pending = runRefresh(snapshot, options)
+  inFlightRefresh = { snapshot, pending }
+  try {
+    return await pending
+  } finally {
+    if (inFlightRefresh?.pending === pending) inFlightRefresh = null
   }
-  void pending.then(clearPending, clearPending)
-  return pending
 }

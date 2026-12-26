@@ -441,12 +441,15 @@ export const useAuthStore = defineStore('auth', () => {
       // Call API logout (revokes refresh token on server)
       await authAPI.logout()
     } catch (err) {
+      if (sessionChanged(err)) {
+        if (started === session) clearLocalSession()
+        return
+      }
       // 服务端吊销失败（网络/5xx/超时）不应阻止本地登出，否则用户点了退出仍处于登录态。
       console.warn('Logout API call failed, clearing local session anyway', err)
-    } finally {
-      // A sign-in can finish while the old session is being revoked.
-      if (started === session) clearAuth()
     }
+    // A sign-in can finish while the old session is being revoked.
+    if (started === session) clearAuth()
   }
 
   /**
@@ -483,11 +486,8 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  /**
-   * Clear all authentication state
-   * Internal helper function
-   */
-  function clearAuth(options?: { preservePendingAuthSession?: boolean }): void {
+  // Stop this tab without touching credentials another tab may have replaced.
+  function clearLocalSession(): void {
     session++
     // Stop auto-refresh
     stopAutoRefresh()
@@ -498,6 +498,11 @@ export const useAuthStore = defineStore('auth', () => {
     refreshTokenValue.value = null
     tokenExpiresAt.value = null
     user.value = null
+    pendingAuthSession.value = null
+  }
+
+  function clearAuth(options?: { preservePendingAuthSession?: boolean }): void {
+    clearLocalSession()
     localStorage.removeItem(AUTH_TOKEN_KEY)
     localStorage.removeItem(AUTH_USER_KEY)
     localStorage.removeItem(REFRESH_TOKEN_KEY)
@@ -508,7 +513,6 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
 
-    pendingAuthSession.value = null
     clearPendingAuthSessionStorage()
   }
 

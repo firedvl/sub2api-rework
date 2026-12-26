@@ -146,6 +146,27 @@ describe('useAuthStore', () => {
   // --- logout ---
 
   describe('logout', () => {
+    it('stops local timers while preserving a replacement session in another tab', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: 'password' })
+      const old = pendingRequest<void>()
+      mockLogout.mockReturnValueOnce(old.request)
+      const result = store.logout()
+      localStorage.setItem('auth_token', 'other-tab')
+      localStorage.setItem('auth_user', JSON.stringify(fakeAdminUser))
+      localStorage.setItem('refresh_token', 'other-refresh')
+      old.reject({ code: 'AUTH_SESSION_CHANGED' })
+      await result
+      expect(store.isAuthenticated).toBe(false)
+      expect(localStorage.getItem('auth_token')).toBe('other-tab')
+      expect(localStorage.getItem('auth_user')).toBe(JSON.stringify(fakeAdminUser))
+      expect(localStorage.getItem('refresh_token')).toBe('other-refresh')
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(mockGetCurrentUser).not.toHaveBeenCalled()
+      expect(mockRefreshToken).not.toHaveBeenCalled()
+    })
+
     it('clears the current session even when remote sign-out fails', async () => {
       const store = useAuthStore()
       mockLogin.mockResolvedValueOnce(fakeAuthResponse)

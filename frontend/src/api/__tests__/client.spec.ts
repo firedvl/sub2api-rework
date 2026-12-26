@@ -311,6 +311,100 @@ describe('API Client', () => {
   // --- 401 Token 刷新 ---
 
   describe('401 Token 刷新', () => {
+    function token(sid: string, revision: string) {
+      return `fixture.${btoa(JSON.stringify({ sid, user_id: 7 })).replace(/=+$/, '')}.${revision}`
+    }
+
+    function seedSession(access: string, refresh?: string) {
+      localStorage.setItem('auth_token', access)
+      localStorage.setItem('auth_user', JSON.stringify({ id: 7 }))
+      localStorage.setItem('token_expires_at', String(Date.now() + 3600_000))
+      if (refresh) localStorage.setItem('refresh_token', refresh)
+      else localStorage.removeItem('refresh_token')
+    }
+
+    it.each(['replacement-refresh', undefined])('rejects a late 401 before replay or cleanup with refresh %s', async (refresh) => {
+      window.history.replaceState({}, '', '/login')
+      seedSession(token('old', '1'), 'original-refresh')
+      const adapter = vi.fn().mockImplementationOnce(async (config) => {
+        seedSession(token('other', '1'), refresh)
+        throw { config, response: { status: 401, data: {} } }
+      }).mockResolvedValueOnce({ status: 200, data: {}, headers: {} })
+      apiClient.defaults.adapter = adapter
+      const post = vi.spyOn(axios, 'post').mockRejectedValue(new Error('unexpected refresh'))
+
+      await expect(apiClient.post('/test', { action: 'save' })).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(adapter).toHaveBeenCalledTimes(1)
+      expect(post).not.toHaveBeenCalled()
+      expect(localStorage.getItem('auth_token')).toBe(token('other', '1'))
+      expect(sessionStorage.getItem('auth_expired')).toBeNull()
+    })
+
+    it('retries a late 401 with the same session rotated by a peer', async () => {
+      seedSession(token('same', '1'), 'original-refresh')
+      const adapter = vi.fn().mockImplementationOnce(async (config) => {
+        seedSession(token('same', '2'), 'rotated-refresh')
+        throw { config, response: { status: 401, data: {} } }
+      }).mockResolvedValueOnce({ status: 200, data: {}, headers: {} })
+      apiClient.defaults.adapter = adapter
+      await apiClient.get('/test')
+      expect(adapter).toHaveBeenCalledTimes(2)
+      expect(adapter.mock.calls[1][0].headers.get('Authorization')).toBe('Bearer ' + token('same', '2'))
+    })
+
+    it('marks a second 401 as stale if the session changed during retry', async () => {
+      seedSession(token('same', '1'), 'original-refresh')
+      const adapter = vi.fn().mockImplementationOnce(async (config) => {
+        seedSession(token('same', '2'), 'rotated-refresh')
+        throw { config, response: { status: 401, data: {} } }
+      }).mockImplementationOnce(async (config) => {
+        seedSession(token('replacement', '1'), 'replacement-refresh')
+        throw { config, response: { status: 401, data: {} } }
+      })
+      apiClient.defaults.adapter = adapter
+      await expect(apiClient.get('/test')).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(adapter).toHaveBeenCalledTimes(2)
+      expect(localStorage.getItem('refresh_token')).toBe('replacement-refresh')
+    })
+
+    it('keeps a replacement login when the previous logout finishes', async () => {
+      seedSession(token('old', '1'), 'original-refresh')
+      apiClient.defaults.adapter = vi.fn(async () => {
+        seedSession(token('other', '1'), 'replacement-refresh')
+        return { status: 200, data: {}, headers: {}, statusText: 'OK', config: { headers: new axios.AxiosHeaders() } }
+      })
+      const { logout } = await import('@/api/auth')
+      await expect(logout()).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(localStorage.getItem('auth_token')).toBe(token('other', '1'))
+      expect(localStorage.getItem('refresh_token')).toBe('replacement-refresh')
+    })
+
+    it('rejects a successful profile response belonging to an earlier login', async () => {
+      seedSession(token('old', '1'), 'original-refresh')
+      apiClient.defaults.adapter = vi.fn().mockImplementationOnce(async (config) => {
+        seedSession(token('other', '1'), 'replacement-refresh')
+        return { status: 200, data: { code: 0, data: { id: 7 } }, headers: {}, config }
+      })
+      const { getCurrentUser } = await import('@/api/auth')
+      await expect(getCurrentUser()).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(localStorage.getItem('auth_token')).toBe(token('other', '1'))
+    })
+
+    it('does not adopt a new login by the same user as a peer rotation during refresh', async () => {
+      seedSession(token('old', '1'), 'original-refresh')
+      const adapter = vi.fn().mockImplementationOnce(async (config) => {
+        throw { config, response: { status: 401, data: {} } }
+      }).mockResolvedValueOnce({ status: 200, data: {}, headers: {} })
+      apiClient.defaults.adapter = adapter
+      vi.spyOn(axios, 'post').mockImplementationOnce(async () => {
+        seedSession(token('other', '1'), 'replacement-refresh')
+        return { data: { code: 0, data: { access_token: token('old', '2'), refresh_token: 'old-rotated' } } }
+      })
+      await expect(apiClient.get('/test')).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(adapter).toHaveBeenCalledTimes(1)
+      expect(localStorage.getItem('refresh_token')).toBe('replacement-refresh')
+    })
+
     it('无 refresh_token 时 401 清除 localStorage', async () => {
       localStorage.setItem('auth_token', 'expired-token')
       // 不设置 refresh_token

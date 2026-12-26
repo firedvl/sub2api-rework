@@ -91,6 +91,38 @@ describe('refreshAuthTokens', () => {
     })
   })
 
+  it('starts a separate refresh when a replacement login arrives during a refresh', async () => {
+    vi.useFakeTimers()
+    seedSession()
+    let rejectOld!: (error: Error) => void
+    mockedPost.mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject }))
+    mockedPost.mockResolvedValueOnce(refreshedResponse())
+    const { refreshAuthTokens } = await import('@/api/tokenRefresh')
+    const stale = refreshAuthTokens()
+    seedSession({ auth_token: 'replacement', refresh_token: 'replacement-refresh' })
+    localStorage.setItem('auth_user', JSON.stringify({ id: 8 }))
+    const current = refreshAuthTokens()
+    const results = Promise.allSettled([stale, current])
+    rejectOld(new Error('old refresh rejected'))
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(await results).toMatchObject([{ status: 'rejected' }, { status: 'fulfilled' }])
+    expect(mockedPost).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem('auth_token')).toBe('new-access')
+  })
+
+  it('does not post the old refresh token when login changes while queued for a lock', async () => {
+    seedSession()
+    const request = vi.fn(async (_name: string, callback: () => Promise<unknown>) => {
+      localStorage.clear()
+      return callback()
+    })
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } })
+    mockedPost.mockResolvedValueOnce(refreshedResponse())
+    const { refreshAuthTokens } = await import('@/api/tokenRefresh')
+    await expect(refreshAuthTokens()).rejects.toThrow('Session changed during token refresh')
+    expect(mockedPost).not.toHaveBeenCalled()
+  })
+
   it('does not mistake boundary timer jitter for a completed peer refresh', async () => {
     vi.useFakeTimers()
     seedSession({ token_expires_at: String(Date.now() + 120_001) })

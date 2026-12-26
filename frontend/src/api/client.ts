@@ -13,7 +13,7 @@ import {
   shouldMarkAdminUIRequest,
   shouldMarkUserUIRequest,
 } from './adminUIRequest'
-import { refreshAuthTokens } from './tokenRefresh'
+import { isCurrentSession, refreshAuthTokens, sessionChangedError } from './tokenRefresh'
 import { getAPIBaseURL } from './url'
 export { buildApiUrl, buildGatewayUrl } from './url'
 
@@ -30,6 +30,13 @@ export const apiClient: AxiosInstance = axios.create({
 
 // ==================== Request Interceptor ====================
 
+type RequestConfig = InternalAxiosRequestConfig & { _retry?: boolean }
+
+function sentAccessToken(config: RequestConfig): string | null {
+  const header = config.headers?.Authorization ?? config.headers?.authorization
+  return typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : null
+}
+
 // Get user's timezone
 const getUserTimezone = (): string => {
   try {
@@ -40,9 +47,11 @@ const getUserTimezone = (): string => {
 }
 
 apiClient.interceptors.request.use(
-  (config: InternalAxiosRequestConfig) => {
+  (config: RequestConfig) => {
     // Attach token from localStorage
     const token = localStorage.getItem('auth_token')
+    // The retry may run after another tab has replaced the session.
+    if (config._retry && !isCurrentSession(sentAccessToken(config), token)) throw sessionChangedError()
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -116,13 +125,14 @@ apiClient.interceptors.response.use(
     return response
   },
   async (error: AxiosError<ApiResponse<unknown>>) => {
+    if (error.code === 'AUTH_SESSION_CHANGED') return Promise.reject(error)
     // Request cancellation: keep the original axios cancellation error so callers can ignore it.
     // Otherwise we'd misclassify it as a generic "network error".
     if (error.code === 'ERR_CANCELED' || axios.isCancel(error)) {
       return Promise.reject(error)
     }
 
-    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean }
+    const originalRequest = error.config as RequestConfig
 
     // Handle common errors
     if (error.response) {
@@ -177,6 +187,8 @@ apiClient.interceptors.response.use(
 
       // 401: Try to refresh the token if we have a refresh token
       // This handles TOKEN_EXPIRED, INVALID_TOKEN, TOKEN_REVOKED, etc.
+      const failedAccessToken = status === 401 ? sentAccessToken(originalRequest) : null
+      if (status === 401 && !isCurrentSession(failedAccessToken)) return Promise.reject(sessionChangedError())
       if (status === 401 && !originalRequest._retry) {
         const refreshToken = localStorage.getItem('refresh_token')
         const isAuthEndpoint =
@@ -188,13 +200,8 @@ apiClient.interceptors.response.use(
           originalRequest._retry = true
 
           try {
-            const headers = originalRequest.headers as Record<string, unknown> | undefined
-            const authHeader = headers?.Authorization ?? headers?.authorization
-            const failedAccessToken =
-              typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
-                ? authHeader.slice('Bearer '.length)
-                : null
             const tokens = await refreshAuthTokens({ failedAccessToken })
+            if (!isCurrentSession(tokens.access_token)) return Promise.reject(sessionChangedError())
 
             // Retry the original request with the refreshed token
             if (originalRequest.headers) {
@@ -205,14 +212,11 @@ apiClient.interceptors.response.use(
             // A stale request must never destroy a session that was logged out or replaced while
             // its refresh was in flight (for example, when another tab signs in as another user).
             const sessionChanged =
+              !isCurrentSession(failedAccessToken) ||
               localStorage.getItem('refresh_token') !== refreshToken ||
               localStorage.getItem('auth_user') !== refreshSessionUser
             if (sessionChanged) {
-              return Promise.reject({
-                status: 401,
-                code: 'AUTH_SESSION_CHANGED',
-                message: 'Authentication session changed while refreshing.'
-              })
+              return Promise.reject(sessionChangedError())
             }
 
             if (axios.isAxiosError(refreshError)) {
