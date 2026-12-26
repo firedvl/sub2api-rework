@@ -8532,7 +8532,7 @@
             </div>
           </div>
 
-          <EmailTemplateEditor />
+          <EmailTemplateEditor v-model:dirty="templateDirty" :confirm-discard="confirmDiscard" />
 
           <!-- Balance Low Notification -->
           <div class="card">
@@ -9217,17 +9217,24 @@ function closeLeaveDialog(leave: boolean): void {
   answerLeave.value = null;
 }
 
-onBeforeRouteLeave((to) => {
-  // After a sign-out there is no session left to save with.
-  if (!settingsDirty.value || to.path === "/login") return true;
+function confirmDiscard(): Promise<boolean> {
   closeLeaveDialog(false);
-  return new Promise<boolean>((resolve) => {
+  return new Promise((resolve) => {
     answerLeave.value = resolve;
   });
+}
+
+// The email template editor saves with its own button.
+const templateDirty = ref(false);
+
+onBeforeRouteLeave((to) => {
+  // After a sign-out there is no session left to save with.
+  if (to.path === "/login" || !(settingsDirty.value || templateDirty.value)) return true;
+  return confirmDiscard();
 });
 
 function handleBeforeUnload(event: BeforeUnloadEvent): void {
-  if (settingsDirty.value) event.preventDefault();
+  if (settingsDirty.value || templateDirty.value) event.preventDefault();
 }
 
 onMounted(() => {

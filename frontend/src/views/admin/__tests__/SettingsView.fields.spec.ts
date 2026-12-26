@@ -298,7 +298,7 @@ describe("SettingsView: default Grok text model", () => {
 });
 
 describe("SettingsView: unsaved changes", () => {
-  async function openSettings() {
+  async function openSettings(otherStubs: AnyRecord = {}) {
     store({ site_name: "Sub2API" });
     const page = (name: string) => ({ template: `<p>${name}</p>` });
     const router = createRouter({
@@ -312,7 +312,10 @@ describe("SettingsView: unsaved changes", () => {
     await router.push("/admin/settings");
     const wrapper = mount(
       { template: "<router-view />" },
-      { attachTo: document.body, global: { plugins: [i18n, router], stubs } },
+      {
+        attachTo: document.body,
+        global: { plugins: [i18n, router], stubs: { ...stubs, ...otherStubs } as typeof stubs },
+      },
     );
     await flushPromises();
     return { router, wrapper };
@@ -344,6 +347,51 @@ describe("SettingsView: unsaved changes", () => {
     void router.push("/admin/accounts");
     await flushPromises();
     await answer("Leave");
+    expect(router.currentRoute.value.path).toBe("/admin/accounts");
+  });
+
+  it("asks for an edited email template too, also when another one is opened", async () => {
+    const template = (event: string) => ({ event, locale: "en", subject: `Subject of ${event}`, html: "<p>x</p>" });
+    settingsAPI.getEmailTemplates = vi.fn(async () => ({
+      events: ["auth.verify_code", "balance.low"],
+      locales: ["en", "zh"],
+    }));
+    settingsAPI.getEmailTemplate = vi.fn(async (event: string) => template(event));
+    settingsAPI.updateEmailTemplate = vi.fn(async (event: string, _locale: string, body: AnyRecord) => ({
+      ...template(event),
+      ...body,
+    }));
+    settingsAPI.previewEmailTemplate = vi.fn(async (body: AnyRecord) => body);
+    const { router, wrapper } = await openSettings({ EmailTemplateEditor: false });
+    const subject = () => wrapper.get<HTMLInputElement>("#email-template-subject");
+    const event = () => wrapper.get<HTMLSelectElement>("#email-template-event");
+
+    // Nothing was edited yet.
+    await event().setValue("balance.low");
+    await flushPromises();
+    expect(subject().element.value).toBe("Subject of balance.low");
+
+    await subject().setValue("My subject");
+    await event().setValue("auth.verify_code");
+    await flushPromises();
+    expect(dialog()?.textContent).toContain("Unsaved changes");
+    await answer("Stay");
+    expect(event().element.value).toBe("balance.low");
+    expect(subject().element.value).toBe("My subject");
+
+    void router.push("/admin/accounts");
+    await flushPromises();
+    await answer("Stay");
+    expect(router.currentRoute.value.path).toBe("/admin/settings");
+
+    await event().setValue("auth.verify_code");
+    await flushPromises();
+    await answer("Leave");
+    expect(subject().element.value).toBe("Subject of auth.verify_code");
+    await subject().setValue("Saved subject");
+    await wrapper.findAll("button").find((button) => button.text() === "Save Template")!.trigger("click");
+    await flushPromises();
+    await router.push("/admin/accounts");
     expect(router.currentRoute.value.path).toBe("/admin/accounts");
   });
 
@@ -735,5 +783,73 @@ describe("SettingsView: a card that could not be loaded", () => {
     await wrapper.findAll("button").find((button) => button.text() === "Retry")!.trigger("click");
     await flushPromises();
     expect(wrapper.get<HTMLInputElement>('[data-testid="settings-site-name"]').element.value).toBe("Stored name");
+  });
+});
+
+describe("SettingsView: email templates", () => {
+  const code = { subject: "Your code", html: "<p>code</p>" };
+
+  beforeEach(() => {
+    settingsAPI.getEmailTemplates = vi.fn(async () => ({
+      events: ["auth.verify_code", "balance.low"],
+      locales: ["en"],
+    }));
+    settingsAPI.getEmailTemplate = vi.fn(async () => code);
+    settingsAPI.previewEmailTemplate = vi.fn(async (body: AnyRecord) => body);
+    settingsAPI.updateEmailTemplate = vi.fn(async (_event: string, _locale: string, body: AnyRecord) => body);
+    store({});
+  });
+
+  async function openEditor() {
+    const wrapper = mount(SettingsView, {
+      attachTo: document.body,
+      global: { plugins: [i18n], stubs: { ...stubs, EmailTemplateEditor: false } },
+    });
+    await flushPromises();
+    return wrapper;
+  }
+
+  const saveTemplate = async (wrapper: VueWrapper) => {
+    await wrapper.findAll("button").find((button) => button.text() === "Save Template")!.trigger("click");
+    await flushPromises();
+  };
+
+  it("go back to the open one when another cannot be loaded", async () => {
+    settingsAPI.getEmailTemplate = vi.fn().mockResolvedValueOnce(code).mockRejectedValueOnce({ message: "busy" });
+    const wrapper = await openEditor();
+    await wrapper.get("#email-template-event").setValue("balance.low");
+    await flushPromises();
+    expect(showError).toHaveBeenLastCalledWith("busy");
+
+    await saveTemplate(wrapper);
+    expect(settingsAPI.updateEmailTemplate).toHaveBeenCalledWith("auth.verify_code", "en", code);
+  });
+
+  it("cannot be switched while one is being saved", async () => {
+    let answer = (_template: AnyRecord) => {};
+    settingsAPI.updateEmailTemplate = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    const wrapper = await openEditor();
+    const locked = () =>
+      ["event", "locale", "subject", "html"].map(
+        (name) => wrapper.get<HTMLInputElement>(`#email-template-${name}`).element.disabled,
+      );
+    expect(locked()).toEqual([false, false, false, false]);
+    await saveTemplate(wrapper);
+    expect(locked()).toEqual([true, true, true, true]);
+    answer(code);
+    await flushPromises();
+    expect(locked()).toEqual([false, false, false, false]);
+  });
+
+  it.each(["getEmailTemplates", "getEmailTemplate"])("can be loaded again after %s failed", async (request) => {
+    const works = settingsAPI[request];
+    settingsAPI[request] = vi.fn().mockRejectedValueOnce({ message: "busy" }).mockImplementation(works);
+    const wrapper = await openEditor();
+    expect(wrapper.find("#email-template-subject").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Failed to load settings");
+
+    await wrapper.findAll("button").find((button) => button.text() === "Retry")!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get<HTMLInputElement>("#email-template-subject").element.value).toBe("Your code");
   });
 });

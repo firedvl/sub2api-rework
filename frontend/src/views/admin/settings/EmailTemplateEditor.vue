@@ -9,7 +9,7 @@
         <button
           type="button"
           class="btn btn-secondary btn-sm"
-          :disabled="loadingTemplate || previewing || !canPreview"
+          :disabled="busy || previewing || !canPreview"
           @click="refreshPreview"
         >
           {{ previewing ? t("admin.settings.emailTemplates.previewing") : t("admin.settings.emailTemplates.preview") }}
@@ -17,7 +17,7 @@
         <button
           type="button"
           class="btn btn-secondary btn-sm"
-          :disabled="loadingTemplate || restoring || !selectedEvent || !selectedLocale"
+          :disabled="busy || !selectedEvent || !selectedLocale"
           @click="restoreOfficial"
         >
           {{ restoring ? t("admin.settings.emailTemplates.restoring") : t("admin.settings.emailTemplates.restoreOfficial") }}
@@ -25,7 +25,7 @@
         <button
           type="button"
           class="btn btn-primary btn-sm"
-          :disabled="loadingTemplate || saving || !canSave"
+          :disabled="busy || !canSave"
           @click="saveTemplate"
         >
           {{ saving ? t("admin.settings.emailTemplates.saving") : t("admin.settings.emailTemplates.save") }}
@@ -34,15 +34,7 @@
     </div>
 
     <div class="space-y-6 p-6">
-      <div
-        v-if="loadingList"
-        class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"
-      >
-        <span
-          class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
-        ></span>
-        {{ t("common.loading") }}
-      </div>
+      <SettingsLoadState v-if="loadingList || failed" :failed="failed" @retry="loadTemplateList" />
 
       <template v-else>
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -54,7 +46,7 @@
               id="email-template-event"
               v-model="selectedEvent"
               class="input"
-              :disabled="loadingTemplate || eventOptions.length === 0"
+              :disabled="busy || eventOptions.length === 0"
             >
               <option
                 v-for="option in eventOptions"
@@ -73,7 +65,7 @@
               id="email-template-locale"
               v-model="selectedLocale"
               class="input"
-              :disabled="loadingTemplate || localeOptions.length === 0"
+              :disabled="busy || localeOptions.length === 0"
             >
               <option
                 v-for="localeOption in localeOptions"
@@ -139,7 +131,7 @@
                 v-model="subject"
                 type="text"
                 class="input"
-                :disabled="loadingTemplate"
+                :disabled="busy"
                 :placeholder="t('admin.settings.emailTemplates.subjectPlaceholder')"
               />
             </div>
@@ -153,7 +145,7 @@
                 v-model="html"
                 rows="18"
                 class="input min-h-[28rem] resize-y font-mono text-sm leading-6"
-                :disabled="loadingTemplate"
+                :disabled="busy"
                 :placeholder="t('admin.settings.emailTemplates.htmlPlaceholder')"
               ></textarea>
             </div>
@@ -227,6 +219,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import HelpTooltip from "@/components/common/HelpTooltip.vue";
+import SettingsLoadState from "./SettingsLoadState.vue";
 import { adminAPI } from "@/api";
 import type {
   EmailTemplateEventOption,
@@ -234,6 +227,9 @@ import type {
 } from "@/api/admin/settings";
 import { useAppStore } from "@/stores";
 import { extractApiErrorMessage } from "@/utils/apiError";
+
+const props = defineProps<{ confirmDiscard: () => Promise<boolean> }>();
+const dirty = defineModel<boolean>("dirty");
 
 const { t, locale } = useI18n();
 const appStore = useAppStore();
@@ -308,10 +304,13 @@ const fallbackPlaceholders = [
 ];
 
 const loadingList = ref(true);
+const failed = ref(false);
 const loadingTemplate = ref(false);
 const saving = ref(false);
 const previewing = ref(false);
 const restoring = ref(false);
+// The answer to a request belongs to the template that is open now.
+const busy = computed(() => loadingTemplate.value || saving.value || restoring.value);
 const eventOptions = ref<EmailTemplateOption[]>([]);
 const localeOptions = ref<string[]>([]);
 const selectedEvent = ref("");
@@ -323,6 +322,13 @@ const placeholders = ref<string[]>([]);
 const previewSubject = ref("");
 const previewHtml = ref("");
 const initializingSelection = ref(false);
+// The template in the editor, and its content as the server has it.
+let shown = { event: "", locale: "" };
+const savedContent = ref("");
+const content = computed(() => JSON.stringify([subject.value, html.value]));
+watch([content, savedContent], () => {
+  dirty.value = content.value !== savedContent.value;
+});
 
 interface EventDisplayMeta {
   label: string;
@@ -588,6 +594,7 @@ function applyTemplate(template: {
 }) {
   subject.value = template.subject;
   html.value = template.html;
+  savedContent.value = content.value;
   isCustomTemplate.value = template.is_custom === true;
   placeholders.value = template.placeholders || [];
 }
@@ -596,13 +603,19 @@ async function loadTemplate() {
   if (!selectedEvent.value || !selectedLocale.value) return;
   loadingTemplate.value = true;
   try {
+    const next = { event: selectedEvent.value, locale: selectedLocale.value };
     const template = await adminAPI.settings.getEmailTemplate(
-      selectedEvent.value,
-      selectedLocale.value,
+      next.event,
+      next.locale,
     );
+    shown = next;
     applyTemplate(template);
     await refreshPreview();
   } catch (err: unknown) {
+    failed.value = !shown.event;
+    // The old text must not be saved under the new name.
+    selectedEvent.value = shown.event;
+    selectedLocale.value = shown.locale;
     appStore.showError(extractApiErrorMessage(err, t("common.error")));
   } finally {
     loadingTemplate.value = false;
@@ -611,6 +624,7 @@ async function loadTemplate() {
 
 async function loadTemplateList() {
   loadingList.value = true;
+  failed.value = false;
   try {
     const response = await adminAPI.settings.getEmailTemplates();
     eventOptions.value = response.events.map(normalizeEventOption);
@@ -623,6 +637,7 @@ async function loadTemplateList() {
     initializingSelection.value = false;
   } catch (err: unknown) {
     initializingSelection.value = false;
+    failed.value = true;
     appStore.showError(extractApiErrorMessage(err, t("common.error")));
   } finally {
     loadingList.value = false;
@@ -706,10 +721,15 @@ async function copyPlaceholder(placeholder: string) {
   }
 }
 
-watch([selectedEvent, selectedLocale], ([eventValue, localeValue], [oldEvent, oldLocale]) => {
+watch([selectedEvent, selectedLocale], async ([eventValue, localeValue]) => {
   if (initializingSelection.value) return;
   if (!eventValue || !localeValue) return;
-  if (eventValue === oldEvent && localeValue === oldLocale) return;
+  if (eventValue === shown.event && localeValue === shown.locale) return;
+  if (dirty.value && !(await props.confirmDiscard())) {
+    selectedEvent.value = shown.event;
+    selectedLocale.value = shown.locale;
+    return;
+  }
   void loadTemplate();
 });
 
