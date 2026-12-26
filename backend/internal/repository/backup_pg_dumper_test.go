@@ -182,6 +182,7 @@ func TestPgDumperRestoreCommitsCompleteInput(t *testing.T) {
 	args, input, err := runTestRestore(t, strings.NewReader("CREATE TABLE items (id int);\n"), 0)
 	require.NoError(t, err)
 	require.Equal(t, "BEGIN;\nCREATE TABLE items (id int);\n\nCOMMIT;\n", input)
+	require.Contains(t, args, "-X", "psql startup files can override ON_ERROR_STOP")
 	require.Contains(t, strings.Join(args, " "), "-v ON_ERROR_STOP=1", "psql exits 0 after a failed statement without this")
 }
 

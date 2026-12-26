@@ -114,6 +114,7 @@ func discardSQLConnection(conn *sql.Conn) {
 // and is only sent after data ended cleanly; without it psql exits and PostgreSQL rolls back.
 func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 	args := []string{
+		"-X", // Ignore startup files that could change the restore session.
 		"-h", d.cfg.Host,
 		"-p", fmt.Sprintf("%d", d.cfg.Port),
 		"-U", d.cfg.User,
