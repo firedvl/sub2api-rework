@@ -656,3 +656,18 @@ describe("SettingsView: dialogs", () => {
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull());
   });
 });
+
+describe("SettingsView: secrets", () => {
+  it("leave the page once they are saved", async () => {
+    const wrapper = await mountSettings({ tencent_captcha_enabled: true, tencent_captcha_app_id: "1" });
+    const inputs = wrapper.findAll<HTMLInputElement>('input[placeholder="Leave empty to keep current value"]');
+    for (const input of inputs) await input.setValue("secret");
+    await save(wrapper);
+    expect(lastPayload()).toMatchObject({
+      tencent_captcha_app_secret_key: "secret",
+      tencent_captcha_cloud_secret_id: "secret",
+      tencent_captcha_cloud_secret_key: "secret",
+    });
+    expect(inputs.map((input) => input.element.value)).toEqual(["", "", ""]);
+  });
+});
