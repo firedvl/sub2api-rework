@@ -1322,7 +1322,8 @@ func (h *AccountHandler) SyncFromCRS(c *gin.Context) {
 		syncProxies = *req.SyncProxies
 	}
 
-	result, err := h.crsSyncService.SyncFromCRS(c.Request.Context(), service.SyncFromCRSInput{
+	// The sync refreshes tokens. Closing the browser must not lose the new ones.
+	result, err := h.crsSyncService.SyncFromCRS(context.WithoutCancel(c.Request.Context()), service.SyncFromCRSInput{
 		BaseURL:            req.BaseURL,
 		Username:           req.Username,
 		Password:           req.Password,
@@ -1372,6 +1373,8 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 		return nil, "", infraerrors.BadRequest("SPARK_SHADOW_NO_REFRESH",
 			"cannot refresh spark shadow account; its credentials are managed by the parent account")
 	}
+	// Closing the browser must not stop this: the provider may have replaced the refresh token already.
+	ctx = context.WithoutCancel(ctx)
 
 	var newCredentials map[string]any
 

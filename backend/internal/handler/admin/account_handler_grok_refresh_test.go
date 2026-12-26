@@ -97,3 +97,39 @@ func TestRefreshSingleAccountRoutesGrokThroughGrokOAuthService(t *testing.T) {
 	require.Equal(t, "ACTIVE", adminSvc.updatedCredentials["entitlement_status"])
 	require.Equal(t, adminSvc.updatedCredentials, updated.Credentials)
 }
+
+type closedBrowserOAuthStub struct {
+	grokRefreshOAuthStub
+	closeBrowser context.CancelFunc
+}
+
+func (s *closedBrowserOAuthStub) RefreshAccountToken(ctx context.Context, account *service.Account) (*service.GrokTokenInfo, error) {
+	s.closeBrowser() // the provider has replaced the refresh token by now
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.grokRefreshOAuthStub.RefreshAccountToken(ctx, account)
+}
+
+type contextAwareAdminService struct{ grokRefreshAdminService }
+
+func (s *contextAwareAdminService) UpdateAccount(ctx context.Context, id int64, input *service.UpdateAccountInput) (*service.Account, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.grokRefreshAdminService.UpdateAccount(ctx, id, input)
+}
+
+func TestRefreshSingleAccountSavesTheNewTokenWhenTheBrowserIsClosed(t *testing.T) {
+	ctx, closeBrowser := context.WithCancel(context.Background())
+	adminSvc := &contextAwareAdminService{grokRefreshAdminService{stubAdminService: newStubAdminService()}}
+	oauth := &closedBrowserOAuthStub{closeBrowser: closeBrowser}
+	oauth.info = &service.GrokTokenInfo{AccessToken: "new-access", RefreshToken: "new-refresh"}
+	handler := NewAccountHandler(adminSvc, nil, nil, nil, nil, oauth, nil, nil, nil, nil, nil, nil, nil, nil)
+
+	_, _, err := handler.refreshSingleAccount(ctx, &service.Account{ID: 1, Platform: service.PlatformGrok, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{"refresh_token": "old-refresh"}})
+
+	require.NoError(t, err)
+	require.Equal(t, "new-refresh", adminSvc.updatedCredentials["refresh_token"])
+}

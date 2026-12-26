@@ -171,6 +171,52 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 	executor OAuthRefreshExecutor,
 	refreshWindow time.Duration,
 ) (*OAuthRefreshResult, error) {
+	return api.refreshIfNeeded(ctx, account, executor, refreshWindow, 0)
+}
+
+// RefreshForRequest is RefreshIfNeeded for a token that a request is waiting for. The request
+// stops waiting when its client leaves or its time is up. A refresh that has begun by then goes
+// on and is saved: the provider may have replaced the refresh token already, and an account that
+// never gets the new one has to sign in again.
+func (api *OAuthRefreshAPI) RefreshForRequest(
+	ctx context.Context,
+	account *Account,
+	executor OAuthRefreshExecutor,
+	refreshWindow time.Duration,
+) (*OAuthRefreshResult, error) {
+	type outcome struct {
+		result *OAuthRefreshResult
+		err    error
+	}
+	done := make(chan outcome, 1)
+	account = snapshotOAuthRefreshAccount(account)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- outcome{err: fmt.Errorf("oauth refresh panicked: %v", r)}
+			}
+		}()
+		ownTime := clampRefreshAttemptToLockLease(api.lockTTL, api.lockTTL)
+		result, err := api.refreshIfNeeded(ctx, account, executor, refreshWindow, ownTime)
+		done <- outcome{result, err}
+	}()
+	select {
+	case finished := <-done:
+		return finished.result, finished.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// refreshIfNeeded ends with ctx, unless ownTime is set: then ctx only covers the time until the
+// provider is asked, and ownTime the rest.
+func (api *OAuthRefreshAPI) refreshIfNeeded(
+	ctx context.Context,
+	account *Account,
+	executor OAuthRefreshExecutor,
+	refreshWindow time.Duration,
+	ownTime time.Duration,
+) (*OAuthRefreshResult, error) {
 	if api == nil || api.accountRepo == nil {
 		return nil, errors.New("oauth refresh account repository is not configured")
 	}
@@ -254,6 +300,11 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 	}
 
 	// 4. 执行平台特定刷新逻辑
+	if ownTime > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), ownTime)
+		defer cancel()
+	}
 	attemptedAccount := snapshotOAuthRefreshAccount(freshAccount)
 	newCredentials, refreshErr := executor.Refresh(ctx, freshAccount)
 	if ctxErr := ctx.Err(); ctxErr != nil {

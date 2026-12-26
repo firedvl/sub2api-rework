@@ -97,7 +97,7 @@ func (p *GrokTokenProvider) GetAccessToken(ctx context.Context, account *Account
 		}
 		refreshCtx, cancel := context.WithTimeout(ctx, grokRequestRefreshTimeout)
 		defer cancel()
-		result, err := p.refreshAPI.RefreshIfNeeded(withOAuthRefreshRequestPath(refreshCtx), account, p.executor, grokTokenRefreshSkew)
+		result, err := p.refreshAPI.RefreshForRequest(withOAuthRefreshRequestPath(refreshCtx), account, p.executor, grokTokenRefreshSkew)
 		if err != nil {
 			if p.refreshPolicy.OnRefreshError == ProviderRefreshErrorReturn {
 				return "", err
@@ -211,7 +211,7 @@ func (p *GrokTokenProvider) GetAccessTokenForManualTest(ctx context.Context, acc
 	// exactly what a manual test must bypass.
 	refreshCtx, cancel := context.WithTimeout(ctx, grokRequestRefreshTimeout)
 	defer cancel()
-	result, err := p.refreshAPI.RefreshIfNeeded(refreshCtx, account, p.executor, grokTokenRefreshSkew)
+	result, err := p.refreshAPI.RefreshForRequest(refreshCtx, account, p.executor, grokTokenRefreshSkew)
 	if err != nil {
 		if tokenValid {
 			return accessToken, nil
