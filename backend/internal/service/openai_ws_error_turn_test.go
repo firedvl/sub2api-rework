@@ -279,6 +279,25 @@ func TestOpenAIWSPassthroughErrorBetweenTurnsIsNotATurn(t *testing.T) {
 	require.Equal(t, "resp_2", session.turnFinished(2).RequestID)
 }
 
+func TestOpenAIWSRejectedFieldFailureIdentity(t *testing.T) {
+	rejected := gjson.Parse(`{"response_id":"old","error":{"code":"unsupported_parameter","param":"max_output_tokens","message":"unsupported"}}`)
+	for _, tc := range []struct {
+		name    string
+		failure string
+		paired  bool
+	}{
+		{"identified", `{"id":"old"}`, true},
+		{"different response", `{"id":"new","error":{"code":"unsupported_parameter","param":"max_output_tokens","message":"unsupported"}}`, false},
+		{"same field", `{"error":{"code":"unsupported_parameter","param":"max_output_tokens"}}`, true},
+		{"different field", `{"error":{"code":"unsupported_parameter","param":"truncation","message":"unsupported"}}`, false},
+		{"code alone", `{"error":{"code":"unsupported_parameter"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.paired, matchesOpenAIWSRejectedField(rejected, gjson.Parse(tc.failure)))
+		})
+	}
+}
+
 // The gateway repeats a request without the field that the provider rejected.
 // The response.failed of the first try must not end the second one, or every
 // later answer would go to the wrong request.
@@ -311,6 +330,23 @@ func TestOpenAIWSRetryIgnoresTheFailureOfTheFirstTry(t *testing.T) {
 			require.Equal(t, requests[0].conn, requests[1].conn, "a rejected field does not cost a new connection")
 		})
 	}
+
+	t.Run("the retry fails without a preceding error or created event", func(t *testing.T) {
+		upstream := newScriptedWSUpstream(t,
+			[]string{rejected},
+			[]string{`{"type":"response.failed","response":{"id":"resp_1","error":{"code":"server_error","message":"broken"},"usage":{"input_tokens":7,"output_tokens":2}}}`},
+			[]string{wsCompleted("resp_2")},
+		)
+		session := openErrorTurnSession(t, OpenAIWSIngressModeCtxPool, upstream, request)
+		require.Equal(t, "resp_1", session.receive("response.failed").Get("response.id").String())
+		first := session.turnFinished(1)
+		require.False(t, first.SucceededForScheduling())
+		require.Equal(t, 7, first.Usage.InputTokens)
+		require.Equal(t, 2, first.Usage.OutputTokens)
+		session.send(wsRequest)
+		require.Equal(t, "resp_2", session.receive("response.completed").Get("response.id").String())
+		require.True(t, session.turnFinished(2).SucceededForScheduling())
+	})
 
 	t.Run("a second failure still counts", func(t *testing.T) {
 		upstream := newScriptedWSUpstream(t,

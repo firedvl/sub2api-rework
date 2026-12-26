@@ -95,6 +95,29 @@ func openAIWSRejectedFieldRetryHTTPStatus(message []byte) int {
 	return openAIWSErrorHTTPStatus(message)
 }
 
+// Some servers pair a rejected field error with a terminal event. Others
+// answer the retry with a standalone failure, which must reach the client.
+func matchesOpenAIWSRejectedField(rejected, failed gjson.Result) bool {
+	id := rejected.Get("response_id").String()
+	if id == "" {
+		id = rejected.Get("response.id").String()
+	}
+	if other := failed.Get("id").String(); id != "" && other != "" {
+		return id == other
+	}
+	first, second := rejected.Get("error"), failed.Get("error")
+	code := first.Get("code").String()
+	if code != second.Get("code").String() {
+		return false
+	}
+	param, other := first.Get("param").String(), second.Get("param").String()
+	if param != "" && other != "" {
+		return code != "" && param == other
+	}
+	message := first.Get("message").String()
+	return message != "" && message == second.Get("message").String()
+}
+
 func (s *OpenAIGatewayService) openAIWSIngressInterTurnIdleTimeout() time.Duration {
 	if s == nil || s.cfg == nil || s.cfg.Gateway.OpenAIWS.IngressInterTurnIdleTimeoutSeconds <= 0 {
 		return 0
@@ -1002,10 +1025,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
-	retryAfterRejection := false
+	var retryRejection gjson.Result
 	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string) (*OpenAIForwardResult, error) {
-		mayReadOldFailure := retryAfterRejection
-		retryAfterRejection = false
+		rejection := retryRejection
+		retryRejection = gjson.Result{}
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
 			return nil, errors.New("upstream websocket lease is nil")
@@ -1114,15 +1137,13 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				upstreamMessage = normalized
 			}
 
-			eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
-			if mayReadOldFailure {
-				if eventType == "response.failed" {
-					// It belongs to the rejected try. A server that sends it after
-					// an error would have sent an error for this try first.
-					mayReadOldFailure = false
+			eventType, eventResponseID, eventResponse := parseOpenAIWSEventEnvelope(upstreamMessage)
+			if rejection.Exists() && (eventType == "error" || strings.HasPrefix(eventType, "response.")) {
+				duplicate := eventType == "response.failed" && matchesOpenAIWSRejectedField(rejection, eventResponse)
+				rejection = gjson.Result{}
+				if duplicate {
 					continue
 				}
-				mayReadOldFailure = eventType != "error" && !strings.HasPrefix(eventType, "response.")
 			}
 			responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
 			if responseID == "" && eventResponseID != "" {
@@ -1162,7 +1183,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 							truncateOpenAIWSLogValue(lease.ConnID(), openAIWSIDValueMaxLen),
 							truncateOpenAIWSLogValue(retryReason, openAIWSLogValueMaxLen),
 						)
-						retryAfterRejection = true
+						retryRejection = gjson.ParseBytes(upstreamMessage)
 						return nil, &openAIWSRejectedFieldRetryError{
 							body:   append([]byte(nil), retryBody...),
 							reason: retryReason,
