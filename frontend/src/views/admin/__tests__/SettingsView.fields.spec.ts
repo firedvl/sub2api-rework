@@ -580,7 +580,7 @@ describe("SettingsView: names of the controls", () => {
       .filter(([, value]) => typeof value === "boolean")
       .map(([key]) => [key, true]);
     plain.unmount();
-    return mountSettings({
+    const wrapper = await mountSettings({
       ...Object.fromEntries(switches),
       registration_email_suffix_whitelist: ["@example.com"],
       default_subscriptions: [{ group_id: 3, validity_days: 30 }],
@@ -598,6 +598,8 @@ describe("SettingsView: names of the controls", () => {
       passkey_configured: true,
       passkey_rp_origins: [],
     });
+    for (const button of wrapper.findAll('[aria-label="Show block details"]')) await button.trigger("click");
+    return wrapper;
   }
 
   it("every switch, field and button has one, and the text beside it works", async () => {
@@ -649,6 +651,24 @@ describe("SettingsView: web search providers", () => {
     await opener.trigger("click");
     expect(opener.attributes("aria-expanded")).toBe("true");
     expect(wrapper.text()).toContain("Quota Limit");
+  });
+});
+
+describe("SettingsView: Claude system blocks", () => {
+  it("start closed, and a new one is open", async () => {
+    const wrapper = await mountSettings();
+    const closed = () => wrapper.findAll('[aria-label="Show block details"]');
+    const texts = () => wrapper.findAll<HTMLTextAreaElement>("textarea").map(({ element }) => element.value);
+    const identity = "You are Claude Code, Anthropic's official CLI for Claude.";
+    expect(closed()).toHaveLength(3);
+    expect(texts()).not.toContain(identity);
+
+    await closed()[1].trigger("click");
+    expect(texts()).toContain(identity);
+
+    await wrapper.findAll("button").find((button) => button.text() === "Add block")!.trigger("click");
+    expect(closed()).toHaveLength(2);
+    expect(wrapper.findAll('[aria-label="Hide block details"]')).toHaveLength(2);
   });
 });
 

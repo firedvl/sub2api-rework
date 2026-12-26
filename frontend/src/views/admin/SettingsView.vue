@@ -1482,9 +1482,6 @@
                   </svg>
                   {{ t("admin.settings.openaiFastPolicy.addRule") }}
                 </button>
-                <p class="mt-2 text-xs text-gray-400 dark:text-gray-500">
-                  {{ t("admin.settings.openaiFastPolicy.saveHint") }}
-                </p>
               </div>
             </div>
           </div>
@@ -5545,7 +5542,7 @@
                     </div>
 
                     <CollapseTransition>
-                    <div v-show="block.expanded">
+                    <div v-if="block.expanded">
                       <div class="grid gap-3 md:grid-cols-2">
                         <div>
                           <label
@@ -9585,7 +9582,7 @@ function createClaudeOAuthSystemPromptBlock(
   return {
     id: nextClaudeOAuthSystemPromptBlockID(),
     enabled: overrides.enabled ?? true,
-    expanded: overrides.expanded ?? true,
+    expanded: overrides.expanded ?? false,
     type: "text",
     preset: overrides.preset ?? detectClaudeOAuthSystemPromptPreset(text),
     text,
