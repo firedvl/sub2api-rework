@@ -170,21 +170,14 @@ func (s *BillingCacheService) Stop() {
 
 		s.cacheWriteMu.Lock()
 		ch := s.cacheWriteChan
+		// A producer may have passed the stopped check and still be waiting for the lock.
+		s.cacheWriteChan = nil
 		if ch != nil {
 			close(ch)
 		}
 		s.cacheWriteMu.Unlock()
 
-		if ch == nil {
-			return
-		}
 		s.cacheWriteWg.Wait()
-
-		s.cacheWriteMu.Lock()
-		if s.cacheWriteChan == ch {
-			s.cacheWriteChan = nil
-		}
-		s.cacheWriteMu.Unlock()
 	})
 }
 

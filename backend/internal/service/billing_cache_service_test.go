@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -129,4 +130,31 @@ func TestBillingCacheServiceEnqueueAfterStopReturnsFalse(t *testing.T) {
 		amount: 1,
 	})
 	require.False(t, enqueued)
+}
+
+func TestBillingCacheServiceStopDetachesQueueBeforeDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queue := make(chan cacheWriteTask, 1)
+		cache := &billingCacheWorkerStub{}
+		svc := &BillingCacheService{cache: cache, cacheWriteChan: queue}
+		require.True(t, svc.enqueueCacheWrite(cacheWriteTask{kind: cacheWriteDeductBalance}))
+
+		// Hold the worker until Stop has closed the queue and is waiting for it.
+		svc.cacheWriteWg.Add(1)
+		done := make(chan struct{})
+		go func() {
+			svc.Stop()
+			close(done)
+		}()
+		synctest.Wait()
+
+		// A producer that passed the stopped check before Stop can take the read lock now.
+		svc.cacheWriteMu.RLock()
+		visible := svc.cacheWriteChan
+		svc.cacheWriteMu.RUnlock()
+		svc.cacheWriteWorker(queue)
+		<-done
+		require.Nil(t, visible)
+		require.Equal(t, int64(1), cache.balanceUpdates)
+	})
 }
