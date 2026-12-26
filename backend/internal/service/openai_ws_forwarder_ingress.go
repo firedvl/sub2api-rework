@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
@@ -540,7 +541,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				blocked,
 			)
 		}
-		normalized = policyApplied
+		normalized = apicompat.KeepFieldOrder(policyApplied, trimmed)
 		ingressSessionOriginalModel = originalModel
 
 		return openAIWSClientPayload{
