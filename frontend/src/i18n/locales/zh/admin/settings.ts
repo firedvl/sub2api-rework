@@ -1047,7 +1047,7 @@ export default {
         description: '启用运维监控模块，用于排障与健康可视化',
         disabled: '运维监控已关闭',
         enabled: '启用运维监控',
-        enabledHint: '启用运维监控模块（仅管理员可见）',
+        enabledHint: '记录错误与速度，供运维监控页面、告警和报表使用。关闭后不再记录，页面也会隐藏。config.yaml 中 ops.enabled 为 false 时始终关闭。',
         realtimeEnabled: '启用实时监控',
         realtimeEnabledHint: '启用实时请求速率和指标推送（WebSocket）',
         queryMode: '默认查询模式',
@@ -1320,7 +1320,7 @@ export default {
       },
       user_error_view: {
         label: '允许用户查看自己的错误请求',
-        description: '开启后，用户可在用量页查看自己失败请求的精简信息（不含内部/上游错误细节）。需运维监控开启才有数据。',
+        description: '用户可在用量页查看自己失败的请求，不含账号相关细节。需要开启「功能开关」中的运维监控。',
       },
       saveSettings: '保存设置',
       saving: '保存中...',

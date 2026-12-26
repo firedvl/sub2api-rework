@@ -460,3 +460,28 @@ describe("SettingsView: mail server", () => {
     expect(panel.text()).toContain("Send Test Email");
   });
 });
+
+describe("SettingsView: Ops monitoring", () => {
+  const toggle = '[data-testid="ops-monitoring-toggle"]';
+
+  it("can be switched off and on again", async () => {
+    const wrapper = await mountSettings({ ops_monitoring_enabled: true });
+    expect(wrapper.get(toggle).attributes("aria-checked")).toBe("true");
+    for (const enabled of [false, true]) {
+      await wrapper.get(toggle).trigger("click");
+      await save(wrapper);
+      expect(lastPayload().ops_monitoring_enabled).toBe(enabled);
+      expect(wrapper.get(toggle).attributes("aria-checked")).toBe(String(enabled));
+    }
+  });
+
+  // With ops.enabled off in config.yaml the server reports "off" and keeps the stored "on".
+  it("is not touched by other changes", async () => {
+    const wrapper = await mountSettings({ ops_monitoring_enabled: false });
+    settingsAPI.updateSettings.mockResolvedValue({ ops_monitoring_enabled: true });
+    await wrapper.get('[data-testid="settings-site-name"]').setValue("My gateway");
+    await save(wrapper);
+    expect(lastPayload().ops_monitoring_enabled).toBeUndefined();
+    expect(wrapper.get(toggle).attributes("aria-checked")).toBe("false");
+  });
+});

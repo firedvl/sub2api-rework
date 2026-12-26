@@ -1053,7 +1053,7 @@ export default {
         description: 'Enable ops monitoring for troubleshooting and health visibility',
         disabled: 'Ops monitoring is disabled',
         enabled: 'Enable Ops Monitoring',
-        enabledHint: 'Enable the ops monitoring module (admin only)',
+        enabledHint: 'Records errors and speed for the Ops page, its alerts and reports. Off: nothing is recorded and the page is hidden. Always off while ops.enabled is false in config.yaml.',
         realtimeEnabled: 'Enable Realtime Monitoring',
         realtimeEnabledHint: 'Enable realtime QPS/metrics push (WebSocket)',
         queryMode: 'Default Query Mode',
@@ -1327,7 +1327,7 @@ export default {
       },
       user_error_view: {
         label: 'Allow users to view their own error requests',
-        description: 'When enabled, users can see a redacted view of their failed requests on the usage page (no internal/upstream details). Requires ops monitoring enabled to have data.',
+        description: 'Users see their failed requests on their usage page, without details about your accounts. Needs Ops Monitoring, see Feature Switches.',
       },
       saveSettings: 'Save Settings',
       saving: 'Saving...',

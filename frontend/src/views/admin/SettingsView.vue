@@ -7282,6 +7282,25 @@
 
         <div class="card">
           <div class="settings-card-head">
+            <h2 class="settings-card-title">{{ t('admin.settings.opsMonitoring.title') }}</h2>
+          </div>
+          <div class="space-y-5 p-6">
+            <div class="flex items-center justify-between">
+              <div>
+                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t('admin.settings.opsMonitoring.enabled') }}
+                </label>
+                <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t('admin.settings.opsMonitoring.enabledHint') }}
+                </p>
+              </div>
+              <Toggle v-model="form.ops_monitoring_enabled" data-testid="ops-monitoring-toggle" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="settings-card-head">
             <h2 class="settings-card-title">{{ t('admin.settings.features.pluginManagement.title') }}</h2>
             <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t('admin.settings.features.pluginManagement.description') }}</HelpTooltip>
           </div>
@@ -11205,7 +11224,7 @@ const settingsSaveableFormKeys = Object.keys(form).filter(
     !key.includes("_effective_") &&
     !key.endsWith("_synced") &&
     !key.startsWith("auth_source_default_") &&
-    !key.startsWith("ops_") &&
+    (!key.startsWith("ops_") || key === "ops_monitoring_enabled") &&
     ![
       "passkey_rp_id",
       "passkey_rp_origins",
@@ -12228,6 +12247,12 @@ async function saveSettings() {
       // Affiliate (邀请返利) feature switch
       affiliate_enabled: form.affiliate_enabled,
       allow_user_view_error_requests: form.allow_user_view_error_requests,
+      // Only sent when changed. With ops.enabled off in config.yaml the server reports "off"
+      // here, whatever is stored.
+      ops_monitoring_enabled:
+        form.ops_monitoring_enabled === settingsBaseline.value?.form.ops_monitoring_enabled
+          ? undefined
+          : form.ops_monitoring_enabled,
     };
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，
@@ -12272,7 +12297,7 @@ async function saveSettings() {
       adminAPI.settings.updateSettings(payload),
     );
     for (const [key, value] of Object.entries(updated)) {
-      if (key === "openai_fast_policy_settings") continue;
+      if (key === "openai_fast_policy_settings" || key === "ops_monitoring_enabled") continue;
       if (value !== null && value !== undefined) {
         (form as Record<string, unknown>)[key] = value;
       }
