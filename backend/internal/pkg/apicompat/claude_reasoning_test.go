@@ -160,9 +160,7 @@ func TestReasoningFitsEveryClaudeModel(t *testing.T) {
 	require.Empty(t, hidden)
 }
 
-// Other providers know neither adaptive thinking nor Claude's levels. Codex sends
-// them "none" when the gateway does not know their levels, not to turn thinking
-// off, and some of them refuse to turn it off.
+// Other providers know neither adaptive thinking nor Claude's levels.
 func TestReasoningEffortForOtherProviders(t *testing.T) {
 	kimi := func(req *ResponsesRequest) (*AnthropicRequest, error) {
 		req.Model = "kimi-k3"
@@ -188,6 +186,11 @@ func TestReasoningEffortForOtherProviders(t *testing.T) {
 				Model: "claude-opus-4-8", Input: json.RawMessage(`"hello"`), Reasoning: &ResponsesReasoning{Effort: tt.effort, Summary: "auto"},
 			})
 			require.NoError(t, err)
+			if name == "other model" && tt.effort == "none" {
+				require.Nil(t, out.OutputConfig)
+				require.Equal(t, &AnthropicThinking{Type: "disabled"}, out.Thinking)
+				continue
+			}
 			require.Equal(t, &AnthropicOutputConfig{Effort: tt.sent}, out.OutputConfig, "%s, %s", name, tt.effort)
 			require.Equal(t, map[string]int{"other model": 8192, "Claude on Google": 0}[name], out.MaxTokens)
 			if tt.budget == 0 {

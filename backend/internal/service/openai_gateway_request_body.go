@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -2581,6 +2582,9 @@ func normalizeOpenAIReasoningEffortForModel(raw, model string) string {
 // has a distinct max level. Other models keep the legacy max -> xhigh behavior.
 func supportsOpenAIReasoningEffortMax(model string) bool {
 	if isOpenAIGPT6Model(model) || isOpenAIGPT56Model(model) {
+		return true
+	}
+	if efforts, ok := effortsOfAlwaysThinkingModel(model); ok && slices.Contains(efforts, "max") {
 		return true
 	}
 

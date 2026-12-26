@@ -83,6 +83,10 @@ func (s *GatewayService) ForwardAsResponses(
 		return nil, fmt.Errorf("convert responses to anthropic: %w", err)
 	}
 	anthropicReq.Model = rulesModel
+	if _, isClaude := claude.ThinkingFor(rulesModel); !isClaude && anthropicReq.Thinking != nil && anthropicReq.Thinking.Type == "disabled" {
+		// Codex has to name "none" for a model whose efforts it does not know.
+		anthropicReq.Thinking = &apicompat.AnthropicThinking{Type: "enabled", BudgetTokens: 10240}
+	}
 
 	// 3. Force upstream streaming (Anthropic works best with streaming)
 	anthropicReq.Stream = true

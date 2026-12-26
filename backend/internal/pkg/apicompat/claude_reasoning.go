@@ -66,7 +66,9 @@ func applyReasoning(out *AnthropicRequest, reasoning *ResponsesReasoning, client
 	thinking, isClaude := claude.ThinkingFor(out.Model)
 	effort := reasoning.Effort
 	if !isClaude {
-		if effort != "" {
+		if effort == "none" && out.Model != "" { // it is empty in ResponsesToIntermediateAnthropicRequest
+			out.Thinking = &AnthropicThinking{Type: "disabled"}
+		} else if effort != "" {
 			effort = mapResponsesEffortToAnthropic(effort)
 			out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
 			if effort != "low" {
