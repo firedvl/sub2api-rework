@@ -17,12 +17,14 @@ var promptTooLongPattern = regexp.MustCompile(strings.Join([]string{
 	`prompt is too long|prompt_too_long`,                          // Claude
 	`input is too long for requested model`,                       // Bedrock
 	`maximum prompt length is \d`,                                 // xAI
+	`input length \(\d+ tokens\) exceeds`,                         // xAI
 	`exceeded model token limit`,                                  // Kimi
 	`prompt (?:too long|exceeds max length)`,                      // Zhipu
 	`token count.*exceeds the (?:limit|maximum number of tokens)`, // Gemini, Copilot
 	`range of input length should be`,                             // Qwen
 	`exceeds the maximum allowed input length`,                    // Poolside
 	`(?:longer|greater) than the (?:model's )?context length`,     // Together, LM Studio
+	`when context the overflows`,                                  // LM Studio
 	`exceeds the available context size`,                          // llama.cpp
 	`reduce the length of the messages or completion`,             // Groq, Cerebras
 }, "|"))

@@ -324,7 +324,11 @@ func extractUpstreamErrorMessage(body []byte) string {
 	}
 
 	// 兜底：尝试顶层 message
-	return gjson.GetBytes(body, "message").String()
+	if m := gjson.GetBytes(body, "message").String(); m != "" {
+		return m
+	}
+	// xAI, LM Studio and others put the text directly into "error".
+	return gjson.GetBytes(body, "error").Str
 }
 
 func extractUpstreamErrorCode(body []byte) string {
