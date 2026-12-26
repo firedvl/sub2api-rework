@@ -82,7 +82,7 @@
   --accent-400: 34 211 238;
   --accent-500: 6 182 212;
   --accent-600: 8 145 178;
-  --accent-700: 14 116 144;
+  --accent-700: 14 113 140;
   --accent-800: 21 94 117;
   --accent-900: 22 78 99;
   --accent-950: 8 51 68;
@@ -144,8 +144,8 @@
   --operator-accent-soft: rgb(var(--accent-50));
   --operator-focus: rgb(var(--operator-accent-rgb));
 
-  --operator-success-rgb: 21 128 61;
-  --operator-warning-rgb: 180 83 9;
+  --operator-success-rgb: 21 126 60;
+  --operator-warning-rgb: 176 81 9;
   --operator-destructive-rgb: 200 30 30;
   --operator-success: rgb(var(--operator-success-rgb));
   --operator-warning: rgb(var(--operator-warning-rgb));
@@ -176,6 +176,7 @@
   --operator-heat-4: #256abf;
   --operator-heat-5: #104281;
   --operator-glow: 0.22;
+  --operator-scale-lightness: 27%;
 
   --operator-popup-surface: var(--operator-card);
   --operator-popup-search: var(--operator-card);
@@ -267,6 +268,7 @@
   --operator-heat-4: #3987e5;
   --operator-heat-5: #86b6ef;
   --operator-glow: 0.5;
+  --operator-scale-lightness: 60%;
 
   --operator-popup-surface: #181c25;
   --operator-popup-search: #181c25;

@@ -144,7 +144,7 @@
                   <span class="ui-cell-sub usage-token-split">
                     <span :title="t('admin.usage.inputTokens')"><Icon name="arrowDown" size="xs" />{{ formatCompact(row.input_tokens) }}</span>
                     <span :title="t('admin.usage.outputTokens')"><Icon name="arrowUp" size="xs" />{{ formatCompact(row.output_tokens) }}</span>
-                    <span v-if="row.cache_read_tokens > 0" :title="t('admin.usage.cacheReadTokens')" class="text-sky-600 dark:text-sky-400"><Icon name="database" size="xs" />{{ formatCompact(row.cache_read_tokens) }}</span>
+                    <span v-if="row.cache_read_tokens > 0" :title="t('admin.usage.cacheReadTokens')" class="text-sky-700 dark:text-sky-400"><Icon name="database" size="xs" />{{ formatCompact(row.cache_read_tokens) }}</span>
                   </span>
                 </template>
               </template>

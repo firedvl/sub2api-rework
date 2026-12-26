@@ -263,7 +263,7 @@ const tokenRows = computed<Row[]>(() => {
   } else {
     rows.push({ label: t('admin.usage.cacheCreationTokens'), value: (r.cache_creation_tokens || 0).toLocaleString() })
   }
-  rows.push({ label: t('admin.usage.cacheReadTokens'), value: (r.cache_read_tokens || 0).toLocaleString(), tone: r.cache_read_tokens > 0 ? 'text-sky-600 dark:text-sky-400' : '' })
+  rows.push({ label: t('admin.usage.cacheReadTokens'), value: (r.cache_read_tokens || 0).toLocaleString(), tone: r.cache_read_tokens > 0 ? 'text-sky-700 dark:text-sky-400' : '' })
   if (r.cache_ttl_overridden) {
     rows.push({
       label: t('usage.cacheTtlOverriddenLabel'),

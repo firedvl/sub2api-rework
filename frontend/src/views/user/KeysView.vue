@@ -161,7 +161,7 @@
                   <span class="ui-cell-main">{{ row.group?.name || t('keys.noGroup') }}</span>
                   <span v-if="row.group" class="ui-cell-sub">
                     <template v-if="hasCustomRate(row.group)">
-                      <s class="opacity-60">{{ row.group.rate_multiplier }}x</s> {{ userGroupRates[row.group.id] }}x
+                      <s>{{ row.group.rate_multiplier }}x</s> {{ userGroupRates[row.group.id] }}x
                     </template>
                     <template v-else>{{ groupRateLabel(row.group) }}</template>
                     <template v-if="groupPeak(row.group)"> · {{ groupPeak(row.group) }}</template>

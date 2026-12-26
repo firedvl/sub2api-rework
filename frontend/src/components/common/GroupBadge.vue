@@ -13,7 +13,7 @@
     <span v-if="showLabel" :class="labelClass">
       <template v-if="hasCustomRate">
         <!-- 原倍率删除线 + 专属倍率高亮 -->
-        <span class="line-through opacity-50 mr-0.5">{{ rateMultiplier }}x</span>
+        <span class="mr-0.5 font-normal line-through">{{ rateMultiplier }}x</span>
         <span class="font-bold">{{ userRateMultiplier }}x</span>
       </template>
       <template v-else>
@@ -131,7 +131,7 @@ const labelClass = computed(() => {
 
   if (!isSubscription.value) {
     // Standard: subtle background (不再为专属倍率使用不同的背景色)
-    return `${base} bg-black/10 dark:bg-white/10`
+    return `${base} bg-black/5 text-gray-900 dark:bg-white/10 dark:text-white`
   }
 
   // 订阅类型：根据剩余天数显示不同颜色

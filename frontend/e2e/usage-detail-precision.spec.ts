@@ -40,7 +40,7 @@ for (const width of [390, 1280]) {
       return { number: number && getComputedStyle(number).color, label: label && getComputedStyle(label).color }
     })
     // The drawer is a light surface (the old tooltip was dark): billed amounts keep the green tone, labels stay muted.
-    expect(colors.number).toBe('rgb(21, 128, 61)')
+    expect(colors.number).toBe('rgb(21, 126, 60)')
     expect(colors.label).toBe('rgb(100, 108, 124)')
     await page.screenshot({ path: testInfo.outputPath(`usage-detail-${width}.png`), fullPage: true, animations: 'disabled' })
     await page.keyboard.press('Escape')

@@ -2610,9 +2610,9 @@ onUnmounted(() => {
   font-weight: 700;
 }
 
-.proxies-grade.is-ok { background: rgb(var(--operator-success-rgb) / 0.14); color: var(--operator-success); }
-.proxies-grade.is-warn { background: rgb(var(--operator-warning-rgb) / 0.14); color: var(--operator-warning); }
-.proxies-grade.is-bad { background: rgb(var(--operator-destructive-rgb) / 0.14); color: var(--operator-destructive); }
+.proxies-grade.is-ok { background: var(--operator-success-soft); color: var(--operator-success); }
+.proxies-grade.is-warn { background: var(--operator-warning-soft); color: var(--operator-warning); }
+.proxies-grade.is-bad { background: var(--operator-destructive-soft); color: var(--operator-destructive); }
 
 .proxies-count {
   display: inline-flex;
