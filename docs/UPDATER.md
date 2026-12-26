@@ -9,7 +9,8 @@ settings before each install.
 2. Open **Settings > General > Software Updates** and choose **Check updates**.
 3. Choose **Prepare**. This downloads and verifies the release. The running
    version does not change.
-4. Choose **Install** and type the confirmation. The gateway restarts.
+4. Choose **Install** and type the confirmation. Allow downtime for the
+   database dump, backup checks, migration and restart.
 5. Check the running version, then send one request.
 
 **To go back**, choose **Roll back** on the same card. It works only while the
@@ -102,12 +103,26 @@ gateway as its control plane. Use an independent terminal or session, or a
 reviewed detached host operation. After acceptance, normal updater operations
 run host-side and do not depend on keeping the initiating HTTP stream alive.
 
-1. Build the updater from a reviewed checkout and install it root-owned:
+Start at the root of a reviewed checkout. The commands and sample policy assume
+an existing deployment in `/opt/sub2api` with `docker-compose.yml` and named
+volumes. If you followed [Install Rework](../deploy/README.md#install-rework),
+use your actual deployment directory and `docker-compose.local.yml` in both
+the policy and every host command. Keep the original Compose project name,
+mounts and file order. The updater does not pass `-p`. If you used it, set
+`COMPOSE_PROJECT_NAME` in the deployment `.env` to match. Check that
+`docker compose ps -q` with the adjusted options lists the running containers.
+Stop if their IDs differ. Changing the project or mount layout can attach empty
+storage.
+
+1. Build the updater and install it root-owned.
 
    ```bash
-   cd backend
-   CGO_ENABLED=0 go build -trimpath -o sub2api-rework-updater ./cmd/updater
-   sudo install -o root -g root -m 0755 sub2api-rework-updater /usr/local/sbin/sub2api-rework-updater
+   (
+     set -e
+     cd backend
+     CGO_ENABLED=0 go build -trimpath -o sub2api-rework-updater ./cmd/updater
+     sudo install -o root -g root -m 0755 sub2api-rework-updater /usr/local/sbin/sub2api-rework-updater
+   )
    ```
 
 2. Create the socket-access group. Add only the application container's numeric
@@ -118,7 +133,7 @@ run host-side and do not depend on keeping the initiating HTTP stream alive.
    getent group sub2api-updater
    ```
 
-3. Place the base Compose file and updater override in the managed deployment.
+3. Keep the existing base Compose file and add the updater override.
    Copy and edit the schema-v2 policy. Keep it root-owned and mode `0600`.
    `compose_files` must list the base file first, then every override in the exact
    order used to start the deployment. The updater rejects an empty set,
@@ -320,12 +335,12 @@ requires a matching prepared identity, healthy application, reachable PostgreSQL
 and Redis, valid Compose structure, sufficient disk, writable backup storage,
 compatible migration state, and the approved image digest. It then:
 
-1. stores every Compose file under a deterministic name, its original absolute
+1. disables restart and stops all application-service containers, including
+   migration one-offs, then verifies their stopped state;
+2. stores every Compose file under a deterministic name, its original absolute
    path, order, and SHA-256 checksum, plus the environment file, source
    image/digest, migration state, and a PostgreSQL custom-format dump under a
-   timestamped update ID;
-2. disables restart and stops all application-service containers, including
-   migration one-offs, then verifies their stopped state;
+   timestamped update ID. It checks the backup and reads the archive listing;
 3. pins `SUB2API_IMAGE` to the approved digest;
 4. runs `/app/sub2api --migrate` in a one-shot application container;
 5. durably records `EXPOSURE_POSSIBLE` before starting the candidate application;
