@@ -111,6 +111,75 @@ func TestGrokFreeQuotaRefreshPerCache(t *testing.T) {
 	})
 }
 
+type stalledGrokQuotaRepo struct {
+	UsageLogRepository
+	calls   int
+	release chan struct{}
+	err     error
+}
+
+func (r *stalledGrokQuotaRepo) GetAccountWindowStatsBatch(ctx context.Context, ids []int64, _ time.Time) (map[int64]*usagestats.AccountStats, error) {
+	r.calls++
+	if r.calls == 1 {
+		select {
+		case <-ctx.Done():
+			r.err = ctx.Err()
+		case <-r.release:
+			r.err = errors.New("forced cleanup")
+		}
+		return nil, r.err
+	}
+	return map[int64]*usagestats.AccountStats{ids[0]: {Tokens: 500_000}}, nil
+}
+
+func TestGrokFreeQuotaRefreshTimeoutAndRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo := &stalledGrokQuotaRepo{release: make(chan struct{})}
+		defer close(repo.release)
+		scheduler := &defaultOpenAIAccountScheduler{service: &OpenAIGatewayService{cfg: grokFreeQuotaTestConfig(), usageLogRepo: repo}}
+		accounts := []Account{{ID: 1, Platform: PlatformGrok, Type: AccountTypeOAuth, Credentials: map[string]any{"plan_type": "free"}}}
+		ctx, cancel := context.WithCancel(t.Context())
+		require.Len(t, scheduler.filterGrokFreeQuotaAccounts(ctx, accounts), 1)
+		cancel()
+		synctest.Wait()
+		require.Equal(t, 1, repo.calls)
+		require.NoError(t, repo.err)
+		time.Sleep(grokQuotaUpstreamTimeout + 5*time.Second)
+		synctest.Wait()
+		require.ErrorIs(t, repo.err, context.DeadlineExceeded)
+		_, pending := scheduler.grokFreeQuotaGateCache.inFlight.Load(int64(1))
+		require.False(t, pending)
+		require.Len(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts), 1)
+		synctest.Wait()
+		require.Equal(t, 1, repo.calls, "negative cache should suppress immediate retries")
+		time.Sleep(time.Minute)
+		require.Len(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts), 1)
+		synctest.Wait()
+		require.Equal(t, 2, repo.calls)
+		require.Empty(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts))
+	})
+}
+
+func TestGrokFreeQuotaSweepKeepsConcurrentReplacement(t *testing.T) {
+	var cache grokFreeQuotaCache
+	now := time.Now()
+	key := int64(1)
+	stale := grokFreeQuotaGateCacheEntry{checkedAt: now.Add(-time.Hour)}
+	fresh := grokFreeQuotaGateCacheEntry{checkedAt: now, known: true, tokens: 500_000}
+	cache.Store(key, stale)
+	cache.Range(func(k, observed any) bool {
+		cache.Store(k, fresh)
+		cache.expireObserved(k, observed, now, time.Minute)
+		return true
+	})
+	got, ok := cache.Load(key)
+	require.True(t, ok)
+	require.Equal(t, fresh, got)
+	cache.Store(int64(2), []string{"invalid"})
+	cache.Store(int64(3), struct{ Data any }{Data: []byte{1}})
+	sweepGrokFreeQuotaGateCache(&cache, now, time.Minute)
+}
+
 func TestFilterGrokFreeQuotaAccountsOnlyBlocksExplicitFreeOAuth(t *testing.T) {
 	repo := &grokFreeQuotaUsageRepoStub{stats: map[int64]*usagestats.AccountStats{
 		1: {Tokens: 475_000}, // 95% of 500k

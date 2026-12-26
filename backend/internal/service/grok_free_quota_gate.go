@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,7 +243,11 @@ func scheduleGrokFreeQuotaStatsRefresh(
 			}
 		}()
 		now := time.Now().UTC()
-		statsByID, err := queryGrokFreeQuotaWindowStats(context.Background(), usageLogRepo, toFetch, now.Add(-window))
+		// Shared work outlives the requesting client, but a stalled query must
+		// release its account markers so a later refresh can retry.
+		ctx, cancel := context.WithTimeout(context.Background(), grokQuotaUpstreamTimeout+5*time.Second)
+		statsByID, err := queryGrokFreeQuotaWindowStats(ctx, usageLogRepo, toFetch, now.Add(-window))
+		cancel()
 		if err != nil {
 			grokFreeQuotaGateQueryFailureTotal.Add(1)
 			// Store a negative entry so subsequent hot-path calls do not thrash.
@@ -296,12 +301,22 @@ func sweepGrokFreeQuotaGateCache(cache *grokFreeQuotaCache, now time.Time, cache
 		maxAge = grokFreeQuotaGateCacheMinSweepAge
 	}
 	cache.Range(func(key, value any) bool {
-		entry, ok := value.(grokFreeQuotaGateCacheEntry)
-		if !ok || now.Sub(entry.checkedAt) > maxAge {
-			cache.Delete(key)
-		}
+		cache.expireObserved(key, value, now, maxAge)
 		return true
 	})
+}
+
+func (cache *grokFreeQuotaCache) expireObserved(key, value any, now time.Time, maxAge time.Duration) {
+	entry, ok := value.(grokFreeQuotaGateCacheEntry)
+	if ok && now.Sub(entry.checkedAt) <= maxAge {
+		return
+	}
+	// A refresh may have replaced this entry since Range read it. Invalid
+	// non-comparable values can only be safely replaced on the next miss.
+	if !ok && value != nil && !reflect.ValueOf(value).Comparable() {
+		return
+	}
+	cache.CompareAndDelete(key, value)
 }
 
 func queryGrokFreeQuotaWindowStats(ctx context.Context, usageLogRepo UsageLogRepository, accountIDs []int64, start time.Time) (map[int64]*usagestats.AccountStats, error) {
@@ -313,6 +328,9 @@ func queryGrokFreeQuotaWindowStats(ctx context.Context, usageLogRepo UsageLogRep
 	}
 	statsByID := make(map[int64]*usagestats.AccountStats, len(accountIDs))
 	for _, accountID := range accountIDs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		stats, err := usageLogRepo.GetAccountWindowStats(ctx, accountID, start)
 		if err != nil {
 			return nil, err
