@@ -205,6 +205,85 @@ describe('admin UsersView', () => {
     vi.useRealTimers()
   })
 
+  it('does not start requests or add listeners when definitions arrive after unmount', async () => {
+    let finish!: () => void
+    listEnabledDefinitions.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve([]) }))
+    localStorage.setItem('user-hidden-columns', '[]')
+    const wrapper = mountBulkDeleteView()
+    expect(listEnabledDefinitions).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    const documentEvents = vi.spyOn(document, 'addEventListener')
+    const windowEvents = vi.spyOn(window, 'addEventListener')
+    try {
+      finish()
+      await flushPromises()
+      expect({
+        list: listUsers.mock.calls.length,
+        groups: getAllGroups.mock.calls.length,
+        clicks: documentEvents.mock.calls.filter(([name]) => name === 'click').length,
+        scrolls: windowEvents.mock.calls.filter(([name]) => name === 'scroll').length
+      }).toEqual({ list: 0, groups: 0, clicks: 0, scrolls: 0 })
+    } finally {
+      documentEvents.mockRestore()
+      windowEvents.mockRestore()
+    }
+  })
+
+  it('skips the list refresh when a confirmed deletion finishes after navigation', async () => {
+    let finish!: () => void
+    deleteUser.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    await wrapper.get('[data-test="select-42"]').trigger('click')
+    await wrapper.get('[data-test="bulk-delete-users"]').trigger('click')
+    await wrapper.get('[data-test="confirm-delete"]').trigger('click')
+    expect(deleteUser).toHaveBeenCalledWith(42)
+    wrapper.unmount()
+    finish()
+    await flushPromises()
+    expect(showSuccess).toHaveBeenCalledOnce()
+    expect(listUsers).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { action: 'unmount', expected: 6 },
+    { action: 'change page', expected: 6 },
+    { action: 'hide column', expected: 6 },
+    { action: 'stay', expected: 60 }
+  ])('fetches $expected quotas after a column toggle and $action', async ({ action, expected }) => {
+    vi.useFakeTimers()
+    const items = Array.from({ length: 60 }, (_, i) => createAdminUser({ id: i + 1 }))
+    listUsers.mockResolvedValueOnce({ items, total: 61, page: 1, page_size: 60, pages: 2 })
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    getPlatformQuotas.mockImplementation(async () => {
+      await pending
+      return { platform_quotas: [] }
+    })
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(getPlatformQuotas).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-test="users-columns"]').trigger('click')
+    const quota = wrapper.findAll('.users-column-option')
+      .find(label => label.text() === 'admin.users.columns.balancePlatformQuota')
+    await quota!.get('input').setValue(true)
+    expect(getPlatformQuotas).toHaveBeenCalledTimes(6)
+    if (action === 'unmount') wrapper.unmount()
+    if (action === 'hide column') await quota!.get('input').setValue(false)
+    if (action === 'change page') {
+      listUsers.mockResolvedValueOnce({ items: [], total: 0, page: 2, page_size: 60, pages: 1 })
+      await wrapper.get('[data-test="next-page"]').trigger('click')
+      await flushPromises()
+      expect(listUsers).toHaveBeenCalledTimes(2)
+    }
+    finish()
+    await flushPromises()
+    expect(getPlatformQuotas).toHaveBeenCalledTimes(expected)
+    if (action !== 'unmount') wrapper.unmount()
+  })
+
   it('cancels bulk deletion without deleting or clearing selected users', async () => {
     const wrapper = mountBulkDeleteView()
     await flushPromises()

@@ -1357,15 +1357,17 @@ const closePlatformQuotaModal = () => {
   showPlatformQuotaModal.value = false
   platformQuotaUser.value = null
 }
+let disposed = false
 let abortController: AbortController | null = null
 let secondaryDataSeq = 0
 
 const loadUsersSecondaryData = async (
   userIds: number[],
-  signal?: AbortSignal,
-  expectedSeq?: number
+  signal: AbortSignal,
+  expectedSeq: number
 ) => {
-  if (userIds.length === 0) return
+  const isStale = () => signal.aborted || expectedSeq !== secondaryDataSeq
+  if (userIds.length === 0 || isStale()) return
 
   const tasks: Promise<void>[] = []
 
@@ -1374,11 +1376,10 @@ const loadUsersSecondaryData = async (
       (async () => {
         try {
           const usageResponse = await adminAPI.dashboard.getBatchUsersUsage(userIds)
-          if (signal?.aborted) return
-          if (typeof expectedSeq === 'number' && expectedSeq !== secondaryDataSeq) return
+          if (isStale()) return
           usageStats.value = usageResponse.stats
         } catch (e) {
-          if (signal?.aborted) return
+          if (isStale()) return
           console.error('Failed to load usage stats:', e)
         }
       })()
@@ -1390,11 +1391,10 @@ const loadUsersSecondaryData = async (
       (async () => {
         try {
           const attrResponse = await adminAPI.userAttributes.getBatchUserAttributes(userIds)
-          if (signal?.aborted) return
-          if (typeof expectedSeq === 'number' && expectedSeq !== secondaryDataSeq) return
+          if (isStale()) return
           userAttributeValues.value = attrResponse.attributes
         } catch (e) {
-          if (signal?.aborted) return
+          if (isStale()) return
           console.error('Failed to load user attribute values:', e)
         }
       })()
@@ -1408,14 +1408,12 @@ const loadUsersSecondaryData = async (
           // 无批量端点：对当前页用户逐个拉取，分块并发（每批 6），批间检查中止条件，避免大 pageSize 时请求洪峰
           const CHUNK = 6
           for (let i = 0; i < userIds.length; i += CHUNK) {
-            if (signal?.aborted) return
-            if (typeof expectedSeq === 'number' && expectedSeq !== secondaryDataSeq) return
+            if (!hasVisiblePlatformQuotaColumn.value) return
             const chunk = userIds.slice(i, i + CHUNK)
             const results = await Promise.allSettled(
               chunk.map((id) => adminAPI.users.getPlatformQuotas(id))
             )
-            if (signal?.aborted) return
-            if (typeof expectedSeq === 'number' && expectedSeq !== secondaryDataSeq) return
+            if (isStale()) return
             const merged = { ...platformQuotaStats.value }
             results.forEach((r, idx) => {
               if (r.status === 'fulfilled') {
@@ -1425,7 +1423,7 @@ const loadUsersSecondaryData = async (
             platformQuotaStats.value = merged
           }
         } catch (e) {
-          if (signal?.aborted) return
+          if (isStale()) return
           console.error('Failed to load platform quotas:', e)
         }
       })()
@@ -1438,10 +1436,11 @@ const loadUsersSecondaryData = async (
 }
 
 const refreshCurrentPageSecondaryData = () => {
+  if (!abortController) return
   const userIds = users.value.map((u) => u.id)
   if (userIds.length === 0) return
   const seq = ++secondaryDataSeq
-  void loadUsersSecondaryData(userIds, undefined, seq)
+  void loadUsersSecondaryData(userIds, abortController.signal, seq)
 }
 
 // Action Menu State
@@ -1573,6 +1572,7 @@ const handleAttributesModalClose = async () => {
 }
 
 const loadUsers = async () => {
+  if (disposed) return
   abortController?.abort()
   const currentAbortController = new AbortController()
   abortController = currentAbortController
@@ -1619,11 +1619,11 @@ const loadUsers = async () => {
       const userIds = response.items.map((u) => u.id)
       const seq = ++secondaryDataSeq
       window.setTimeout(() => {
-        if (signal.aborted || seq !== secondaryDataSeq) return
         void loadUsersSecondaryData(userIds, signal, seq)
       }, 50)
     }
   } catch (error: any) {
+    if (signal.aborted) return
     const errorInfo = error as { name?: string; code?: string }
     if (errorInfo?.name === 'AbortError' || errorInfo?.name === 'CanceledError' || errorInfo?.code === 'ERR_CANCELED') {
       return
@@ -1965,6 +1965,7 @@ const handleScroll = () => {
 
 onMounted(async () => {
   await loadAttributeDefinitions()
+  if (disposed) return
   loadSavedFilters()
   loadSavedColumns()
   loadUsers()
@@ -1979,6 +1980,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
+  drawerSeq++
   document.removeEventListener('click', handleClickOutside)
   window.removeEventListener('scroll', handleScroll, true)
   clearTimeout(searchTimeout)
