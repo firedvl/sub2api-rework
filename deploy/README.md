@@ -222,39 +222,65 @@ docker compose down -v
 If the [host updater](../docs/UPDATER.md) is installed, use it. It makes a
 verified backup before each install. Do not replace its containers by hand.
 
-For a manual update:
+For a manual update of the local-directory stack, run these steps from
+`deploy/`. On macOS, substitute `shasum -a 256` for `sha256sum` throughout.
 
-1. Back up the database and the settings, then copy `backups/` to another machine:
+1. Save the database and settings in a new private directory outside the checkout.
    ```bash
    (
+     set -e
      umask 077
-     mkdir -p backups
+     backup=$(mktemp -d "$HOME/sub2api-backup.XXXXXXXX")
+     cp .env "$backup/env.backup"
+     docker compose -f docker-compose.local.yml exec -T sub2api \
+       cat /app/data/config.yaml > "$backup/config.yaml"
      docker compose -f docker-compose.local.yml exec -T postgres \
-       sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backups/sub2api.sql
-     cp .env backups/env.backup
+       sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$backup/database.dump"
+     docker compose -f docker-compose.local.yml exec -T postgres \
+       pg_restore --exit-on-error --file=/dev/null < "$backup/database.dump"
+     cd "$backup"
+     sha256sum env.backup config.yaml database.dump > SHA256SUMS
+     printf 'Backup complete at %s\n' "$backup"
    )
    ```
-2. Set `SUB2API_IMAGE` in `.env` to the new Rework version.
-3. Replace the application only:
+2. Stop if the command fails or prints no completion message. Copy the completed
+   directory securely off the host. It contains secrets. Test the restore below
+   before updating. The archive read above cannot prove the restored data is usable.
+3. Set `SUB2API_IMAGE` in `.env` to the new Rework version. Replace the application only.
    ```bash
-   docker compose -f docker-compose.local.yml pull sub2api
-   docker compose -f docker-compose.local.yml up -d sub2api
+   docker compose -f docker-compose.local.yml pull sub2api &&
+     docker compose -f docker-compose.local.yml up -d --no-deps sub2api
    ```
-4. Check `http://localhost:8080/health` and send one request.
+4. Check `http://127.0.0.1:8080/health` and send one request.
 
-An older image cannot undo a migration. If the new version changed the database
-schema, restore the backup before you start the old image. This replaces
-everything written since the backup:
+**Test the restore.** Set `BACKUP` to the absolute path printed in step 1.
+Use a trusted copy and allow space for another database. This example creates
+`sub2api_restore` in the same cluster. It stops if that name is already in use.
 
 ```bash
-docker compose -f docker-compose.local.yml stop sub2api
-docker compose -f docker-compose.local.yml exec -T postgres \
-  sh -c 'dropdb --force -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-docker compose -f docker-compose.local.yml exec -T postgres \
-  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 --quiet' < backups/sub2api.sql
-# Set SUB2API_IMAGE in .env back to the old version, then:
-docker compose -f docker-compose.local.yml up -d sub2api
+(
+  set -e
+  (cd "${BACKUP:?Set BACKUP to the saved directory}" && sha256sum -c SHA256SUMS)
+  docker compose -f docker-compose.local.yml exec -T postgres sh -ec '
+    createdb -U "$POSTGRES_USER" -T template0 sub2api_restore
+    pg_restore -U "$POSTGRES_USER" --exit-on-error --single-transaction -d sub2api_restore
+    psql -X -U "$POSTGRES_USER" -d sub2api_restore -v ON_ERROR_STOP=1 \
+      -c "SELECT count(*) FROM schema_migrations"
+  ' < "$BACKUP/database.dump"
+)
 ```
+
+Check the migration count and representative records against the source.
+Remove the test database only after confirming it is disposable.
+
+**Roll back.** An older image cannot undo a migration. Stop the application,
+preserve the current database and settings, and check what changed since the
+backup. If the schema changed, restore the pre-update archive to a separate
+database as above and verify it before switching. Keep the original database
+intact. Reconcile later writes and Redis state before reopening traffic.
+Use the previous image, matching settings and encryption key, and the verified
+database name. Check the database target for both the app and future backups.
+Start the old application only after these checks pass.
 
 For scheduled backups, open **Settings > Backup**. It needs S3-compatible storage
 and a fixed `TOTP_ENCRYPTION_KEY`.
