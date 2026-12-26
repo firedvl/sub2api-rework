@@ -49,7 +49,7 @@ const (
 	maxInlineAvatarBytes = 100 * 1024
 	targetAvatarBytes    = 20 * 1024
 
-	// User-level rate limiting for notify email verification codes
+	// User-level rate limiting for verification codes sent to an address the user chooses
 	notifyCodeUserRateLimit  = 5
 	notifyCodeUserRateWindow = 10 * time.Minute
 
@@ -1217,44 +1217,57 @@ func (s *UserService) Delete(ctx context.Context, userID int64) error {
 
 // SendNotifyEmailCode sends a verification code to the extra notification email.
 func (s *UserService) SendNotifyEmailCode(ctx context.Context, userID int64, email string, emailService *EmailService, cache EmailCache, locale ...string) error {
-	if err := checkNotifyCodeRateLimit(ctx, cache, userID, email); err != nil {
+	return sendCodeWithinUserLimit(ctx, cache, userID, func() error {
+		if err := checkNotifyCodeCooldown(ctx, cache, email); err != nil {
+			return err
+		}
+
+		code, err := emailService.GenerateVerifyCode()
+		if err != nil {
+			return fmt.Errorf("generate code: %w", err)
+		}
+
+		// Send email first — if SMTP fails, don't write cache or increment counters,
+		// so the user is not locked out by cooldown/rate-limit for a code they never received.
+		if err := s.sendNotifyVerifyEmail(ctx, emailService, userID, email, code, firstEmailLocale(locale)); err != nil {
+			return err
+		}
+
+		return saveNotifyVerifyCode(context.WithoutCancel(ctx), cache, email, code)
+	})
+}
+
+// userCodesInFlight holds the users whose verification code is being sent right now.
+var userCodesInFlight sync.Map
+
+// sendCodeWithinUserLimit keeps one user from making the mail server write to many strangers. A code counts
+// only once its mail has left, so a user may send one at a time: parallel requests would all see the old
+// count. A client that hangs up in the meantime has still sent a mail.
+func sendCodeWithinUserLimit(ctx context.Context, cache EmailCache, userID int64, send func() error) error {
+	if _, sending := userCodesInFlight.LoadOrStore(userID, struct{}{}); sending {
+		return ErrVerifyCodeTooFrequent
+	}
+	defer userCodesInFlight.Delete(userID)
+
+	count, err := cache.GetNotifyCodeUserRate(ctx, userID)
+	if err == nil && count >= notifyCodeUserRateLimit {
+		return ErrNotifyCodeUserRateLimit
+	}
+	if err := send(); err != nil {
 		return err
 	}
-
-	code, err := emailService.GenerateVerifyCode()
-	if err != nil {
-		return fmt.Errorf("generate code: %w", err)
-	}
-
-	// Send email first — if SMTP fails, don't write cache or increment counters,
-	// so the user is not locked out by cooldown/rate-limit for a code they never received.
-	if err := s.sendNotifyVerifyEmail(ctx, emailService, userID, email, code, firstEmailLocale(locale)); err != nil {
-		return err
-	}
-
-	if err := saveNotifyVerifyCode(ctx, cache, email, code); err != nil {
-		return err
-	}
-
-	// Increment user-level counter after successful save
-	if _, err := cache.IncrNotifyCodeUserRate(ctx, userID, notifyCodeUserRateWindow); err != nil {
+	if _, err := cache.IncrNotifyCodeUserRate(context.WithoutCancel(ctx), userID, notifyCodeUserRateWindow); err != nil {
 		slog.Error("failed to increment notify code user rate", "user_id", userID, "error", err)
 	}
-
 	return nil
 }
 
-// checkNotifyCodeRateLimit checks both email cooldown and user-level rate limit.
-func checkNotifyCodeRateLimit(ctx context.Context, cache EmailCache, userID int64, email string) error {
+func checkNotifyCodeCooldown(ctx context.Context, cache EmailCache, email string) error {
 	existing, err := cache.GetNotifyVerifyCode(ctx, email)
 	if err == nil && existing != nil {
 		if time.Since(existing.CreatedAt) < verifyCodeCooldown {
 			return ErrVerifyCodeTooFrequent
 		}
-	}
-	count, err := cache.GetNotifyCodeUserRate(ctx, userID)
-	if err == nil && count >= notifyCodeUserRateLimit {
-		return ErrNotifyCodeUserRateLimit
 	}
 	return nil
 }
