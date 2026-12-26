@@ -70,6 +70,7 @@ const sfKeyWebSearchConfig = "web_search_emulation_config"
 
 type cachedWebSearchEmulationConfig struct {
 	config    *WebSearchEmulationConfig
+	err       error
 	expiresAt int64 // unix nano
 }
 
@@ -85,8 +86,8 @@ const (
 // GetWebSearchEmulationConfig returns the configuration with in-process cache + singleflight.
 func (s *SettingService) GetWebSearchEmulationConfig(ctx context.Context) (*WebSearchEmulationConfig, error) {
 	if cached := webSearchEmulationCache.Load(); cached != nil {
-		if c, ok := cached.(*cachedWebSearchEmulationConfig); ok && time.Now().UnixNano() < c.expiresAt {
-			return c.config, nil
+		if c, ok := cached.(*cachedWebSearchEmulationConfig); ok && c != nil && time.Now().UnixNano() < c.expiresAt {
+			return c.config, c.err
 		}
 	}
 	result, err, _ := webSearchEmulationSF.Do(sfKeyWebSearchConfig, func() (any, error) {
@@ -105,41 +106,32 @@ func (s *SettingService) loadWebSearchConfigFromDB() (*WebSearchEmulationConfig,
 	dbCtx, cancel := context.WithTimeout(context.Background(), webSearchEmulationDBTimeout)
 	defer cancel()
 
-	raw, err := s.settingRepo.GetValue(dbCtx, SettingKeyWebSearchEmulationConfig)
+	before := webSearchEmulationCache.Load()
+	cfg, err := s.getWebSearchEmulationConfigRaw(dbCtx)
+	ttl := webSearchEmulationCacheTTL
 	if err != nil {
-		// Missing key is the normal first-boot state: return empty disabled config.
-		if errors.Is(err, ErrSettingNotFound) {
-			cfg := &WebSearchEmulationConfig{}
-			webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{
-				config:    cfg,
-				expiresAt: time.Now().Add(webSearchEmulationCacheTTL).UnixNano(),
-			})
-			return cfg, nil
-		}
-		webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{
-			config:    &WebSearchEmulationConfig{},
-			expiresAt: time.Now().Add(webSearchEmulationErrorTTL).UnixNano(),
-		})
-		return &WebSearchEmulationConfig{}, err
+		cfg = &WebSearchEmulationConfig{}
+		ttl = webSearchEmulationErrorTTL
 	}
-	cfg := parseWebSearchConfigJSON(raw)
-	webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{
+	// An earlier read must not replace a newer save. Cached failures must
+	// still fail so that an admin cannot save an empty list on retry.
+	webSearchEmulationCache.CompareAndSwap(before, &cachedWebSearchEmulationConfig{
 		config:    cfg,
-		expiresAt: time.Now().Add(webSearchEmulationCacheTTL).UnixNano(),
+		err:       err,
+		expiresAt: time.Now().Add(ttl).UnixNano(),
 	})
-	return cfg, nil
+	return cfg, err
 }
 
-func parseWebSearchConfigJSON(raw string) *WebSearchEmulationConfig {
+func parseWebSearchConfigJSON(raw string) (*WebSearchEmulationConfig, error) {
 	cfg := &WebSearchEmulationConfig{}
 	if raw == "" {
-		return cfg
+		return cfg, nil
 	}
-	if err := json.Unmarshal([]byte(raw), cfg); err != nil {
-		slog.Warn("websearch: failed to parse config JSON", "error", err)
-		return &WebSearchEmulationConfig{}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil || cfg == nil {
+		return nil, errors.New("websearch: invalid stored configuration")
 	}
-	return cfg
+	return cfg, nil
 }
 
 // SaveWebSearchEmulationConfig validates and persists the configuration.
@@ -148,7 +140,9 @@ func (s *SettingService) SaveWebSearchEmulationConfig(ctx context.Context, cfg *
 	if err := validateWebSearchConfig(cfg); err != nil {
 		return infraerrors.BadRequest("INVALID_WEB_SEARCH_CONFIG", err.Error())
 	}
-	s.mergeExistingAPIKeys(ctx, cfg)
+	if err := s.mergeExistingAPIKeys(ctx, cfg); err != nil {
+		return fmt.Errorf("websearch: read existing configuration: %w", err)
+	}
 
 	// After merge, validate all enabled providers have API keys
 	if cfg.Enabled {
@@ -180,10 +174,10 @@ func (s *SettingService) SaveWebSearchEmulationConfig(ctx context.Context, cfg *
 }
 
 // mergeExistingAPIKeys preserves API keys from the current config when incoming value is empty.
-func (s *SettingService) mergeExistingAPIKeys(ctx context.Context, cfg *WebSearchEmulationConfig) {
-	existing, _ := s.getWebSearchEmulationConfigRaw(ctx)
-	if existing == nil || cfg == nil {
-		return
+func (s *SettingService) mergeExistingAPIKeys(ctx context.Context, cfg *WebSearchEmulationConfig) error {
+	existing, err := s.getWebSearchEmulationConfigRaw(ctx)
+	if err != nil {
+		return err
 	}
 	existingByType := make(map[string]string, len(existing.Providers))
 	for _, p := range existing.Providers {
@@ -198,14 +192,18 @@ func (s *SettingService) mergeExistingAPIKeys(ctx context.Context, cfg *WebSearc
 			}
 		}
 	}
+	return nil
 }
 
 func (s *SettingService) getWebSearchEmulationConfigRaw(ctx context.Context) (*WebSearchEmulationConfig, error) {
 	raw, err := s.settingRepo.GetValue(ctx, SettingKeyWebSearchEmulationConfig)
+	if errors.Is(err, ErrSettingNotFound) {
+		return &WebSearchEmulationConfig{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	return parseWebSearchConfigJSON(raw), nil
+	return parseWebSearchConfigJSON(raw)
 }
 
 // IsWebSearchEmulationEnabled is a quick check for whether the global switch is on.

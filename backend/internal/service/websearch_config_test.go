@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/websearch"
@@ -67,32 +68,112 @@ func TestValidateWebSearchConfig_NilQuotaLimit(t *testing.T) {
 	require.NoError(t, validateWebSearchConfig(cfg))
 }
 
-// --- parseWebSearchConfigJSON ---
+type slowWebSearchRepo struct {
+	*mockSettingRepo
+	afterRead func()
+}
+
+func (r *slowWebSearchRepo) GetValue(ctx context.Context, key string) (string, error) {
+	value, err := r.mockSettingRepo.GetValue(ctx, key)
+	if hook := r.afterRead; hook != nil {
+		r.afterRead = nil
+		hook()
+	}
+	return value, err
+}
+
+func TestWebSearchConfigLateReadDoesNotReplaceSave(t *testing.T) {
+	webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{})
+	t.Cleanup(func() { webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{}) })
+	repo := &slowWebSearchRepo{mockSettingRepo: newMockSettingRepo()}
+	svc := &SettingService{settingRepo: repo}
+	repo.afterRead = func() {
+		require.NoError(t, svc.SaveWebSearchEmulationConfig(t.Context(), &WebSearchEmulationConfig{Enabled: true}))
+	}
+	_, err := svc.GetWebSearchEmulationConfig(t.Context())
+	require.NoError(t, err)
+	cfg, err := svc.GetWebSearchEmulationConfig(t.Context())
+	require.NoError(t, err)
+	require.True(t, cfg.Enabled)
+}
+
+func TestWebSearchConfigReadFailurePreservesKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		err  error
+	}{
+		{"database unavailable", `{"providers":[{"type":"brave","api_key":"saved"}]}`, errors.New("unavailable")},
+		{"corrupt", `{"providers":[`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{})
+			t.Cleanup(func() { webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{}) })
+			repo := newMockSettingRepo()
+			repo.data[SettingKeyWebSearchEmulationConfig] = tc.raw
+			repo.getValueErr = tc.err
+			svc := &SettingService{settingRepo: repo}
+			for range 2 {
+				_, err := svc.GetWebSearchEmulationConfig(t.Context())
+				if err == nil {
+					t.Error("read failure appeared as a successful empty configuration")
+				}
+			}
+			require.Equal(t, 1, repo.getValueCalls)
+			cfg := &WebSearchEmulationConfig{Providers: []WebSearchProviderConfig{{Type: "brave"}}}
+			err := svc.SaveWebSearchEmulationConfig(t.Context(), cfg)
+			require.Error(t, err)
+			require.Equal(t, tc.raw, repo.data[SettingKeyWebSearchEmulationConfig])
+		})
+	}
+}
+
+func TestWebSearchConfigFirstSaveAndMaskedUpdate(t *testing.T) {
+	webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{})
+	t.Cleanup(func() { webSearchEmulationCache.Store(&cachedWebSearchEmulationConfig{}) })
+	repo := newMockSettingRepo()
+	repo.getValueErr = ErrSettingNotFound
+	svc := &SettingService{settingRepo: repo}
+	cfg, err := svc.GetWebSearchEmulationConfig(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, cfg.Providers)
+	first := &WebSearchEmulationConfig{Providers: []WebSearchProviderConfig{{Type: "brave", APIKey: "saved"}}}
+	require.NoError(t, svc.SaveWebSearchEmulationConfig(t.Context(), first))
+	repo.getValueErr = nil
+	next := &WebSearchEmulationConfig{Enabled: true, Providers: []WebSearchProviderConfig{{Type: "brave"}}}
+	require.NoError(t, svc.SaveWebSearchEmulationConfig(t.Context(), next))
+	require.Equal(t, "saved", next.Providers[0].APIKey)
+}
 
 func TestParseWebSearchConfigJSON_ValidJSON(t *testing.T) {
 	raw := `{"enabled":true,"providers":[{"type":"brave","api_key":"sk-xxx"}]}`
-	cfg := parseWebSearchConfigJSON(raw)
+	cfg, err := parseWebSearchConfigJSON(raw)
+	require.NoError(t, err)
 	require.True(t, cfg.Enabled)
 	require.Len(t, cfg.Providers, 1)
 	require.Equal(t, "brave", cfg.Providers[0].Type)
 }
 
 func TestParseWebSearchConfigJSON_EmptyString(t *testing.T) {
-	cfg := parseWebSearchConfigJSON("")
+	cfg, err := parseWebSearchConfigJSON("")
+	require.NoError(t, err)
 	require.False(t, cfg.Enabled)
 	require.Empty(t, cfg.Providers)
 }
 
 func TestParseWebSearchConfigJSON_InvalidJSON(t *testing.T) {
-	cfg := parseWebSearchConfigJSON("not{json")
-	require.False(t, cfg.Enabled)
-	require.Empty(t, cfg.Providers)
+	for _, raw := range []string{"not{json", "null"} {
+		cfg, err := parseWebSearchConfigJSON(raw)
+		require.Error(t, err)
+		require.Nil(t, cfg)
+	}
 }
 
 func TestParseWebSearchConfigJSON_BackwardCompatibility(t *testing.T) {
 	// Old config with priority and quota_refresh_interval should parse without error
 	raw := `{"enabled":true,"providers":[{"type":"brave","priority":1,"quota_refresh_interval":"monthly","quota_limit":1000}]}`
-	cfg := parseWebSearchConfigJSON(raw)
+	cfg, err := parseWebSearchConfigJSON(raw)
+	require.NoError(t, err)
 	require.True(t, cfg.Enabled)
 	require.Len(t, cfg.Providers, 1)
 	require.Equal(t, int64(1000), *cfg.Providers[0].QuotaLimit)
