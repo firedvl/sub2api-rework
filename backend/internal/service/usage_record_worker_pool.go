@@ -112,6 +112,9 @@ type UsageRecordWorkerPool struct {
 	lastScaleNanos        atomic.Int64
 	autoScaleCancel       context.CancelFunc
 	lifecycleWg           sync.WaitGroup
+	overflowMu            sync.Mutex
+	overflowClosed        bool
+	overflowWg            sync.WaitGroup
 	stopOnce              sync.Once
 }
 
@@ -169,24 +172,25 @@ func (p *UsageRecordWorkerPool) Submit(task UsageRecordTask) UsageRecordSubmitMo
 		return UsageRecordSubmitModeEnqueued
 	}
 
-	if p.pool.Stopped() {
+	// Pond cannot drain inline tasks. Register them before Stop seals admission.
+	p.overflowMu.Lock()
+	if p.overflowClosed || p.pool.Stopped() {
+		p.overflowMu.Unlock()
 		p.droppedPoolStopped.Add(1)
 		p.logDrop("stopped")
 		return UsageRecordSubmitModeDroppedStopped
 	}
 
-	switch p.overflowPolicy {
-	case config.UsageRecordOverflowPolicySync:
+	if p.overflowPolicy == config.UsageRecordOverflowPolicySync ||
+		(p.overflowPolicy == config.UsageRecordOverflowPolicySample && p.shouldSyncFallback()) {
+		p.overflowWg.Add(1)
+		p.overflowMu.Unlock()
+		defer p.overflowWg.Done()
 		p.syncFallback.Add(1)
 		p.execute(task)
 		return UsageRecordSubmitModeSync
-	case config.UsageRecordOverflowPolicySample:
-		if p.shouldSyncFallback() {
-			p.syncFallback.Add(1)
-			p.execute(task)
-			return UsageRecordSubmitModeSync
-		}
 	}
+	p.overflowMu.Unlock()
 
 	p.droppedQueueFull.Add(1)
 	p.logDrop("full")
@@ -219,11 +223,15 @@ func (p *UsageRecordWorkerPool) Stop() {
 		return
 	}
 	p.stopOnce.Do(func() {
+		p.overflowMu.Lock()
+		p.overflowClosed = true
+		p.overflowMu.Unlock()
 		if p.autoScaleCancel != nil {
 			p.autoScaleCancel()
 		}
 		p.lifecycleWg.Wait()
 		p.pool.StopAndWait()
+		p.overflowWg.Wait()
 	})
 }
 

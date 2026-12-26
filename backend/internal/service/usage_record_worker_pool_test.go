@@ -4,9 +4,11 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/alitto/pond/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -163,6 +165,74 @@ func TestUsageRecordWorkerPool_OverflowSample(t *testing.T) {
 		stats := pool.Stats()
 		return stats.SyncFallbackTasks >= 1 && stats.DroppedQueueFull >= 1
 	}, time.Second, 10*time.Millisecond)
+}
+
+// Pond schedules StopAndWait on a global executor outside the synctest clock.
+// The queue is already drained, so close this test pool via its own context.
+type drainedUsagePool struct {
+	pond.Pool
+	cancel context.CancelFunc
+}
+
+func (p drainedUsagePool) StopAndWait() { p.cancel() }
+
+func TestUsageRecordWorkerPool_StopWaitsForOverflow(t *testing.T) {
+	for _, policy := range []string{config.UsageRecordOverflowPolicySync, config.UsageRecordOverflowPolicySample} {
+		t.Run(policy, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				pool := &UsageRecordWorkerPool{
+					pool:        drainedUsagePool{pond.NewPool(1, pond.WithQueueSize(1), pond.WithContext(ctx)), cancel},
+					taskTimeout: time.Second, overflowPolicy: policy, overflowSamplePercent: 100,
+				}
+				worker := make(chan struct{})
+				require.Equal(t, UsageRecordSubmitModeEnqueued, pool.Submit(func(context.Context) { <-worker }))
+				synctest.Wait()
+				require.Equal(t, UsageRecordSubmitModeEnqueued, pool.Submit(func(context.Context) {}))
+
+				overflow := make(chan struct{})
+				result := make(chan UsageRecordSubmitMode, 1)
+				go func() {
+					result <- pool.Submit(func(context.Context) { <-overflow })
+				}()
+				synctest.Wait()
+				require.Equal(t, uint64(1), pool.Stats().SyncFallbackTasks)
+
+				// Keep the queue full during the autoscaler shutdown window.
+				pool.lifecycleWg.Add(1)
+				stopped := make(chan struct{})
+				go func() {
+					pool.Stop()
+					close(stopped)
+				}()
+				synctest.Wait()
+				during := pool.Submit(func(context.Context) { t.Error("started overflow during stop") })
+				close(worker)
+				synctest.Wait()
+				pool.lifecycleWg.Done()
+				synctest.Wait()
+				early := false
+				select {
+				case <-stopped:
+					early = true
+				default:
+				}
+				late := pool.Submit(func(context.Context) { t.Error("executed after stop") })
+				close(overflow)
+				<-stopped
+				require.False(t, early, "Stop returned with an accepted overflow task still running")
+				require.Equal(t, UsageRecordSubmitModeSync, <-result)
+				require.Equal(t, UsageRecordSubmitModeDroppedStopped, during)
+				require.Equal(t, UsageRecordSubmitModeDroppedStopped, late)
+				stats := pool.Stats()
+				require.Equal(t, uint64(2), stats.CompletedTasks)
+				require.Equal(t, uint64(1), stats.SyncFallbackTasks)
+				require.Equal(t, uint64(2), stats.DroppedPoolStopped)
+				require.Zero(t, stats.DroppedQueueFull)
+			})
+		})
+	}
 }
 
 func TestUsageRecordWorkerPool_SubmitAfterStop(t *testing.T) {
