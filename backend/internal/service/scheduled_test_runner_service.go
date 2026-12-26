@@ -23,6 +23,8 @@ type ScheduledTestRunnerService struct {
 	cron      *cron.Cron
 	startOnce sync.Once
 	stopOnce  sync.Once
+	scanCtx   context.Context
+	stopScan  context.CancelFunc
 }
 
 // NewScheduledTestRunnerService creates a new runner.
@@ -33,7 +35,10 @@ func NewScheduledTestRunnerService(
 	rateLimitSvc *RateLimitService,
 	cfg *config.Config,
 ) *ScheduledTestRunnerService {
+	scanCtx, stopScan := context.WithCancel(context.Background())
 	return &ScheduledTestRunnerService{
+		scanCtx:        scanCtx,
+		stopScan:       stopScan,
 		planRepo:       planRepo,
 		scheduledSvc:   scheduledSvc,
 		accountTestSvc: accountTestSvc,
@@ -73,6 +78,9 @@ func (s *ScheduledTestRunnerService) Stop() {
 		return
 	}
 	s.stopOnce.Do(func() {
+		if s.stopScan != nil {
+			s.stopScan()
+		}
 		if s.cron != nil {
 			ctx := s.cron.Stop()
 			select {
@@ -86,13 +94,20 @@ func (s *ScheduledTestRunnerService) Stop() {
 
 func (s *ScheduledTestRunnerService) runScheduled() {
 	// Delay 10s so execution lands at ~:10 of each minute instead of :00.
-	time.Sleep(10 * time.Second)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+	select {
+	case <-s.scanCtx.Done():
+		return
+	case <-time.After(10 * time.Second):
+	}
 
 	now := time.Now()
-	plans, err := s.planRepo.ListDue(ctx, now)
+	deadline := now.Add(5 * time.Minute)
+	scan, endScan := context.WithDeadline(s.scanCtx, deadline)
+	plans, err := s.planRepo.ListDue(scan, now)
+	endScan()
+	if s.scanCtx.Err() != nil {
+		return
+	}
 	if err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] ListDue error: %v", err)
 		return
@@ -106,8 +121,18 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 	sem := make(chan struct{}, scheduledTestDefaultMaxWorkers)
 	var wg sync.WaitGroup
 
+	// A claim advances the next run. Let claimed plans finish and save their result.
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	defer wg.Wait()
 	for _, plan := range plans {
-		sem <- struct{}{}
+		select {
+		case <-s.scanCtx.Done():
+			return
+		case <-ctx.Done():
+			return
+		case sem <- struct{}{}:
+		}
 		wg.Add(1)
 		go func(p *ScheduledTestPlan) {
 			defer wg.Done()
@@ -115,8 +140,6 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 			s.runOnePlan(ctx, p)
 		}(plan)
 	}
-
-	wg.Wait()
 }
 
 func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *ScheduledTestPlan) {
@@ -127,6 +150,9 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 		return
 	}
 	// Claim before testing: a slow test is still running when the next minute lists due plans.
+	if s.scanCtx.Err() != nil || ctx.Err() != nil {
+		return
+	}
 	claimed, err := s.planRepo.ClaimDue(ctx, plan.ID, now, nextRun)
 	if err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d ClaimDue error: %v", plan.ID, err)
