@@ -49,3 +49,30 @@ test('signing out through the user menu leaves the protected page and clears thi
   expect(await page.evaluate(() => localStorage.getItem('auth_token'))).toBeNull()
   expect(await page.evaluate(() => localStorage.getItem('auth_user'))).toBeNull()
 })
+
+for (const view of ['accounts', 'settings']) {
+  test(`a profile refresh closes ${view} when an administrator becomes a regular user`, async ({ page }) => {
+    await seedSession(page)
+    await installOperatorApiMock(page)
+    await page.clock.install()
+    const writes: string[] = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (request.method() !== 'GET' && path === '/api/v1/admin/settings') writes.push(path)
+    })
+    await page.goto('/admin/' + view)
+    const control = view === 'settings'
+      ? page.getByTestId('settings-site-name')
+      : page.getByRole('button', { name: 'More Actions' })
+    await expect(control).toBeVisible()
+    if (view === 'settings') await control.fill('Unsaved site name')
+    const token = await page.evaluate(() => localStorage.getItem('auth_token'))
+    const user = { ...operatorFixtureUser('admin'), role: 'user' }
+    await page.route('**/api/v1/auth/me*', route => route.fulfill({ json: { code: 0, data: user } }))
+    await page.clock.fastForward(61_000)
+    await expect(page).toHaveURL('/dashboard')
+    await expect(control).toHaveCount(0)
+    expect(await page.evaluate(() => localStorage.getItem('auth_token'))).toBe(token)
+    expect(writes).toEqual([])
+  })
+}

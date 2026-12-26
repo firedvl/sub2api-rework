@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { nextTick, onBeforeUnmount } from 'vue'
+import { nextTick, onBeforeUnmount, onUnmounted } from 'vue'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { useAuthStore } from '@/stores/auth'
 import App from '../App.vue'
@@ -11,8 +11,9 @@ const mocks = vi.hoisted(() => ({
   fetchAnnouncements: vi.fn(),
   clear: vi.fn(),
   logout: vi.fn(),
+  pageUnmounted: vi.fn(),
 }))
-const route = { path: '/dashboard', fullPath: '/dashboard?tab=usage', meta: { requiresAuth: true } }
+const route = { path: '/dashboard', fullPath: '/dashboard?tab=usage', meta: { requiresAuth: true, requiresAdmin: false } }
 vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => ({ replace: mocks.replace, afterEach: () => () => {} }),
@@ -23,6 +24,7 @@ vi.mock('vue-router', () => ({
         if (document.visibilityState === 'visible') mocks.poll()
       }
       document.addEventListener('visibilitychange', resume)
+      onUnmounted(mocks.pageUnmounted)
       onBeforeUnmount(() => {
         window.clearInterval(poll)
         document.removeEventListener('visibilitychange', resume)
@@ -39,7 +41,7 @@ vi.mock('@/stores', () => ({
   useAppStore: () => ({ fetchPublicSettings: async () => null, publicSettingsLoaded: false }),
   useSubscriptionStore: () => ({ clear: mocks.clear }),
   useAnnouncementStore: () => ({ reset: vi.fn(), fetchAnnouncements: mocks.fetchAnnouncements }),
-  useAdminComplianceStore: () => ({ reset: vi.fn() }),
+  useAdminComplianceStore: () => ({ reset: vi.fn(), fetchStatus: async () => undefined }),
   useAdminSettingsStore: () => ({ customMenuItems: [] }),
 }))
 vi.mock('@/router/title', () => ({ resolveRouteDocumentTitle: () => 'Gateway' }))
@@ -61,6 +63,7 @@ beforeEach(async () => {
   setActivePinia(createPinia())
   vi.useFakeTimers()
   route.meta.requiresAuth = true
+  route.meta.requiresAdmin = false
   await useAuthStore().setToken(token('first'))
 })
 
@@ -72,6 +75,55 @@ afterEach(() => {
 })
 
 describe('session loss', () => {
+  it('unmounts an admin page before redirecting a demoted user and keeps the session', async () => {
+    route.meta.requiresAdmin = true
+    const auth = useAuthStore()
+    auth.user!.role = 'admin'
+    const wrapper = mount(App)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mocks.poll).toHaveBeenCalledOnce()
+    await auth.refreshUser()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.poll).toHaveBeenCalledOnce()
+    expect(wrapper.find('[data-page]').exists()).toBe(false)
+    expect(mocks.replace).toHaveBeenCalledWith('/dashboard')
+    expect(mocks.pageUnmounted.mock.invocationCallOrder[0]).toBeLessThan(mocks.replace.mock.invocationCallOrder[0])
+    expect(auth.isAdmin).toBe(false)
+    expect(auth.isAuthenticated).toBe(true)
+    expect(localStorage.getItem('auth_token')).toBe(token('first'))
+    expect(mocks.logout).not.toHaveBeenCalled()
+    expect(mocks.clear).not.toHaveBeenCalled()
+  })
+
+  it('redirects a direct admin link if access changed before mounting', async () => {
+    route.meta.requiresAdmin = true
+    const wrapper = mount(App)
+    await nextTick()
+    expect(wrapper.find('[data-page]').exists()).toBe(false)
+    expect(mocks.replace).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it('keeps an ordinary signed-in page on role loss', async () => {
+    const auth = useAuthStore()
+    auth.user!.role = 'admin'
+    const wrapper = mount(App)
+    await auth.refreshUser()
+    await nextTick()
+    expect(wrapper.find('[data-page]').exists()).toBe(true)
+    expect(mocks.replace).not.toHaveBeenCalled()
+  })
+
+  it('takes a signed-out administrator to login with the original destination', async () => {
+    route.meta.requiresAdmin = true
+    const auth = useAuthStore()
+    auth.user!.role = 'admin'
+    mount(App)
+    await auth.logout()
+    await nextTick()
+    expect(mocks.replace).toHaveBeenCalledOnce()
+    expect(mocks.replace).toHaveBeenCalledWith({ path: '/login', query: { redirect: route.fullPath } })
+  })
+
   it.each(['storage', 'visible', 'focus', 'clear', 'store'])('stops page work on %s', async trigger => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
     const wrapper = mount(App)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RouterView, useRouter, useRoute } from 'vue-router'
-import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import Toast from '@/components/common/Toast.vue'
 import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import AdminComplianceDialog from '@/components/admin/AdminComplianceDialog.vue'
@@ -58,12 +58,22 @@ watch(
   { deep: true }
 )
 
-const canShowRoute = computed(() => route.meta.requiresAuth === false || authStore.isAuthenticated)
+// Recheck the router's access rules when a profile changes without navigation.
+const accessRedirect = computed(() => {
+  if (route.meta.requiresAuth === false) return null
+  if (!authStore.isAuthenticated) return { path: '/login', query: { redirect: route.fullPath } }
+  if (route.meta.requiresAdmin === true && !authStore.isAdmin) return '/dashboard'
+  return null
+})
 
-// Stop protected pages even if their pollers run independently of the auth store.
-watch(canShowRoute, (allowed) => {
-  if (!allowed) void router.replace({ path: '/login', query: { redirect: route.fullPath } })
-}, { flush: 'post' })
+// Unmount the old page and its leave guards before replacing the route.
+watch(accessRedirect, async (destination, _, onCleanup) => {
+  if (!destination) return
+  let canceled = false
+  onCleanup(() => { canceled = true })
+  await nextTick()
+  if (!canceled && destination === accessRedirect.value) void router.replace(destination)
+}, { immediate: true })
 
 function checkSession() {
   if (authStore.isAuthenticated) authStore.ownsStoredSession()
@@ -191,7 +201,7 @@ onMounted(async () => {
 
 <template>
   <NavigationProgress />
-  <RouterView v-if="canShowRoute" />
+  <RouterView v-if="!accessRedirect" />
   <Toast />
   <AnnouncementPopup />
   <AdminComplianceDialog />
