@@ -6,13 +6,16 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestSplitBackupFile_ReassemblesExactBytes(t *testing.T) {
+	backupTempDir(t)
 	src := writeBackupArchiveFixture(t, []byte("0123456789abcdefg"))
 	parts, err := splitBackupFile(src, 5)
 	require.NoError(t, err)
@@ -30,11 +33,30 @@ func TestSplitBackupFile_ReassemblesExactBytes(t *testing.T) {
 	require.Equal(t, []byte("0123456789abcdefg"), got.Bytes())
 }
 
+func backupTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, dir)
+	}
+	return dir
+}
+
+func TestSplitBackupFile_RemovesEarlierPartsOnFailure(t *testing.T) {
+	dir := backupTempDir(t)
+	parts, err := splitBackupStream(io.NopCloser(strings.NewReader("abcd")), 6, 3)
+	require.ErrorContains(t, err, "write backup part 2")
+	require.Nil(t, parts)
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
+}
+
 func TestSplitBackupFile_RejectsInvalidInput(t *testing.T) {
 	src := writeBackupArchiveFixture(t, []byte("data"))
 
 	_, err := splitBackupFile(src, 0)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "backup part size must be positive")
 
 	empty := writeBackupArchiveFixture(t, nil)
 	_, err = splitBackupFile(empty, 5)
