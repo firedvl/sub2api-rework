@@ -142,6 +142,22 @@ describe('UseKeyModal', () => {
     }
   })
 
+  // Google shut down gemini-2.0-flash and gemini-3-pro-preview in 2026.
+  it.each(['gemini', 'antigravity'] as const)('names a Gemini model that a %s group can serve', async (platform) => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-test', baseUrl: 'https://example.com', platform },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
+    })
+    const tab = (client: string) => wrapper.findAll('button').find(button => button.text().includes(`keys.useKeyModal.cliTabs.${client}`))!
+    await tab('geminiCli').trigger('click')
+    expect(wrapper.find('pre code').text()).toContain('GEMINI_MODEL="gemini-3.6-flash"')
+
+    await tab('opencode').trigger('click')
+    const configs = wrapper.findAll('pre code').map(code => code.text()).join('\n')
+    expect(configs).not.toContain('gemini-2.0-flash')
+    expect(configs).not.toContain('gemini-3-pro-preview')
+  })
+
   it('omits the attribution override from every standard Claude Code setup form', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {
