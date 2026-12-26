@@ -540,6 +540,7 @@ export const useAuthStore = defineStore('auth', () => {
     setToken,
     logout,
     checkAuth,
+    ownsStoredSession,
     refreshUser,
     setPendingAuthSession,
     clearPendingAuthSession

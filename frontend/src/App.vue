@@ -58,11 +58,29 @@ watch(
   { deep: true }
 )
 
-// Watch for authentication state and manage subscription data + announcements
-function onVisibilityChange() {
-  if (document.visibilityState === 'visible' && authStore.isAuthenticated) {
-    announcementStore.fetchAnnouncements()
+const canShowRoute = computed(() => route.meta.requiresAuth === false || authStore.isAuthenticated)
+
+// Stop protected pages even if their pollers run independently of the auth store.
+watch(canShowRoute, (allowed) => {
+  if (!allowed) void router.replace({ path: '/login', query: { redirect: route.fullPath } })
+}, { flush: 'post' })
+
+function checkSession() {
+  if (authStore.isAuthenticated) authStore.ownsStoredSession()
+}
+
+function onStorage(event: StorageEvent) {
+  if (event.key === 'auth_token' || event.key === null) checkSession()
+}
+
+function onVisibilityChange(event: Event) {
+  if (document.visibilityState !== 'visible' || !authStore.isAuthenticated) return
+  if (!authStore.ownsStoredSession()) {
+    // Page listeners can start requests synchronously before Vue unmounts them.
+    if (route.meta.requiresAuth !== false) event.stopPropagation()
+    return
   }
+  void announcementStore.fetchAnnouncements()
 }
 
 function onAdminComplianceRequired(event: Event) {
@@ -124,7 +142,9 @@ watch(
     }
     const refresh = () => { void announcementStore.fetchAnnouncements() }
     const removeRouteHook = router.afterEach(refresh)
-    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('visibilitychange', onVisibilityChange, true)
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('focus', checkSession)
     // Navigation usually fetches first. Retry failed or missing requests only.
     if (previous === false) {
       const fallback = window.setTimeout(refresh, 3000)
@@ -134,7 +154,9 @@ watch(
     }
     onCleanup(() => {
       removeRouteHook()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('visibilitychange', onVisibilityChange, true)
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('focus', checkSession)
     })
   },
   { immediate: true, flush: 'sync' }
@@ -169,7 +191,7 @@ onMounted(async () => {
 
 <template>
   <NavigationProgress />
-  <RouterView />
+  <RouterView v-if="canShowRoute" />
   <Toast />
   <AnnouncementPopup />
   <AdminComplianceDialog />
