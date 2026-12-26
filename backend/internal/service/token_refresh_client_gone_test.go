@@ -51,6 +51,15 @@ func (r *savedTokenRepo) UpdateCredentials(ctx context.Context, _ int64, credent
 	return ctx.Err()
 }
 
+func (r *savedTokenRepo) lastSaved() map[string]any {
+	select {
+	case credentials := <-r.saved:
+		return credentials
+	default:
+		return nil
+	}
+}
+
 func (r *savedTokenRepo) UpdateGrokOAuthCredentialsIfUnchanged(ctx context.Context, id int64, _ map[string]any, _ *int64, credentials map[string]any) (bool, error) {
 	err := r.UpdateCredentials(ctx, id, credentials)
 	return err == nil, err

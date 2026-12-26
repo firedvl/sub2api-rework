@@ -148,7 +148,7 @@ func (s *AntigravityOAuthService) ExchangeCode(ctx context.Context, input *Antig
 	}
 
 	// 获取 project_id + plan_type（部分账户类型可能没有），失败时重试
-	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenResp.AccessToken, proxyURL, 3)
+	loadResult, loadErr := s.lookUpProject(ctx, nil, tokenResp.AccessToken, proxyURL)
 	if loadErr != nil {
 		fmt.Printf("[AntigravityOAuth] 警告: 获取 project_id 失败（重试后）: %v\n", loadErr)
 		result.ProjectIDMissing = true
@@ -176,7 +176,9 @@ func (s *AntigravityOAuthService) RefreshToken(ctx context.Context, refreshToken
 			if backoff > 30*time.Second {
 				backoff = 30 * time.Second
 			}
-			time.Sleep(backoff)
+			if err := sleepWithContext(ctx, backoff); err != nil {
+				return nil, fmt.Errorf("%w: %w", err, lastErr)
+			}
 		}
 
 		client, err := antigravity.NewClient(proxyURL)
@@ -240,7 +242,7 @@ func (s *AntigravityOAuthService) ValidateRefreshToken(ctx context.Context, refr
 	}
 
 	// 获取 project_id + plan_type（容错，失败不阻塞）
-	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenInfo.AccessToken, proxyURL, 3)
+	loadResult, loadErr := s.lookUpProject(ctx, nil, tokenInfo.AccessToken, proxyURL)
 	if loadErr != nil {
 		fmt.Printf("[AntigravityOAuth] 警告: 获取 project_id 失败（重试后）: %v\n", loadErr)
 		tokenInfo.ProjectIDMissing = true
@@ -306,7 +308,7 @@ func (s *AntigravityOAuthService) RefreshAccountToken(ctx context.Context, accou
 
 	// 每次刷新都调用 LoadCodeAssist 获取 project_id + plan_type，失败时重试
 	existingProjectID := strings.TrimSpace(account.GetCredential("project_id"))
-	loadResult, loadErr := s.loadProjectIDWithRetry(ctx, tokenInfo.AccessToken, proxyURL, 3)
+	loadResult, loadErr := s.lookUpProject(ctx, account, tokenInfo.AccessToken, proxyURL)
 
 	if loadErr != nil {
 		tokenInfo.ProjectID = existingProjectID
@@ -333,6 +335,23 @@ type loadCodeAssistResult struct {
 	Subscription *AntigravitySubscriptionResult
 }
 
+// lookUpProject finds the project and the plan that belong to a good token. The token is worth more
+// than this lookup, and its caller drops it when the time is up. So an account that has a project gets
+// one short try. Without a project it cannot serve requests, which is worth a few tries, but never
+// more than half of the caller's time.
+func (s *AntigravityOAuthService) lookUpProject(ctx context.Context, account *Account, accessToken, proxyURL string) (*loadCodeAssistResult, error) {
+	limit, retries := 15*time.Second, 3
+	if _, err := resolveAntigravityProjectID(account); err == nil {
+		limit, retries = 3*time.Second, 0
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return s.loadProjectIDWithRetry(ctx, accessToken, proxyURL, retries)
+}
+
 // loadProjectIDWithRetry 带重试机制获取 project_id，同时从响应中提取 plan_type。
 func (s *AntigravityOAuthService) loadProjectIDWithRetry(ctx context.Context, accessToken, proxyURL string, maxRetries int) (*loadCodeAssistResult, error) {
 	var lastErr error
@@ -344,7 +363,9 @@ func (s *AntigravityOAuthService) loadProjectIDWithRetry(ctx context.Context, ac
 			if backoff > 8*time.Second {
 				backoff = 8 * time.Second
 			}
-			time.Sleep(backoff)
+			if sleepWithContext(ctx, backoff) != nil {
+				break
+			}
 		}
 
 		client, err := antigravity.NewClient(proxyURL)
@@ -448,7 +469,7 @@ func (s *AntigravityOAuthService) FillProjectID(ctx context.Context, account *Ac
 			proxyURL = proxy.URL()
 		}
 	}
-	result, err := s.loadProjectIDWithRetry(ctx, accessToken, proxyURL, 3)
+	result, err := s.lookUpProject(ctx, account, accessToken, proxyURL)
 	if result != nil {
 		return result.ProjectID, err
 	}
