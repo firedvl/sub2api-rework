@@ -39,6 +39,11 @@ func (s *GatewayService) shouldRetryUpstreamError(account *Account, statusCode i
 		return statusCode == 403
 	}
 
+	switch statusCode {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		// The same request gets the same answer. The client has to change it.
+		return false
+	}
 	// API Key 账号：未配置的错误码重试
 	return !account.ShouldHandleErrorCode(statusCode)
 }
