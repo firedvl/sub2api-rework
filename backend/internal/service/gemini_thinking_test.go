@@ -88,6 +88,33 @@ func TestGoogleLearnsHowMuchToThink(t *testing.T) {
 	}
 }
 
+func TestGeminiThoughtFragmentBoundaries(t *testing.T) {
+	parts := []any{
+		map[string]any{"thought": true, "text": "one"},
+		map[string]any{"thought": true, "text": " two"},
+		map[string]any{"thoughtSignature": "gemini-call:1:a", "functionCall": map[string]any{"name": "a"}},
+		map[string]any{"text": "answer"},
+		map[string]any{"thoughtSignature": "gemini-call:1:b", "functionCall": map[string]any{"name": "b"}},
+		map[string]any{"thought": true, "text": "last"},
+	}
+	response := map[string]any{"candidates": []any{map[string]any{"content": map[string]any{"parts": parts}}}}
+	out, _, err := convertGeminiToClaudeMessage(response, "model", []byte(`{"candidates":[{"finishReason":"STOP"}]}`), false, true)
+	require.NoError(t, err)
+	blocks, ok := out["content"].([]any)
+	require.True(t, ok)
+	require.Len(t, blocks, 6)
+	require.Equal(t, map[string]any{"type": "thinking", "thinking": "one two", "signature": "gemini-call:1:a"}, blocks[0])
+	for index, name := range map[int]string{1: "a", 4: "b"} {
+		call, ok := blocks[index].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "tool_use", call["type"])
+		require.Equal(t, name, call["name"])
+	}
+	require.Equal(t, map[string]any{"type": "text", "text": "answer"}, blocks[2])
+	require.Equal(t, map[string]any{"type": "thinking", "thinking": "", "signature": "gemini-call:1:b"}, blocks[3])
+	require.Equal(t, map[string]any{"type": "thinking", "thinking": "last", "signature": ""}, blocks[5])
+}
+
 // Google marks thoughts with "thought": true, in the same list as the answer.
 func TestGeminiThoughtsAreNotPartOfTheAnswer(t *testing.T) {
 	gin.SetMode(gin.TestMode)

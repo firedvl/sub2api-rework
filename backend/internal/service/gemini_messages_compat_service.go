@@ -2839,6 +2839,18 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 
 	contentBlocks := make([]any, 0)
 	sawText, sawToolUse := false, false
+	// A streamed thought may span thousands of parts. Join it once at the
+	// next visible block, keeping a tool's signature immediately before it.
+	fragments := make([]string, 0, 4)
+	flushThought := func(signature string) {
+		if len(fragments) == 0 && signature == "" {
+			return
+		}
+		contentBlocks = append(contentBlocks, map[string]any{
+			"type": "thinking", "thinking": strings.Join(fragments, ""), "signature": signature,
+		})
+		fragments = fragments[:0]
+	}
 	if candidates, ok := geminiResp["candidates"].([]any); ok && len(candidates) > 0 {
 		if cand, ok := candidates[0].(map[string]any); ok {
 			if content, ok := cand["content"].(map[string]any); ok {
@@ -2849,11 +2861,13 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 							continue
 						}
 						if pm["thought"] == true {
-							text, _ := pm["text"].(string)
-							contentBlocks = appendGeminiThought(contentBlocks, text, "")
+							if text, _ := pm["text"].(string); text != "" {
+								fragments = append(fragments, text)
+							}
 							continue
 						}
 						if text, ok := pm["text"].(string); ok && text != "" {
+							flushThought("")
 							sawText = true
 							contentBlocks = append(contentBlocks, map[string]any{
 								"type": "text",
@@ -2864,6 +2878,7 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 							mimeType, _ := inlineData["mimeType"].(string)
 							data, _ := inlineData["data"].(string)
 							if isGeminiInlineImageMIMEType(mimeType) && isValidBase64(data) {
+								flushThought("")
 								sawText = true
 								contentBlocks = append(contentBlocks, map[string]any{
 									"type": "text",
@@ -2872,9 +2887,11 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 							}
 						}
 						if fc, ok := pm["functionCall"].(map[string]any); ok {
-							if signature, _ := pm["thoughtSignature"].(string); gemini.IsCallSignature(signature) {
-								contentBlocks = appendGeminiThought(contentBlocks, "", signature)
+							signature, _ := pm["thoughtSignature"].(string)
+							if !gemini.IsCallSignature(signature) {
+								signature = ""
 							}
+							flushThought(signature)
 							name, _ := fc["name"].(string)
 							if strings.TrimSpace(name) == "" {
 								name = "tool"
@@ -2897,6 +2914,7 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 		}
 	}
 
+	flushThought("")
 	end := gemini.AnswerEnd{Whole: whole}
 	end.Read(rawData)
 	stop, failure := end.Stop(sawText, sawToolUse)
@@ -2923,23 +2941,6 @@ func convertGeminiToClaudeMessage(geminiResp map[string]any, originalModel strin
 	}
 
 	return resp, usage, nil
-}
-
-// appendGeminiThought adds a thought to the content of an answer. A streamed thought
-// arrives in pieces, which become one block. A signature completes the block.
-func appendGeminiThought(blocks []any, thought, signature string) []any {
-	if thought == "" && signature == "" {
-		return blocks
-	}
-	if len(blocks) > 0 {
-		if last, _ := blocks[len(blocks)-1].(map[string]any); last["type"] == "thinking" {
-			before, _ := last["thinking"].(string)
-			last["thinking"] = before + thought
-			last["signature"] = signature
-			return blocks
-		}
-	}
-	return append(blocks, map[string]any{"type": "thinking", "thinking": thought, "signature": signature})
 }
 
 func isGeminiInlineImageMIMEType(mimeType string) bool {
