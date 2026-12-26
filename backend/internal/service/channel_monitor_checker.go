@@ -92,7 +92,7 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 	if mode == MonitorBodyOverrideModeReplace {
 		if strings.TrimSpace(respText) == "" {
 			res.Status = MonitorStatusFailed
-			res.Message = truncateMessage("replace-mode: upstream returned 2xx with empty text")
+			res.Message = truncateMessage(sanitizeErrorMessage("replace-mode: upstream returned 2xx with empty text: " + truncateForErrorBody(rawBody)))
 			return res
 		}
 		return finalizeOperationalOrDegraded(res, latency, latencyMs)
@@ -100,7 +100,11 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 
 	if !validateChallenge(respText, challenge.Expected) {
 		res.Status = MonitorStatusFailed
-		res.Message = truncateMessage(sanitizeErrorMessage(fmt.Sprintf("challenge mismatch (expected %s, got %q)", challenge.Expected, respText)))
+		message := fmt.Sprintf("challenge mismatch (expected %s, got %q)", challenge.Expected, respText)
+		if strings.TrimSpace(respText) == "" { // some providers report errors with status 200
+			message = "upstream returned 2xx with empty text: " + truncateForErrorBody(rawBody)
+		}
+		res.Message = truncateMessage(sanitizeErrorMessage(message))
 		return res
 	}
 

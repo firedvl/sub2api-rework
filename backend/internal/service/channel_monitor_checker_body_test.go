@@ -521,3 +521,20 @@ func TestGeminiMonitorBodyIncludesExplicitUserRole(t *testing.T) {
 		t.Fatalf("contents[0].role = %q, want user", payload.Contents[0].Role)
 	}
 }
+
+// Some providers report an error with status 200. The monitor has to show it, or the
+// operator only learns that the answer to a sum was wrong.
+func TestRunCheckForModel_ShowsAnErrorThatComesWithStatus200(t *testing.T) {
+	swapMonitorHTTPClient(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"error":{"message":"insufficient balance"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	ownBody := map[string]any{"model": "gpt-test", "messages": []any{map[string]any{"role": "user", "content": "hi"}}}
+	for _, opts := range []*CheckOptions{nil, {BodyOverrideMode: MonitorBodyOverrideModeReplace, BodyOverride: ownBody}} {
+		res := runCheckForModel(context.Background(), MonitorProviderOpenAI, srv.URL, "sk-openai", "gpt-test", opts)
+		if res.Status != MonitorStatusFailed || !strings.Contains(res.Message, "insufficient balance") {
+			t.Errorf("status=%s message=%q", res.Status, res.Message)
+		}
+	}
+}
