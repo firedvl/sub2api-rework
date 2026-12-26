@@ -114,8 +114,8 @@ func (r *RateLimiter) Allow(ctx context.Context, key string, limit int, window t
 // server.trusted_proxies 可信链）。避免默认反代部署下 Gin ClientIP 恒等于
 // 代理地址、所有用户坍缩进同一个限流桶造成整体误拦截。
 func clientIPForRateLimit(c *gin.Context) string {
-	if resolved := ippkg.GetSecurityClientIP(c, false); resolved != "" {
-		return resolved
+	if key := ippkg.LimitKey(ippkg.GetSecurityClientIP(c, false)); key != "" {
+		return key
 	}
 	return c.ClientIP()
 }

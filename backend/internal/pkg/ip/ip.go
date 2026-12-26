@@ -3,6 +3,7 @@ package ip
 
 import (
 	"net"
+	"net/netip"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -169,6 +170,21 @@ func GetSecurityClientIP(c *gin.Context, trustForwarded bool) string {
 		return GetClientIP(c)
 	}
 	return GetTrustedClientIP(c)
+}
+
+// LimitKey returns what a limit per client counts by, or "" if clientIP is no address. An IPv6 customer gets
+// at least a whole /64 and can use a new address for every request, so IPv6 clients count per /64. A larger
+// block would put separate customers into one counter.
+func LimitKey(clientIP string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(clientIP))
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap()
+	if addr.Is6() {
+		addr = netip.PrefixFrom(addr, 64).Masked().Addr()
+	}
+	return addr.String()
 }
 
 // normalizeIP 规范化 IP 地址，去除端口号和空格。
