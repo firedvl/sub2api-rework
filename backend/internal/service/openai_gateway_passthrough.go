@@ -1372,6 +1372,10 @@ const openAICapacityShedRetryableClientCode = "server_error"
 // 的原始 payload，不受影响。rate_limit 等其他错误码一律不动（客户端依赖
 // rate_limit_exceeded 原码解析重试延时）。
 func sanitizeOpenAICapacityShedErrorCodeForClient(payload []byte) ([]byte, bool) {
+	// The code for a full context has to be exact as well, see ResponsesContextError.
+	if coded, tooLong := ResponsesContextError(payload); tooLong {
+		return coded, true
+	}
 	if len(payload) == 0 || !gjson.ValidBytes(payload) || !isOpenAIUpstreamCapacityShedEvent(payload) {
 		return payload, false
 	}

@@ -73,9 +73,6 @@ func (s *GeminiMessagesCompatService) ForwardAsResponses(ctx context.Context, c 
 				_ = writeNativeGeminiResponsesError(c, http.StatusInternalServerError, "api_error", geminiCustomCodeSkippedClientMessage)
 			})
 		}
-		if c.Writer.Written() {
-			return nil, writeNativeGeminiResponsesError(c, mapUpstreamStatusCode(resp.StatusCode), "upstream_error", "Upstream request failed")
-		}
 		return nil, s.writeGeminiChatCompletionsMappedError(c, account, resp.StatusCode, requestID, raw)
 	}
 	responseID := "resp_" + randomHex(16)

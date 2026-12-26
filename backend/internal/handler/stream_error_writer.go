@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -61,7 +62,7 @@ func (w *streamErrorWriter) begin() {
 
 func (w *streamErrorWriter) Write(body []byte) (int, error) {
 	w.begin()
-	if w.failed.CompareAndSwap(true, false) {
+	if w.failed.CompareAndSwap(true, false) || w.startStreamForCodex(body) {
 		if err := w.writeErrorEvent(body); err != nil {
 			return 0, err
 		}
@@ -80,13 +81,48 @@ func (w *streamErrorWriter) WriteString(body string) (int, error) {
 	return w.Write([]byte(body))
 }
 
-// tellPromptTooLong rewrites the error for a Claude client whose chat no longer fits,
-// whichever provider refused it.
+// startStreamForCodex opens the stream that Codex asked for, if the provider's context is
+// full. Before version 0.169, Codex shortened a chat only after a stream that failed.
+func (w *streamErrorWriter) startStreamForCodex(body []byte) bool {
+	if !w.isErrorReply(body) || !w.c.GetBool(opsStreamKey) || !isCodex(w.c) {
+		return false
+	}
+	if _, tooLong := service.ResponsesContextError(body); !tooLong {
+		return false
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.ResponseWriter.WriteHeader(http.StatusOK)
+	return true
+}
+
+func (w *streamErrorWriter) isErrorReply(body []byte) bool {
+	return bytes.HasPrefix(body, []byte("{")) && w.Status() >= http.StatusBadRequest && !w.Written()
+}
+
+func isCodex(c *gin.Context) bool {
+	return inboundIsResponses(c) && openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
+}
+
+// tellPromptTooLong rewrites the error for a client whose chat no longer fits, whichever
+// provider refused it, so that Claude Code or Codex can shorten the chat by itself.
 func (w *streamErrorWriter) tellPromptTooLong(body []byte) ([]byte, bool) {
+	if event, failed := bytes.CutPrefix(body, []byte("event: response.failed\ndata: ")); failed {
+		data, rest, _ := bytes.Cut(event, []byte("\n"))
+		data, tooLong := service.ResponsesContextError(data)
+		return slices.Concat(body[:len(body)-len(event)], data, []byte("\n"), rest), tooLong
+	}
 	const name = "event: error\ndata: "
 	reply, isEvent := bytes.CutPrefix(body, []byte(name))
-	if !isEvent && (!bytes.HasPrefix(body, []byte("{")) || w.Status() < http.StatusBadRequest || w.Written()) {
+	if !isEvent && !w.isErrorReply(body) {
 		return nil, false
+	}
+	if !isEvent && isCodex(w.c) {
+		told, tooLong := service.ResponsesContextError(body)
+		if tooLong {
+			w.ResponseWriter.WriteHeader(http.StatusBadRequest)
+		}
+		return told, tooLong
 	}
 	if GetInboundEndpoint(w.c) != EndpointMessages {
 		return nil, false

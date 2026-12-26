@@ -63,6 +63,21 @@ func ClaudeSizeError(reply []byte) ([]byte, int) {
 	return reply, status
 }
 
+// ResponsesContextError gives the error of a full context the code that OpenAI has for it,
+// in an error reply or in a response.failed event. Codex shortens a chat by itself only
+// after this code.
+func ResponsesContextError(payload []byte) ([]byte, bool) {
+	path := "error"
+	if gjson.GetBytes(payload, "response.error").Exists() {
+		path = "response.error"
+	}
+	if !isOpenAIContextWindowError(gjson.GetBytes(payload, path+".message").String(), nil) {
+		return nil, false
+	}
+	payload, err := sjson.SetBytes(payload, path+".code", "context_length_exceeded")
+	return payload, err == nil
+}
+
 func claudePromptTooLongMessage(message string) (string, bool) {
 	if !isOpenAIContextWindowError(message, nil) {
 		return "", false
