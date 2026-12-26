@@ -318,8 +318,11 @@ can leave the running application attached to the removed directory.
 runs preflight against Docker's merged non-interpolated ownership model and its
 interpolated runtime model, pulls the
 digest-addressed image, verifies its repository digest, and persists the prepared
-identity. It does not change the active deployment. Every Compose command uses
-the policy's full ordered file set.
+identity. A successful prepare leaves the active deployment running. If the
+updater cannot save the final audit or state, it enters `critical` and tries
+to stop the application, even during prepare. Verify the actual container
+state before proceeding. Every Compose command uses the policy's full ordered
+file set.
 
 Deployment-structure failures expose only a fixed safe reason after
 `deployment structure check failed:`: `compose-file`, `environment-file`,
@@ -426,14 +429,26 @@ polling after repeated connection failures and points to this host workflow:
 
 ```bash
 sudo curl --fail --unix-socket /run/sub2api-rework-updater/updater.sock \
+  http://updater/v1/status
+sudo curl --fail --unix-socket /run/sub2api-rework-updater/updater.sock \
   http://updater/v1/recovery
 ```
 
-Read the recorded source version and rescue identity. Submit a JSON request to
-`http://updater/v1/recover` over the same socket containing `version`,
-`actor: "admin:<operator-id>"`, and the **exact returned confirmation**. Stage 2
-is never submitted automatically. Socket access is a privileged host boundary;
-the actor is an audit label, not independent host authentication.
+1. Wait for `busy` to be false. If either read fails, recovery returns JSON
+   `null` (even with HTTP 200), or `source_version` and `rollback_version` do
+   not match the intended source, stop. Follow [Emergency Recovery](#emergency-recovery).
+2. If the recorded backup qualifies for this incident but you still need a
+   rescue, send a JSON `POST /v1/prepare_recovery` over the same socket. Set
+   `version` to the source version, `actor` to `admin:<operator-id>`, and
+   `confirmation` to `PREPARE RECOVERY <version>`. HTTP 202 means the operation
+   has started. Check both endpoints again after it finishes.
+3. Proceed only with `busy: false`, a verified rescue `operation_id` and
+   `rescue_sha256`, and a nonempty `confirmation` for this recovery. Review
+   which writes the restore would undo. If you approve the restore, send a JSON
+   `POST /v1/recover` with the source `version`, the same `actor`, and the
+   **exact returned confirmation**. The updater never submits Stage 2 automatically.
+
+Socket access is privileged. The actor identifies the operator in the audit log.
 
 If recovery stops during database recreation or restore, it preserves the
 original rescue and rotates consent for retry. A schema number alone does not
@@ -495,10 +510,18 @@ and the deployment directory before changing anything. Inspect the bounded
 updater audit and Docker service state locally; service logs remain in the
 systemd journal and are not exposed in the UI.
 
-Do not prepare or install another release while state is `critical`. Use the
-two-stage recovery operation above; a new install would replace the metadata needed for
-the current incident. Do not edit updater state, migration records, images, or
-database contents by hand to simulate recovery.
+Do not prepare or install another release while state is `critical`. Check
+`/v1/status` and `/v1/recovery` from an independent host session as described
+above. Accepting an install clears the previous rollback target before the
+new backup exists. An interruption in that window can leave the application
+stopped with no eligible backup, even when older dumps remain on disk.
+
+If recovery returns `null`, the target is missing or mismatched, or backup
+validation fails, leave the application stopped, preserve the database and all
+dumps, and have the operator review the incident before choosing a restore
+point. Never substitute an older dump or edit updater state, migration records,
+images or database contents to force recovery. Use the two stages above only
+when the updater has a valid backup for this incident.
 
 ## Disable The Updater
 
