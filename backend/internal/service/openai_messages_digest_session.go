@@ -56,13 +56,12 @@ func (s *OpenAIGatewayService) findOpenAICompatAnthropicDigestPromptCacheKey(acc
 	for {
 		if raw, ok := s.openaiCompatAnthropicDigestSessions.Load(ns + chain); ok {
 			if binding, ok := raw.(openAICompatAnthropicDigestBinding); ok {
-				if binding.ExpiresAt.IsZero() || time.Now().Before(binding.ExpiresAt) {
-					if key := strings.TrimSpace(binding.PromptCacheKey); key != "" {
-						return key, chain
-					}
+				key := strings.TrimSpace(binding.PromptCacheKey)
+				if key != "" && (binding.ExpiresAt.IsZero() || time.Now().Before(binding.ExpiresAt)) {
+					return key, chain
 				}
+				s.openaiCompatAnthropicDigestSessions.CompareAndDelete(ns+chain, binding)
 			}
-			s.openaiCompatAnthropicDigestSessions.Delete(ns + chain)
 		}
 		i := strings.LastIndex(chain, "-")
 		if i < 0 {
@@ -80,14 +79,21 @@ func (s *OpenAIGatewayService) bindOpenAICompatAnthropicDigestPromptCacheKey(acc
 	if ns == "" {
 		return
 	}
+	now := time.Now()
 	binding := openAICompatAnthropicDigestBinding{
 		PromptCacheKey: strings.TrimSpace(promptCacheKey),
-		ExpiresAt:      time.Now().Add(s.openAIWSResponseStickyTTL()),
+		ExpiresAt:      now.Add(s.openAIWSResponseStickyTTL()),
 	}
 	s.openaiCompatAnthropicDigestSessions.Store(ns+digestChain, binding)
 	if oldDigestChain != "" && oldDigestChain != digestChain {
-		s.openaiCompatAnthropicDigestSessions.Delete(ns + oldDigestChain)
+		// Another request may have rebound the prefix while this one ran.
+		oldKey := ns + oldDigestChain
+		raw, _ := s.openaiCompatAnthropicDigestSessions.Load(oldKey)
+		if old, ok := raw.(openAICompatAnthropicDigestBinding); ok && old.PromptCacheKey == binding.PromptCacheKey {
+			s.openaiCompatAnthropicDigestSessions.CompareAndDelete(oldKey, old)
+		}
 	}
+	s.sweepOpenAICompatSessions(now)
 }
 
 func promptCacheKeyFromAnthropicDigest(digestChain string) string {
