@@ -650,6 +650,21 @@ describe('user KeysView column settings', () => {
       expect(optionIds(wrapper)).toEqual([6])
     })
 
+    it('chooses the group when the provider has only one', async () => {
+      vi.mocked(keysAPI.create).mockReset().mockResolvedValue(createApiKey())
+      const wrapper = await openCreate()
+      expect(groupSelect(wrapper).props('modelValue')).toBe(1)
+      await chooseProvider(wrapper, 'domestic')
+      expect(groupSelect(wrapper).props('modelValue')).toBeNull()
+      await chooseProvider(wrapper, 'openai')
+      expect(groupSelect(wrapper).props('modelValue')).toBe(2)
+
+      await wrapper.get('[data-testid="key-form-name"]').setValue('My key')
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(vi.mocked(keysAPI.create).mock.calls[0].slice(0, 2)).toEqual(['My key', 2])
+    })
+
     it('shows the empty state when no groups are available', async () => {
       getAvailableGroups.mockResolvedValue([])
       const wrapper = await openCreate()
@@ -675,7 +690,7 @@ describe('user KeysView column settings', () => {
       await wrapper.get('[data-test="close-dialog"]').trigger('click')
       await wrapper.get('[data-testid="keys-create-btn"]').trigger('click')
       expect(optionIds(wrapper)).toEqual([1])
-      expect(groupSelect(wrapper).props('modelValue')).toBeNull()
+      expect(groupSelect(wrapper).props('modelValue')).toBe(1)
       await wrapper.get('[data-test="close-dialog"]').trigger('click')
       await openRowMenu(wrapper)
       await getButtonByText(wrapper, 'common.edit').trigger('click')

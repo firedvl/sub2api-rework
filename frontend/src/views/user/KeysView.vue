@@ -1404,10 +1404,13 @@ const formGroupOptions = computed(() => showEditModal.value
   : groupOptions.value.filter((group) => getKeyGroupProvider(group.platform) === createProvider.value)
 )
 
+// A provider with a single group leaves nothing to choose.
+const onlyGroupId = () => formGroupOptions.value.length === 1 ? formGroupOptions.value[0].value : null
+
 const selectCreateProvider = (provider: KeyGroupProvider) => {
   if (createProvider.value === provider) return
   createProvider.value = provider
-  formData.value.group_id = null
+  formData.value.group_id = onlyGroupId()
 }
 
 // Also handles groups arriving after the create dialog has already opened.
@@ -1417,7 +1420,7 @@ watch([showCreateModal, createProviderOptions], ([isOpen, providers], [wasOpen])
     selectCreateProvider(providers.find((provider) => provider.count > 0)?.value ?? 'anthropic')
   }
   if (!formGroupOptions.value.some((group) => group.value === formData.value.group_id)) {
-    formData.value.group_id = null
+    formData.value.group_id = onlyGroupId()
   }
 })
 

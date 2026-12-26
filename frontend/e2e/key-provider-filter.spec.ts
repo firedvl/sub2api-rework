@@ -6,7 +6,7 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     await seedSession(page, 'user')
     await installOperatorApiMock(page, 'user')
-    const groups = ['anthropic', 'openai', 'deepseek', 'composite'].map((platform, index) => ({
+    const groups = ['anthropic', 'openai', 'openai', 'deepseek', 'composite'].map((platform, index) => ({
       id: index + 1, name: `Group ${index + 1}`, platform, subscription_type: 'standard',
       rate_multiplier: 1, peak_rate_enabled: false,
     }))
@@ -25,12 +25,14 @@ for (const width of [390, 1280]) {
     const dialog = page.getByRole('dialog', { name: 'Create API Key', exact: true })
     await dialog.getByTestId('key-form-name').fill('Provider fixture')
     const group = dialog.getByTestId('key-form-group')
+    // Anthropic has one group, so it is chosen already.
+    await expect(group).toContainText('Group 1')
     await group.click()
     await expect(page.getByRole('option', { name: /Group 1/ })).toHaveCount(1)
     await expect(page.getByRole('option', { name: /Group 2/ })).toHaveCount(0)
     await page.getByRole('option', { name: /Group 1/ }).click()
-    await dialog.getByText('OpenAI (1)', { exact: true }).click()
-    const openAI = dialog.getByRole('radio', { name: 'OpenAI (1)', exact: true })
+    await dialog.getByText('OpenAI (2)', { exact: true }).click()
+    const openAI = dialog.getByRole('radio', { name: 'OpenAI (2)', exact: true })
     await expect(openAI).toBeChecked()
     await openAI.focus()
     await page.keyboard.press('ArrowLeft')
