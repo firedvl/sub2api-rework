@@ -23,14 +23,15 @@ var (
 )
 
 const (
-	outboxEventTimeout                    = 2 * time.Minute
-	schedulerOutboxCleanupBatch           = 5000
-	schedulerGroupLifecycleTimeout        = 30 * time.Second
-	schedulerGroupLifecycleLeaseTTL       = 60 * time.Second
-	schedulerGroupLifecycleReleaseTimeout = 2 * time.Second
-	outboxRebuildRetryBaseDelay           = 5 * time.Second
-	outboxRebuildRetryMaxDelay            = 5 * time.Minute
-	outboxMaxIDErrorLogSampleInterval     = time.Minute
+	outboxEventTimeout                = 2 * time.Minute
+	schedulerOutboxCleanupBatch       = 5000
+	schedulerGroupLifecycleTimeout    = 30 * time.Second
+	schedulerGroupLifecycleLeaseTTL   = 60 * time.Second
+	schedulerLockReleaseTimeout       = 2 * time.Second
+	schedulerBucketLockTTL            = 30 * time.Second
+	outboxRebuildRetryBaseDelay       = 5 * time.Second
+	outboxRebuildRetryMaxDelay        = 5 * time.Minute
+	outboxMaxIDErrorLogSampleInterval = time.Minute
 )
 
 // batchSeenKey tracks completed per-platform rebuilds and group lifecycle work
@@ -124,8 +125,8 @@ type SchedulerSnapshotService struct {
 	accountRepo                  AccountRepository
 	groupRepo                    GroupRepository
 	cfg                          *config.Config
-	stopCh                       chan struct{}
-	stopOnce                     sync.Once
+	workerCtx                    context.Context
+	stopWorkers                  context.CancelFunc
 	wg                           sync.WaitGroup
 	fallbackLimit                *fallbackLimiter
 	lagMu                        sync.Mutex
@@ -156,13 +157,15 @@ func NewSchedulerSnapshotService(
 	if cfg != nil {
 		maxQPS = cfg.Gateway.Scheduling.DbFallbackMaxQPS
 	}
+	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	return &SchedulerSnapshotService{
 		cache:         cache,
 		outboxRepo:    outboxRepo,
 		accountRepo:   accountRepo,
 		groupRepo:     groupRepo,
 		cfg:           cfg,
-		stopCh:        make(chan struct{}),
+		workerCtx:     workerCtx,
+		stopWorkers:   stopWorkers,
 		fallbackLimit: newFallbackLimiter(maxQPS),
 	}
 }
@@ -201,9 +204,7 @@ func (s *SchedulerSnapshotService) Stop() {
 	if s == nil {
 		return
 	}
-	s.stopOnce.Do(func() {
-		close(s.stopCh)
-	})
+	s.stopWorkers()
 	s.wg.Wait()
 }
 
@@ -347,18 +348,9 @@ func (s *SchedulerSnapshotService) UpdateAccountInCache(ctx context.Context, acc
 }
 
 func (s *SchedulerSnapshotService) runInitialRebuild() {
-	if s.cache == nil {
-		return
+	if err := s.triggerFullRebuild("startup"); err != nil && s.workerCtx.Err() == nil {
+		logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] rebuild startup failed: %v", err)
 	}
-	_ = s.coalesceFullRebuild(func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if err := s.rebuildFullSnapshot(ctx, "startup"); err != nil {
-			logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] rebuild startup failed: %v", err)
-			return err
-		}
-		return nil
-	})
 }
 
 func (s *SchedulerSnapshotService) runOutboxWorker(interval time.Duration) {
@@ -370,7 +362,7 @@ func (s *SchedulerSnapshotService) runOutboxWorker(interval time.Duration) {
 		select {
 		case <-ticker.C:
 			s.pollOutbox()
-		case <-s.stopCh:
+		case <-s.workerCtx.Done():
 			return
 		}
 	}
@@ -383,20 +375,20 @@ func (s *SchedulerSnapshotService) runFullRebuildWorker(interval time.Duration) 
 	for {
 		select {
 		case <-ticker.C:
-			if err := s.triggerFullRebuild("interval"); err != nil {
+			if err := s.triggerFullRebuild("interval"); err != nil && s.workerCtx.Err() == nil {
 				logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] full rebuild failed: %v", err)
 			}
-		case <-s.stopCh:
+		case <-s.workerCtx.Done():
 			return
 		}
 	}
 }
 
 func (s *SchedulerSnapshotService) pollOutbox() {
-	if s.outboxRepo == nil || s.cache == nil {
+	if s.outboxRepo == nil || s.cache == nil || s.workerCtx.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.workerCtx, 10*time.Second)
 	defer cancel()
 
 	watermark, err := s.cache.GetOutboxWatermark(ctx)
@@ -418,9 +410,13 @@ func (s *SchedulerSnapshotService) pollOutbox() {
 		return
 	}
 
+	// Each event has its own budget. Shutdown leaves the whole batch for replay.
 	seen := make(map[batchSeenKey]struct{})
 	for _, event := range events {
-		eventCtx, cancel := context.WithTimeout(context.Background(), outboxEventTimeout)
+		if s.workerCtx.Err() != nil {
+			return
+		}
+		eventCtx, cancel := context.WithTimeout(s.workerCtx, outboxEventTimeout)
 		err := s.handleOutboxEvent(eventCtx, event, seen)
 		cancel()
 		if err != nil {
@@ -432,14 +428,21 @@ func (s *SchedulerSnapshotService) pollOutbox() {
 	lastID := events[len(events)-1].ID
 	var wmErr error
 	for i := range 3 {
-		wmCtx, wmCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if s.workerCtx.Err() != nil {
+			return
+		}
+		wmCtx, wmCancel := context.WithTimeout(s.workerCtx, 5*time.Second)
 		wmErr = s.cache.SetOutboxWatermark(wmCtx, lastID)
 		wmCancel()
 		if wmErr == nil {
 			break
 		}
 		if i < 2 {
-			time.Sleep(200 * time.Millisecond)
+			select {
+			case <-s.workerCtx.Done():
+				return
+			case <-time.After(200 * time.Millisecond):
+			}
 		}
 	}
 	if wmErr != nil {
@@ -450,7 +453,7 @@ func (s *SchedulerSnapshotService) pollOutbox() {
 
 	// 只有 watermark 成功推进后，当前批次才算已消费。延迟必须按下一条待消费事件计算，
 	// 否则本批次处理越慢，越容易误触发一次更慢的全量重建，形成正反馈。
-	lagCtx, lagCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	lagCtx, lagCancel := context.WithTimeout(s.workerCtx, 5*time.Second)
 	s.checkOutboxLag(lagCtx, lastID)
 	lagCancel()
 }
@@ -460,7 +463,7 @@ func (s *SchedulerSnapshotService) cleanupConsumedOutbox(watermark int64) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.workerCtx, 10*time.Second)
 	defer cancel()
 
 	lease, acquired, err := s.outboxRepo.TryAcquireCleanupLock(ctx)
@@ -473,7 +476,7 @@ func (s *SchedulerSnapshotService) cleanupConsumedOutbox(watermark int64) {
 	}
 	defer lease.Release()
 
-	for {
+	for ctx.Err() == nil {
 		deleted, err := s.outboxRepo.DeleteConsumedUpTo(ctx, watermark, schedulerOutboxCleanupBatch)
 		if err != nil {
 			logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] outbox cleanup failed: watermark=%d err=%v", watermark, err)
@@ -817,7 +820,7 @@ func (s *SchedulerSnapshotService) prepareGroupLifecycle(ctx context.Context, gr
 
 func (s *SchedulerSnapshotService) releaseGroupLifecycleLease(lease SchedulerGroupLifecycleLease) error {
 	// 请求取消后仍需尝试释放自己的租约，因此使用独立且有界的后台上下文。
-	releaseCtx, cancel := context.WithTimeout(context.Background(), schedulerGroupLifecycleReleaseTimeout)
+	releaseCtx, cancel := context.WithTimeout(context.Background(), schedulerLockReleaseTimeout)
 	defer cancel()
 	return s.cache.ReleaseGroupLifecycleLease(releaseCtx, lease)
 }
@@ -930,6 +933,9 @@ func (s *SchedulerSnapshotService) prepareBucketWriteTasks(ctx context.Context, 
 	tasks := make([]schedulerBucketWriteTask, 0, len(buckets))
 	var firstErr error
 	for _, bucket := range buckets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		token, err := s.cache.CaptureBucketWriteToken(ctx, bucket)
 		if err != nil {
 			if errors.Is(err, ErrSchedulerBucketRetired) || errors.Is(err, ErrSchedulerBucketWriteFenced) {
@@ -954,6 +960,9 @@ func (s *SchedulerSnapshotService) rebuildPreparedBucketTasks(
 ) error {
 	var firstErr error
 	for _, task := range tasks {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := s.rebuildBucketWithTokenPolicyAndQueryCache(ctx, task, reason, strict, queries); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -975,7 +984,8 @@ func (s *SchedulerSnapshotService) rebuildBucketWithTokenPolicyAndQueryCache(
 		return ErrSchedulerCacheNotReady
 	}
 	bucket := task.bucket
-	ok, err := s.cache.TryLockBucket(ctx, bucket, 30*time.Second)
+	expires := time.Now().Add(schedulerBucketLockTTL)
+	ok, err := s.cache.TryLockBucket(ctx, bucket, schedulerBucketLockTTL)
 	if err != nil {
 		return err
 	}
@@ -986,6 +996,17 @@ func (s *SchedulerSnapshotService) rebuildBucketWithTokenPolicyAndQueryCache(
 		return nil
 	}
 	defer func() {
+		// Unlock deletes by key. A replacement worker may own it after expiry.
+		remaining := time.Until(expires)
+		if remaining <= 0 {
+			return
+		}
+		if ctx.Err() != nil {
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(remaining, schedulerLockReleaseTimeout))
+			defer cancel()
+			_ = s.cache.UnlockBucket(releaseCtx, bucket)
+			return
+		}
 		_ = s.cache.UnlockBucket(ctx, bucket)
 	}()
 
@@ -1049,7 +1070,10 @@ func (s *SchedulerSnapshotService) triggerFullRebuild(reason string) error {
 		return ErrSchedulerCacheNotReady
 	}
 	return s.coalesceFullRebuild(func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		if err := s.workerCtx.Err(); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(s.workerCtx, 2*time.Minute)
 		defer cancel()
 		return s.rebuildFullSnapshot(ctx, reason)
 	})
