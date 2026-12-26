@@ -2584,7 +2584,7 @@ func supportsOpenAIReasoningEffortMax(model string) bool {
 	if isOpenAIGPT6Model(model) || isOpenAIGPT56Model(model) {
 		return true
 	}
-	if efforts, ok := effortsOfAlwaysThinkingModel(model); ok && slices.Contains(efforts, "max") {
+	if known := findAlwaysThinkingModel(model); known != nil && slices.Contains(known.efforts, "max") {
 		return true
 	}
 

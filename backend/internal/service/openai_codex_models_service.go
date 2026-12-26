@@ -956,6 +956,17 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		descriptor.MaxContextWindow = configuredCodexDeepSeekV4Context
 	}
 
+	if model := findAlwaysThinkingModel(modelID); model != nil && model.efforts != nil {
+		standard := model.standard
+		descriptor.DefaultReasoningLevel = &standard
+		descriptor.SupportedReasoningLevels = nil
+		for _, effort := range model.efforts {
+			descriptor.SupportedReasoningLevels = append(descriptor.SupportedReasoningLevels,
+				configuredCodexReasoningLevel{Effort: effort, Description: configuredCodexReasoningLevelDescription(effort)})
+		}
+		descriptor.SupportsParallelToolCalls = true
+	}
+
 	if isGrokCodexModel(modelID) {
 		descriptor.DisplayName = grokCodexDisplayName(modelID)
 		descriptor.Description = "Grok coding and reasoning model routed through Sub2API."
