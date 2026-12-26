@@ -209,18 +209,17 @@ func (c *batchSnapshotCache) CaptureBucketWriteToken(_ context.Context, bucket S
 	return token, nil
 }
 
-func (c *batchSnapshotCache) TryLockBucket(_ context.Context, bucket SchedulerBucket, _ time.Duration) (bool, error) {
+func (c *batchSnapshotCache) TryLockBucket(_ context.Context, bucket SchedulerBucket, _ time.Duration) (func(context.Context) error, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.locks[bucket]++
 	if err := c.lockErrors[bucket]; err != nil {
-		return false, err
+		return nil, err
 	}
-	return !c.lockBusy[bucket], nil
-}
-
-func (c *batchSnapshotCache) UnlockBucket(context.Context, SchedulerBucket) error {
-	return nil
+	if c.lockBusy[bucket] {
+		return nil, nil
+	}
+	return func(context.Context) error { return nil }, nil
 }
 
 func (c *batchSnapshotCache) SetSnapshot(_ context.Context, bucket SchedulerBucket, token SchedulerBucketWriteToken, accounts []Account) error {
@@ -737,12 +736,8 @@ func (c *batchQueryBenchmarkCache) CaptureBucketWriteToken(_ context.Context, bu
 	return SchedulerBucketWriteToken{Bucket: bucket, Epoch: 1}, nil
 }
 
-func (c *batchQueryBenchmarkCache) TryLockBucket(context.Context, SchedulerBucket, time.Duration) (bool, error) {
-	return true, nil
-}
-
-func (c *batchQueryBenchmarkCache) UnlockBucket(context.Context, SchedulerBucket) error {
-	return nil
+func (c *batchQueryBenchmarkCache) TryLockBucket(context.Context, SchedulerBucket, time.Duration) (func(context.Context) error, error) {
+	return func(context.Context) error { return nil }, nil
 }
 
 var batchQueryBenchmarkAccountCount int

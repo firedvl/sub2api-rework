@@ -104,12 +104,8 @@ func (c *retirementRaceCache) ReopenBucket(_ context.Context, bucket SchedulerBu
 	return SchedulerBucketWriteToken{Bucket: bucket, Epoch: c.epochs[key]}, nil
 }
 
-func (c *retirementRaceCache) TryLockBucket(context.Context, SchedulerBucket, time.Duration) (bool, error) {
-	return true, nil
-}
-
-func (c *retirementRaceCache) UnlockBucket(context.Context, SchedulerBucket) error {
-	return nil
+func (c *retirementRaceCache) TryLockBucket(context.Context, SchedulerBucket, time.Duration) (func(context.Context) error, error) {
+	return func(context.Context) error { return nil }, nil
 }
 
 func (c *retirementRaceCache) ListBuckets(context.Context) ([]SchedulerBucket, error) {

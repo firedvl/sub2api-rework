@@ -145,21 +145,22 @@ func (c *groupLifecycleTestCache) ListBuckets(ctx context.Context) ([]SchedulerB
 	return c.retirementRaceCache.ListBuckets(ctx)
 }
 
-func (c *groupLifecycleTestCache) TryLockBucket(_ context.Context, _ SchedulerBucket, ttl time.Duration) (bool, error) {
+func (c *groupLifecycleTestCache) TryLockBucket(_ context.Context, _ SchedulerBucket, ttl time.Duration) (func(context.Context) error, error) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 	c.bucketLockTTLs = append(c.bucketLockTTLs, ttl)
 	if c.bucketLockErr != nil {
-		return false, c.bucketLockErr
+		return nil, c.bucketLockErr
 	}
-	return !c.bucketLockBusy, nil
-}
-
-func (c *groupLifecycleTestCache) UnlockBucket(context.Context, SchedulerBucket) error {
-	c.stateMu.Lock()
-	c.unlockCalls++
-	c.stateMu.Unlock()
-	return nil
+	if c.bucketLockBusy {
+		return nil, nil
+	}
+	return func(context.Context) error {
+		c.stateMu.Lock()
+		c.unlockCalls++
+		c.stateMu.Unlock()
+		return nil
+	}, nil
 }
 
 func (c *groupLifecycleTestCache) SetSnapshot(ctx context.Context, bucket SchedulerBucket, token SchedulerBucketWriteToken, accounts []Account) error {

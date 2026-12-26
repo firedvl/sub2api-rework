@@ -106,13 +106,17 @@ func TestSchedulerSnapshotStopInterruptsWatermarkRetry(t *testing.T) {
 type shutdownBucketCache struct {
 	outboxCleanupCache
 	unlocks int
+	budget  time.Duration
 }
 
-func (c *shutdownBucketCache) UnlockBucket(ctx context.Context, _ SchedulerBucket) error {
-	if ctx.Err() == nil {
-		c.unlocks++
-	}
-	return ctx.Err()
+func (c *shutdownBucketCache) TryLockBucket(context.Context, SchedulerBucket, time.Duration) (func(context.Context) error, error) {
+	return func(ctx context.Context) error {
+		if deadline, ok := ctx.Deadline(); ok && ctx.Err() == nil {
+			c.unlocks++
+			c.budget = time.Until(deadline)
+		}
+		return ctx.Err()
+	}, nil
 }
 
 type shutdownAccountRepo struct{ AccountRepository }
@@ -122,28 +126,17 @@ func (shutdownAccountRepo) ListSchedulableUngroupedByPlatform(ctx context.Contex
 	return nil, ctx.Err()
 }
 
-func TestSchedulerSnapshotStopReleasesOnlyUnexpiredBucket(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		elapsed time.Duration
-		unlocks int
-	}{
-		{"stopped", time.Second, 1},
-		{"expired", 30 * time.Second, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				cache := &shutdownBucketCache{}
-				svc := NewSchedulerSnapshotService(cache, nil, shutdownAccountRepo{}, nil, nil)
-				task := schedulerBucketWriteTask{bucket: SchedulerBucket{Platform: PlatformOpenAI, Mode: SchedulerModeSingle}}
-				svc.wg.Go(func() {
-					_ = svc.rebuildPreparedBucketTasks(svc.workerCtx, []schedulerBucketWriteTask{task}, "test", false, nil)
-				})
-				synctest.Wait()
-				time.Sleep(tc.elapsed)
-				svc.Stop()
-				require.Equal(t, tc.unlocks, cache.unlocks)
-			})
+func TestSchedulerSnapshotStopBoundsBucketRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := &shutdownBucketCache{}
+		svc := NewSchedulerSnapshotService(cache, nil, shutdownAccountRepo{}, nil, nil)
+		task := schedulerBucketWriteTask{bucket: SchedulerBucket{Platform: PlatformOpenAI, Mode: SchedulerModeSingle}}
+		svc.wg.Go(func() {
+			_ = svc.rebuildPreparedBucketTasks(svc.workerCtx, []schedulerBucketWriteTask{task}, "test", false, nil)
 		})
-	}
+		synctest.Wait()
+		svc.Stop()
+		require.Equal(t, 1, cache.unlocks)
+		require.Equal(t, 2*time.Second, cache.budget)
+	})
 }

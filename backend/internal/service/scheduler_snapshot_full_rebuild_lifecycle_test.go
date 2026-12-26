@@ -59,7 +59,7 @@ func (c *fullRebuildLifecycleCache) ListBuckets(ctx context.Context) ([]Schedule
 	return registered, nil
 }
 
-func (c *fullRebuildLifecycleCache) TryLockBucket(ctx context.Context, bucket SchedulerBucket, ttl time.Duration) (bool, error) {
+func (c *fullRebuildLifecycleCache) TryLockBucket(ctx context.Context, bucket SchedulerBucket, ttl time.Duration) (func(context.Context) error, error) {
 	c.mu.Lock()
 	busy := c.lockBusyOnce[bucket.String()]
 	if busy {
@@ -67,7 +67,7 @@ func (c *fullRebuildLifecycleCache) TryLockBucket(ctx context.Context, bucket Sc
 	}
 	c.mu.Unlock()
 	if busy {
-		return false, nil
+		return nil, nil
 	}
 	return c.groupLifecycleTestCache.TryLockBucket(ctx, bucket, ttl)
 }

@@ -64,12 +64,8 @@ func (c *outboxCleanupCache) UpdateLastUsed(ctx context.Context, updates map[int
 	return c.updateErr
 }
 
-func (c *outboxCleanupCache) TryLockBucket(ctx context.Context, bucket SchedulerBucket, ttl time.Duration) (bool, error) {
-	return true, nil
-}
-
-func (c *outboxCleanupCache) UnlockBucket(ctx context.Context, bucket SchedulerBucket) error {
-	return nil
+func (c *outboxCleanupCache) TryLockBucket(ctx context.Context, bucket SchedulerBucket, ttl time.Duration) (func(context.Context) error, error) {
+	return func(context.Context) error { return nil }, nil
 }
 
 func (c *outboxCleanupCache) ListBuckets(ctx context.Context) ([]SchedulerBucket, error) {

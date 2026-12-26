@@ -38,8 +38,8 @@ const (
 )
 
 const (
-	schedulerGroupLifecycleLockPrefix      = "sched:group:lifecycle-lock:"
-	schedulerGroupLifecycleOwnerTokenBytes = 16
+	schedulerGroupLifecycleLockPrefix = "sched:group:lifecycle-lock:"
+	schedulerLockOwnerTokenBytes      = 16
 )
 
 var updateSchedulerLastUsedScript = redis.NewScript(`
@@ -159,7 +159,7 @@ return currentEpoch
 `)
 
 	// 释放租约必须先比较所有者令牌再删除，过期持有者的延迟释放不能误删继任租约。
-	releaseGroupLifecycleLeaseScript = redis.NewScript(`
+	releaseSchedulerLockScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
 end
@@ -366,7 +366,7 @@ func (c *schedulerCache) TryAcquireGroupLifecycleLease(ctx context.Context, grou
 	if ttl <= 0 {
 		return service.SchedulerGroupLifecycleLease{}, false, fmt.Errorf("%w: ttl must be positive", service.ErrSchedulerGroupLifecycleLeaseInvalid)
 	}
-	ownerToken, err := newSchedulerGroupLifecycleOwnerToken()
+	ownerToken, err := newSchedulerLockOwnerToken()
 	if err != nil {
 		return service.SchedulerGroupLifecycleLease{}, false, err
 	}
@@ -384,7 +384,7 @@ func (c *schedulerCache) ReleaseGroupLifecycleLease(ctx context.Context, lease s
 	if !lease.ValidFor(lease.GroupID) {
 		return service.ErrSchedulerGroupLifecycleLeaseInvalid
 	}
-	result, err := releaseGroupLifecycleLeaseScript.Run(
+	result, err := releaseSchedulerLockScript.Run(
 		ctx,
 		c.rdb,
 		[]string{schedulerGroupLifecycleLockKey(lease.GroupID)},
@@ -402,10 +402,10 @@ func (c *schedulerCache) ReleaseGroupLifecycleLease(ctx context.Context, lease s
 	return nil
 }
 
-func newSchedulerGroupLifecycleOwnerToken() (string, error) {
-	raw := make([]byte, schedulerGroupLifecycleOwnerTokenBytes)
+func newSchedulerLockOwnerToken() (string, error) {
+	raw := make([]byte, schedulerLockOwnerTokenBytes)
 	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("generate scheduler group lifecycle owner token: %w", err)
+		return "", fmt.Errorf("generate scheduler lock owner token: %w", err)
 	}
 	return hex.EncodeToString(raw), nil
 }
@@ -655,14 +655,22 @@ func (c *schedulerCache) UpdateLastUsed(ctx context.Context, updates map[int64]t
 	return err
 }
 
-func (c *schedulerCache) TryLockBucket(ctx context.Context, bucket service.SchedulerBucket, ttl time.Duration) (bool, error) {
+func (c *schedulerCache) TryLockBucket(ctx context.Context, bucket service.SchedulerBucket, ttl time.Duration) (func(context.Context) error, error) {
+	if ttl <= 0 {
+		return nil, fmt.Errorf("scheduler bucket lock ttl must be positive")
+	}
+	owner, err := newSchedulerLockOwnerToken()
+	if err != nil {
+		return nil, err
+	}
 	key := schedulerBucketKey(schedulerLockPrefix, bucket)
-	return c.rdb.SetNX(ctx, key, time.Now().UnixNano(), ttl).Result()
-}
-
-func (c *schedulerCache) UnlockBucket(ctx context.Context, bucket service.SchedulerBucket) error {
-	key := schedulerBucketKey(schedulerLockPrefix, bucket)
-	return c.rdb.Del(ctx, key).Err()
+	acquired, err := c.rdb.SetNX(ctx, key, owner, ttl).Result()
+	if err != nil || !acquired {
+		return nil, err
+	}
+	return func(releaseCtx context.Context) error {
+		return releaseSchedulerLockScript.Run(releaseCtx, c.rdb, []string{key}, owner).Err()
+	}, nil
 }
 
 func (c *schedulerCache) ListBuckets(ctx context.Context) ([]service.SchedulerBucket, error) {

@@ -28,11 +28,11 @@ func (c *schedulerFullRebuildTestCache) ListBuckets(context.Context) ([]Schedule
 	return nil, c.listErr
 }
 
-func (c *schedulerFullRebuildTestCache) TryLockBucket(context.Context, SchedulerBucket, time.Duration) (bool, error) {
+func (c *schedulerFullRebuildTestCache) TryLockBucket(context.Context, SchedulerBucket, time.Duration) (func(context.Context) error, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lockCalls++
-	return false, nil
+	return nil, nil
 }
 
 func (c *schedulerFullRebuildTestCache) CaptureBucketWriteToken(_ context.Context, bucket SchedulerBucket) (SchedulerBucketWriteToken, error) {

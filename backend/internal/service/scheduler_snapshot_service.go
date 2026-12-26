@@ -984,30 +984,20 @@ func (s *SchedulerSnapshotService) rebuildBucketWithTokenPolicyAndQueryCache(
 		return ErrSchedulerCacheNotReady
 	}
 	bucket := task.bucket
-	expires := time.Now().Add(schedulerBucketLockTTL)
-	ok, err := s.cache.TryLockBucket(ctx, bucket, schedulerBucketLockTTL)
+	release, err := s.cache.TryLockBucket(ctx, bucket, schedulerBucketLockTTL)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if release == nil {
 		if strict {
 			return fmt.Errorf("%w: bucket=%s", ErrSchedulerBucketRebuildBusy, bucket.String())
 		}
 		return nil
 	}
 	defer func() {
-		// Unlock deletes by key. A replacement worker may own it after expiry.
-		remaining := time.Until(expires)
-		if remaining <= 0 {
-			return
-		}
-		if ctx.Err() != nil {
-			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(remaining, schedulerLockReleaseTimeout))
-			defer cancel()
-			_ = s.cache.UnlockBucket(releaseCtx, bucket)
-			return
-		}
-		_ = s.cache.UnlockBucket(ctx, bucket)
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), schedulerLockReleaseTimeout)
+		defer cancel()
+		_ = release(releaseCtx)
 	}()
 
 	rebuildCtx, cancel := context.WithTimeout(ctx, 30*time.Second)

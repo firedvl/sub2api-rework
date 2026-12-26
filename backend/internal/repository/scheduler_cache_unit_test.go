@@ -963,11 +963,11 @@ func TestSchedulerCacheGroupLifecycleLeaseConcurrentAcquireSingleOwner(t *testin
 		}
 	}
 	require.Equal(t, 1, acquiredCount)
-	require.Len(t, owner.OwnerToken, schedulerGroupLifecycleOwnerTokenBytes*2)
+	require.Len(t, owner.OwnerToken, schedulerLockOwnerTokenBytes*2)
 	require.Equal(t, strings.ToLower(owner.OwnerToken), owner.OwnerToken)
 	decodedOwner, err := hex.DecodeString(owner.OwnerToken)
 	require.NoError(t, err)
-	require.Len(t, decodedOwner, schedulerGroupLifecycleOwnerTokenBytes)
+	require.Len(t, decodedOwner, schedulerLockOwnerTokenBytes)
 
 	require.NoError(t, cache.ReleaseGroupLifecycleLease(ctx, owner))
 	next, acquired, err := cache.TryAcquireGroupLifecycleLease(ctx, groupID, time.Minute)
@@ -976,6 +976,36 @@ func TestSchedulerCacheGroupLifecycleLeaseConcurrentAcquireSingleOwner(t *testin
 	require.True(t, next.ValidFor(groupID))
 	require.NotEqual(t, owner.OwnerToken, next.OwnerToken)
 	require.NoError(t, cache.ReleaseGroupLifecycleLease(ctx, next))
+}
+
+func TestSchedulerCacheBucketLockStaleReleaseCannotDeleteSuccessor(t *testing.T) {
+	for _, mode := range []string{"expired", "replaced"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			cache, mr := newSchedulerCacheUnitWithRedis(t)
+			bucket := service.SchedulerBucket{GroupID: 7, Platform: service.PlatformOpenAI, Mode: service.SchedulerModeSingle}
+			key := schedulerBucketKey(schedulerLockPrefix, bucket)
+			const ttl = 30 * time.Second
+			first, err := cache.TryLockBucket(ctx, bucket, ttl)
+			require.NoError(t, err)
+			require.NotNil(t, first)
+			require.Equal(t, ttl, mr.TTL(key))
+			if mode == "expired" {
+				mr.FastForward(ttl + time.Second)
+			} else {
+				mr.Del(key)
+			}
+			second, err := cache.TryLockBucket(ctx, bucket, ttl)
+			require.NoError(t, err)
+			require.NotNil(t, second)
+			require.NoError(t, first(ctx))
+			third, err := cache.TryLockBucket(ctx, bucket, ttl)
+			require.NoError(t, err)
+			require.Nil(t, third, "a stale unlock let a third worker enter the active rebuild")
+			require.NoError(t, second(ctx))
+			require.False(t, mr.Exists(key))
+		})
+	}
 }
 
 func TestSchedulerCacheGroupLifecycleLeaseStaleReleaseCannotDeleteSuccessor(t *testing.T) {
@@ -1035,9 +1065,9 @@ func TestSchedulerCacheGroupLifecycleLeaseWrongOwnerAndCrossGroupAreLost(t *test
 	require.NotEqual(t, first.OwnerToken, second.OwnerToken)
 
 	wrongOwner := first
-	wrongOwner.OwnerToken = strings.Repeat("0", schedulerGroupLifecycleOwnerTokenBytes*2)
+	wrongOwner.OwnerToken = strings.Repeat("0", schedulerLockOwnerTokenBytes*2)
 	if wrongOwner.OwnerToken == first.OwnerToken {
-		wrongOwner.OwnerToken = strings.Repeat("1", schedulerGroupLifecycleOwnerTokenBytes*2)
+		wrongOwner.OwnerToken = strings.Repeat("1", schedulerLockOwnerTokenBytes*2)
 	}
 	require.ErrorIs(t, cache.ReleaseGroupLifecycleLease(ctx, wrongOwner), service.ErrSchedulerGroupLifecycleLeaseLost)
 
