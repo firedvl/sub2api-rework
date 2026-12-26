@@ -460,6 +460,8 @@ const onDropdownKeyDown = (e: KeyboardEvent) => {
       break
     case 'Escape':
       e.preventDefault()
+      // The dialog around this field closes on the same key.
+      e.stopPropagation()
       isOpen.value = false
       triggerRef.value?.focus()
       break

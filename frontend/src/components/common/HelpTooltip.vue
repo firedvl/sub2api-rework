@@ -104,9 +104,11 @@ function onDocumentClick(event: MouseEvent) {
 }
 
 function onDocumentKeydown(event: KeyboardEvent) {
-  if (props.trigger !== 'click' && !props.interactive) return
+  if ((props.trigger !== 'click' && !props.interactive) || !show.value) return
   if (event.key === 'Escape') {
-    closeTooltip(props.interactive)
+    // The dialog around this text closes on the same key.
+    event.stopPropagation()
+    closeTooltip(tooltipRef.value?.contains(document.activeElement))
   }
 }
 
@@ -127,14 +129,14 @@ function updatePosition() {
 
 onMounted(() => {
   document.addEventListener('click', onDocumentClick, true)
-  document.addEventListener('keydown', onDocumentKeydown)
+  document.addEventListener('keydown', onDocumentKeydown, true)
   window.addEventListener('resize', onViewportChange)
   window.addEventListener('scroll', onViewportChange, true)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocumentClick, true)
-  document.removeEventListener('keydown', onDocumentKeydown)
+  document.removeEventListener('keydown', onDocumentKeydown, true)
   window.removeEventListener('resize', onViewportChange)
   window.removeEventListener('scroll', onViewportChange, true)
 })
