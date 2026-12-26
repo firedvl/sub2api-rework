@@ -1304,23 +1304,24 @@ func (s *BackupService) loadS3Config(ctx context.Context) (*BackupS3Config, erro
 }
 
 func (s *BackupService) getOrCreateStore(ctx context.Context, cfg *BackupS3Config) (BackupObjectStore, error) {
-	s.storeMu.Lock()
-	defer s.storeMu.Unlock()
-
-	if s.store != nil && s.s3Cfg != nil {
-		return s.store, nil
-	}
-
 	if cfg == nil {
 		return nil, ErrBackupS3NotConfigured
 	}
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
 
-	store, err := s.storeFactory(ctx, cfg)
+	// Another instance can rotate credentials without invalidating this process's cache.
+	if s.store != nil && s.s3Cfg != nil && *s.s3Cfg == *cfg {
+		return s.store, nil
+	}
+
+	settings := *cfg
+	store, err := s.storeFactory(ctx, &settings)
 	if err != nil {
 		return nil, err
 	}
 	s.store = store
-	s.s3Cfg = cfg
+	s.s3Cfg = &settings
 	return store, nil
 }
 

@@ -1007,6 +1007,35 @@ func TestBackupS3ReadFailurePreservesSettingsAndObjects(t *testing.T) {
 	require.Empty(t, cfg)
 }
 
+func TestBackupStoreTracksCurrentSettings(t *testing.T) {
+	svc := newTestBackupService(newMockSettingRepo(), &mockDumper{}, newMockObjectStore())
+	count := 0
+	svc.storeFactory = func(_ context.Context, cfg *BackupS3Config) (BackupObjectStore, error) {
+		count++
+		if cfg.Bucket == "offline" {
+			return nil, context.DeadlineExceeded
+		}
+		return newMockObjectStore(), nil
+	}
+	cfg := &BackupS3Config{Bucket: "first", AccessKeyID: "id", SecretAccessKey: "one"}
+	first, err := svc.getOrCreateStore(t.Context(), cfg)
+	require.NoError(t, err)
+	cfg.SecretAccessKey = "two"
+	next, err := svc.getOrCreateStore(t.Context(), cfg)
+	require.NoError(t, err)
+	require.NotSame(t, first, next)
+	same := *cfg
+	hit, err := svc.getOrCreateStore(t.Context(), &same)
+	require.NoError(t, err)
+	require.Same(t, next, hit)
+	require.Equal(t, 2, count)
+	cfg.Bucket = "offline"
+	_, err = svc.getOrCreateStore(t.Context(), cfg)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	_, err = svc.getOrCreateStore(t.Context(), nil)
+	require.ErrorIs(t, err, ErrBackupS3NotConfigured)
+}
+
 func TestBackupService_DeleteBackup(t *testing.T) {
 	repo := newMockSettingRepo()
 	seedS3Config(t, repo)
