@@ -1025,6 +1025,59 @@ describe('admin UsageView model audit export', () => {
     wrapper.unmount()
   })
 
+  it('keeps the starting user, dates and sort through workbook loading and paging', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const range = { user_id: 42, start_date: '2026-01-01', end_date: '2026-12-01' }
+    Object.assign(vm.filters, range)
+    exportList.mockImplementationOnce(async () => {
+      vm.filters.start_date = '2026-11-01'
+      vm.sortState.sort_order = 'asc'
+      return { items: Array(100).fill({ total_cost: 1 }), total: 101 }
+    })
+    const exporting = vm.exportToExcel()
+    vm.filters.user_id = 99
+    await exporting
+    expect(exportList.mock.calls.map(([params]) => params)).toEqual([1, 2].map(page =>
+      expect.objectContaining({ ...range, page, page_size: 100, exact_total: true, sort_order: 'desc' })
+    ))
+    expect(saveAs).toHaveBeenCalledWith(expect.any(Blob), 'usage_2026-01-01_to_2026-12-01.xlsx')
+    wrapper.unmount()
+  })
+
+  it('does not write the workbook when a later page is missing', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    exportList.mockResolvedValueOnce({ items: Array(100).fill({ total_cost: 1 }), total: 101 })
+      .mockResolvedValueOnce({ items: [], total: 100 })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await (wrapper.vm as any).exportToExcel()
+      expect(exportList).toHaveBeenCalledTimes(2)
+      expect(saveAs).not.toHaveBeenCalled()
+      expect((wrapper.vm as any).appStore.showError).toHaveBeenCalledWith('usage.exportFailed')
+    } finally {
+      log.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('cancels an in-flight workbook request quietly', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    exportList.mockImplementationOnce(async (_, { signal }) => {
+      vm.cancelExport()
+      signal.throwIfAborted()
+    })
+    await vm.exportToExcel()
+    expect(saveAs).not.toHaveBeenCalled()
+    expect(vm.appStore.showError).not.toHaveBeenCalled()
+    expect(vm.exportProgress.show).toBe(false)
+    wrapper.unmount()
+  })
+
 	it('exports requested, sent, response, and mismatch as separate admin columns', async () => {
 		const wrapper = mountRouteFilteredUsageView()
 		vi.advanceTimersByTime(120)
