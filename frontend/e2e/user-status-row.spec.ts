@@ -22,6 +22,7 @@ for (const width of [390, 1280]) {
     await page.route('**/api/v1/admin/users/42', route => {
       updates++
       if (updates === 3) return route.fulfill({ status: 503, json: { code: 503, message: 'Status update unavailable' } })
+      if (updates === 4) return route.fulfill({ status: 500, json: { code: 500, message: 'internal error' } })
       row.status = route.request().postDataJSON().status
       return route.fulfill({ json: { code: 0, data: { id: row.id, status: row.status, updated_at: '2026-10-01T00:00:00Z' } } })
     })
@@ -33,6 +34,10 @@ for (const width of [390, 1280]) {
     expect(listRequests).toBe(before)
     await expect(page.getByText(row.email, { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Enable', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Disable', exact: true })).toBeVisible()
+    expect(listRequests).toBe(before)
+    await page.getByRole('button', { name: 'Disable', exact: true }).click()
+    await expect(page.getByText('Status update unavailable', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Disable', exact: true })).toBeVisible()
     expect(listRequests).toBe(before)
     await page.getByRole('button', { name: 'Disable', exact: true }).click()
