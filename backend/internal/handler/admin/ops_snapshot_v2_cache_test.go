@@ -97,13 +97,61 @@ func newOpsSnapshotTest(t *testing.T) (*opsSnapshotRepo, *OpsHandler) {
 }
 
 func requestOpsSnapshot(ctx context.Context, h *OpsHandler, query, etag string) *httptest.ResponseRecorder {
+	return requestOpsWindow(ctx, h, "start_time=2026-01-01T00:00:00Z&end_time=2026-01-01T01:00:00Z"+query, etag)
+}
+
+func requestOpsWindow(ctx context.Context, h *OpsHandler, query, etag string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/?start_time=2026-01-01T00:00:00Z&end_time=2026-01-01T01:00:00Z"+query, nil)
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/?"+query, nil)
 	c.Request.Header.Set("If-None-Match", etag)
 	h.GetDashboardSnapshotV2(c)
 	c.Writer.WriteHeaderNow()
 	return w
+}
+
+func TestOpsSnapshotExplicitTimePrecision(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo, h := newOpsSnapshotTest(t)
+		results := make(chan *httptest.ResponseRecorder, 3)
+		for _, q := range []string{
+			"start_time=2026-01-01T00:00:00.1Z&end_time=2026-01-01T01:00:00.8Z",
+			"start_time=2026-01-01T00:00:00.2Z&end_time=2026-01-01T01:00:00.8Z",
+			"start_time=2026-01-01T00:00:00.2Z&end_time=2026-01-01T01:00:00.9Z",
+		} {
+			go func() { results <- requestOpsWindow(t.Context(), h, q, "") }()
+		}
+		synctest.Wait()
+		close(repo.release)
+		for range 3 {
+			require.Equal(t, http.StatusOK, (<-results).Code)
+		}
+		require.Equal(t, int32(9), repo.reads.Load())
+		equivalent := "start_time=2025-12-31T19:00:00.10-05:00&end_time=2025-12-31T20:00:00.80-05:00"
+		require.Equal(t, "hit", requestOpsWindow(t.Context(), h, equivalent, "").Header().Get("X-Snapshot-Cache"))
+		require.Equal(t, "miss", requestOpsWindow(t.Context(), h, "end_time=2026-01-01T01:00:00.81Z", "").Header().Get("X-Snapshot-Cache"))
+		require.Equal(t, int32(12), repo.reads.Load())
+	})
+}
+
+func TestOpsSnapshotRollingWindowReusesOnlyImplicitSeconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo, h := newOpsSnapshotTest(t)
+		close(repo.release)
+		query := func(q string) string {
+			return requestOpsWindow(t.Context(), h, q, "").Header().Get("X-Snapshot-Cache")
+		}
+		end := time.Now().UTC().Format(time.RFC3339)
+		time.Sleep(100 * time.Millisecond)
+		require.Equal(t, "miss", query("time_range=1h"))
+		time.Sleep(200 * time.Millisecond)
+		require.Equal(t, "hit", query("time_range=1h"))
+		require.Equal(t, "miss", query("end_time="+end))
+		require.Equal(t, "miss", query("start_time=1999-12-31T23:00:00Z"))
+		require.Equal(t, "miss", query("start_time=1999-12-31T23:00:00.1Z"))
+		require.Equal(t, "miss", query("start_time=1999-12-31T23:00:00.2Z"))
+		require.Equal(t, int32(15), repo.reads.Load())
+	})
 }
 
 func TestOpsSnapshotConcurrent(t *testing.T) {

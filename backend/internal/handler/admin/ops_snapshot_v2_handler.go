@@ -36,6 +36,8 @@ type opsDashboardSnapshotV2Response struct {
 type opsDashboardSnapshotV2CacheKey struct {
 	StartTime    string               `json:"start_time"`
 	EndTime      string               `json:"end_time"`
+	RollingStart bool                 `json:"rolling_start,omitempty"`
+	RollingEnd   bool                 `json:"rolling_end,omitempty"`
 	Platform     string               `json:"platform"`
 	GroupID      *int64               `json:"group_id"`
 	QueryMode    service.OpsQueryMode `json:"mode"`
@@ -76,9 +78,21 @@ func (h *OpsHandler) GetDashboardSnapshotV2(c *gin.Context) {
 	}
 	bucketSeconds := pickThroughputBucketSeconds(endTime.Sub(startTime))
 
+	// Only round bounds derived from now. Explicit times are database predicates.
+	rollingEnd := strings.TrimSpace(c.Query("end_time")) == ""
+	rollingStart := rollingEnd && strings.TrimSpace(c.Query("start_time")) == ""
+	keyStart, keyEnd := startTime.UTC(), endTime.UTC()
+	if rollingEnd {
+		keyEnd = keyEnd.Truncate(time.Second)
+		if rollingStart {
+			keyStart = keyStart.Truncate(time.Second)
+		}
+	}
 	keyRaw, _ := json.Marshal(opsDashboardSnapshotV2CacheKey{
-		StartTime:    startTime.UTC().Format(time.RFC3339),
-		EndTime:      endTime.UTC().Format(time.RFC3339),
+		StartTime:    keyStart.Format(time.RFC3339Nano),
+		EndTime:      keyEnd.Format(time.RFC3339Nano),
+		RollingStart: rollingStart,
+		RollingEnd:   rollingEnd,
 		Platform:     filter.Platform,
 		GroupID:      filter.GroupID,
 		QueryMode:    filter.QueryMode,
