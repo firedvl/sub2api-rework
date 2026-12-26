@@ -158,6 +158,20 @@ describe('admin DashboardView', () => {
     getBatchUsage.mockResolvedValue({ usage: {}, errors: {} })
   })
 
+  it.each([
+    { name: 'empty', accounts: [], expected: 'admin.accounts.noAccountsYet' },
+    { name: 'disabled', accounts: [createAccount(1, 'Disabled', { status: 'inactive', schedulable: false })], expected: '1 admin.viz.states.disabled' },
+    { name: 'healthy', accounts: [createAccount(1, 'Ready')], expected: 'admin.viz.allHealthy' },
+  ])('reports the $name fleet state after a successful load', async ({ accounts, expected }) => {
+    listAccounts.mockResolvedValue({ items: accounts, total: accounts.length, page: 1, page_size: 1000, pages: 1 })
+    const wrapper = mountDashboard()
+    await flushPromises()
+    const attention = wrapper.get('[aria-labelledby="overview-attention"]')
+    expect(attention.text()).toContain(expected)
+    if (expected !== 'admin.viz.allHealthy') expect(attention.text()).not.toContain('admin.viz.allHealthy')
+    wrapper.unmount()
+  })
+
   it('requests one hourly snapshot for the last two days and the latest requests', async () => {
     mountDashboard()
     await flushPromises()

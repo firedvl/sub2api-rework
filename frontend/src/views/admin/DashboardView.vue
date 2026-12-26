@@ -111,6 +111,18 @@
           <div v-else-if="fleet.loading.value && !fleet.accounts.value.length" class="viz-state" role="status">
             <LoadingSpinner size="sm" />
           </div>
+          <div v-else-if="!fleet.accounts.value.length" class="viz-state">
+            <span>{{ t('admin.accounts.noAccountsYet') }}</span>
+            <RouterLink class="viz-link" to="/admin/accounts">
+              {{ t('nav.accounts') }} <Icon name="arrowRight" size="xs" />
+            </RouterLink>
+          </div>
+          <div v-else-if="!attention.length && !statusCounts.active" class="viz-state">
+            <RouterLink class="viz-link" :to="accountStatusLink('disabled')">
+              {{ statusCounts.disabled }} {{ t('admin.viz.states.disabled') }}
+              <Icon name="arrowRight" size="xs" />
+            </RouterLink>
+          </div>
           <div v-else-if="!attention.length" class="viz-state">
             <Icon name="checkCircle" size="lg" class="text-green-600" />
             <span>{{ t('admin.viz.allHealthy') }}</span>

@@ -383,6 +383,18 @@ test.describe('operator console navigation', () => {
     await installOperatorApiMock(page)
   })
 
+  test('directs an operator with no accounts to the account list', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await installAccountListMock(page, [])
+    await page.goto('/admin/dashboard')
+    const attention = page.locator('[aria-labelledby="overview-attention"]')
+    await expect(attention).toContainText('No accounts yet')
+    await expect(attention).not.toContainText('All accounts healthy')
+    await attention.getByRole('link', { name: 'Accounts', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/accounts$/)
+    await expect(page.getByRole('button', { name: 'Add', exact: true }).first()).toBeVisible()
+  })
+
   test('uses Gateway identity on login and operator browser surfaces', async ({ page, browser }) => {
     const anonymous = await browser.newContext({ locale: 'en-US' })
     const loginPage = await anonymous.newPage()
