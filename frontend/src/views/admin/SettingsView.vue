@@ -1574,7 +1574,7 @@
                         @click="
                           removeRegistrationEmailSuffixWhitelistTag(suffix)
                         "
-                          :aria-label="`${t('common.remove')} ${suffix}`"
+                        :aria-label="`${t('common.remove')} ${suffix}`"
                       >
                         <Icon
                           name="x"
@@ -1586,7 +1586,7 @@
                     </span>
 
                     <div
-                      class="flex min-w-[220px] flex-1 items-center gap-1 rounded border border-transparent px-2 py-1 focus-within:border-primary-300 dark:focus-within:border-primary-700"
+                      class="flex min-w-[220px] flex-1 items-center gap-1 rounded border border-transparent px-2 py-1 focus-within:border-primary-500"
                     >
                       <input
                         v-model="registrationEmailSuffixWhitelistDraft"
@@ -1896,7 +1896,7 @@
                       </button>
                     </span>
                     <div
-                      class="flex min-w-[220px] flex-1 items-center gap-1 rounded border border-transparent px-2 py-1 focus-within:border-primary-300 dark:focus-within:border-primary-700"
+                      class="flex min-w-[220px] flex-1 items-center gap-1 rounded border border-transparent px-2 py-1 focus-within:border-primary-500"
                     >
                       <input
                         id="forwarded-client-ip-headers"
