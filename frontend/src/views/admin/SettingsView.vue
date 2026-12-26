@@ -4075,7 +4075,10 @@
                     <tbody class="space-y-2">
                       <tr v-for="p in PLATFORM_QUOTA_PLATFORMS" :key="p" class="align-top">
                         <td class="pr-4 py-1">
-                          <span class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ p }}</span>
+                          <span class="flex h-8 items-center gap-2 whitespace-nowrap text-sm text-gray-700 dark:text-gray-300">
+                            <PlatformIcon :platform="p" size="sm" />
+                            {{ platformLabel(p) }}
+                          </span>
                         </td>
                         <td class="pr-4 py-1">
                           <input
@@ -4409,7 +4412,10 @@
                           <tbody>
                             <tr v-for="p in PLATFORM_QUOTA_PLATFORMS" :key="`${authSource.source}-pq-${p}`" class="align-top">
                               <td class="pr-4 py-1">
-                                <span class="font-mono text-xs text-gray-700 dark:text-gray-300">{{ p }}</span>
+                                <span class="flex h-8 items-center gap-2 whitespace-nowrap text-sm text-gray-700 dark:text-gray-300">
+                                  <PlatformIcon :platform="p" size="sm" />
+                                  {{ platformLabel(p) }}
+                                </span>
                               </td>
                               <td class="pr-4 py-1">
                                 <input
@@ -5042,32 +5048,31 @@
                   <div
                     v-for="platform in schedulingThresholdPlatforms"
                     :key="platform"
-                    class="rounded-lg border border-gray-200 p-4 dark:border-dark-700"
+                    class="flex items-center justify-between gap-3 rounded-lg border border-gray-200 px-4 py-3 dark:border-dark-700"
                   >
-                    <div class="flex items-start justify-between gap-3">
-                      <div>
-                        <label
-                          class="font-mono text-sm font-medium text-gray-900 dark:text-white"
-                        >
-                          {{ platform }}
-                        </label>
-                      </div>
+                    <label
+                      class="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white"
+                    >
+                      <PlatformIcon :platform="platform" size="sm" />
+                      {{ platformLabel(platform) }}
+                    </label>
+                    <div class="relative w-24 flex-shrink-0">
+                      <input
+                        v-model.number="form.account_scheduling_thresholds[platform]"
+                        type="number"
+                        min="1"
+                        max="100"
+                        step="1"
+                        class="input pr-7"
+                        :data-testid="`account-scheduling-threshold-${platform}`"
+                        placeholder="100"
+                      />
                       <span
-                        class="rounded bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                        class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-gray-500 dark:text-gray-400"
+                        aria-hidden="true"
+                        >%</span
                       >
-                        %
-                      </span>
                     </div>
-                    <input
-                      v-model.number="form.account_scheduling_thresholds[platform]"
-                      type="number"
-                      min="1"
-                      max="100"
-                      step="1"
-                      class="input mt-3"
-                      :data-testid="`account-scheduling-threshold-${platform}`"
-                      placeholder="100"
-                    />
                   </div>
                 </div>
               </div>
@@ -8853,6 +8858,7 @@ import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import PaymentProviderList from "@/components/payment/PaymentProviderList.vue";
 import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vue";
 import GroupBadge from "@/components/common/GroupBadge.vue";
+import PlatformIcon from "@/components/common/PlatformIcon.vue";
 import GroupOptionItem from "@/components/common/GroupOptionItem.vue";
 import Toggle from "@/components/common/Toggle.vue";
 import ProxySelector from "@/components/common/ProxySelector.vue";

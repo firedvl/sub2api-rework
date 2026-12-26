@@ -2383,13 +2383,12 @@ describe("admin SettingsView platform quota matrix", () => {
 
     expect(getSettings).toHaveBeenCalled();
 
-    const html = wrapper.html();
-    // 表格行的平台字段：font-mono 渲染纯英文 platform key
-    expect(html).toContain("anthropic");
-    expect(html).toContain("openai");
-    expect(html).toContain("gemini");
-    expect(html).toContain("antigravity");
-    expect(html).toContain("typesafe");
+    // Each row shows the provider by its name, not by its internal key.
+    const rows = wrapper.get("#settings-panel-users table").findAll("tbody tr").map((row) => row.text());
+    expect(rows).toEqual([
+      "Anthropic", "OpenAI", "Gemini", "Antigravity", "Grok", "Kimi",
+      "Zhipu GLM", "DeepSeek", "MiniMax", "OpenCode", "TypeSafe / Jev",
+    ]);
   });
 
   it("保存时 updateSettings payload 应包含嵌套 default_platform_quotas 对象（含全 6 平台）", async () => {
@@ -2474,7 +2473,7 @@ describe("admin SettingsView platform quota matrix", () => {
     const inputs = wrapper.findAll('input[type="number"]');
     const anthropicDailyInput = inputs.find((i) => {
       const parent = i.element.closest("tr");
-      return parent?.textContent?.includes("anthropic");
+      return parent?.textContent?.includes("Anthropic");
     });
 
     if (anthropicDailyInput) {
