@@ -149,7 +149,6 @@ Redis structures:
 - Active set: `batch_image.queue_active_key`
 - Inflight keys: `batch_image.inflight_key_prefix`
 - Per-job lock keys: `batch_image.lock_key_prefix`
-- Queue idempotency keys: `batch_image.idempotency_key_prefix`
 - Download limiter keys managed by the download limiter
 
 Workers should reserve from Redis. They are not expected to run as a database scan loop.
@@ -244,13 +243,14 @@ Official references:
 
 ## Config
 
-These keys exist in `backend/internal/config/config.go`:
+These keys have an effect. `backend/internal/config/config.go` also accepts
+`max_items_per_job_trial`, `output_retention_max_days` and `idempotency_key_prefix`, but
+nothing reads them.
 
 ```yaml
 batch_image:
   enabled: false
   max_items_per_job_default: 200
-  max_items_per_job_trial: 50
   max_output_images_per_job: 200
   max_output_images_per_item: 4
   max_prompt_chars_per_item: 8000
@@ -266,7 +266,6 @@ batch_image:
 
   input_retention_after_terminal_hours: 24
   output_retention_after_terminal_hours: 72
-  output_retention_max_days: 7
   cleanup_interval_minutes: 30
   cleanup_batch_size: 100
 
@@ -276,7 +275,6 @@ batch_image:
   queue_active_key: "batch_image:queue:active"
   inflight_key_prefix: "batch_image:queue:inflight:"
   lock_key_prefix: "batch_image:queue:lock:"
-  idempotency_key_prefix: "batch_image:queue:idem:"
   inflight_ttl_seconds: 604800
   job_lock_ttl_seconds: 300
   default_requeue_delay_seconds: 30
