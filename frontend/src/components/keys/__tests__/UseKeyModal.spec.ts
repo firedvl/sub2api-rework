@@ -122,6 +122,26 @@ describe('UseKeyModal', () => {
     expect(wrapper.findAll('pre code').map(code => code.text()).join('\n')).toContain('model_provider = "OpenAI"')
   })
 
+  // Claude Code adds /v1/messages and Gemini CLI adds /v1beta, so neither may get an address that ends in /v1.
+  it.each([
+    ['anthropic', 'claudeCode', 'ANTHROPIC_BASE_URL="https://example.com"'],
+    ['kimi', 'claudeCode', 'ANTHROPIC_BASE_URL="https://example.com"'],
+    ['antigravity', 'claudeCode', 'ANTHROPIC_BASE_URL="https://example.com/antigravity"'],
+    ['gemini', 'geminiCli', 'GOOGLE_GEMINI_BASE_URL="https://example.com"'],
+    ['antigravity', 'geminiCli', 'GOOGLE_GEMINI_BASE_URL="https://example.com/antigravity"'],
+  ] as const)('gives a %s group the gateway address without /v1 for %s', async (platform, client, line) => {
+    for (const baseUrl of ['https://example.com', 'https://example.com/', 'https://example.com/v1', 'https://example.com/v1/']) {
+      const wrapper = mount(UseKeyModal, {
+        props: { show: true, apiKey: 'sk-test', baseUrl, platform },
+        global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
+      })
+      await wrapper.findAll('button').find(button => button.text().includes(`keys.useKeyModal.cliTabs.${client}`))!.trigger('click')
+
+      expect(wrapper.find('pre code').text(), baseUrl).toContain(line)
+      wrapper.unmount()
+    }
+  })
+
   it('omits the attribution override from every standard Claude Code setup form', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {

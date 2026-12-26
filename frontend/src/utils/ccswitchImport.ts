@@ -1,3 +1,4 @@
+import { gatewayRoot } from '@/components/keys/keySnippets'
 import type { GroupPlatform } from '@/types'
 
 export const OPENAI_CC_SWITCH_CODEX_MODEL = 'gpt-5.5'
@@ -52,7 +53,7 @@ export function resolveCcSwitchImportConfig(
     case 'antigravity':
       return {
         app: clientType === 'gemini' ? 'gemini' : 'claude',
-        endpoint: `${baseUrl.replace(/\/+$/, '')}/antigravity`
+        endpoint: `${gatewayRoot(baseUrl)}/antigravity`
       }
     case 'openai':
       return {
@@ -64,7 +65,7 @@ export function resolveCcSwitchImportConfig(
     case 'gemini':
       return {
         app: 'gemini',
-        endpoint: baseUrl
+        endpoint: gatewayRoot(baseUrl)
       }
     case 'grok':
       return {
@@ -75,7 +76,8 @@ export function resolveCcSwitchImportConfig(
     default:
       return {
         app: 'claude',
-        endpoint: baseUrl
+        // Claude Code adds /v1/messages itself, and Gemini CLI adds /v1beta.
+        endpoint: gatewayRoot(baseUrl)
       }
   }
 }

@@ -111,6 +111,18 @@ describe('ccswitchImport utils', () => {
     expect(params.has('model')).toBe(false)
   })
 
+  it.each([
+    { platform: 'anthropic' as GroupPlatform, clientType: 'claude' as const, endpoint: 'https://api.example.com' },
+    { platform: 'gemini' as GroupPlatform, clientType: 'gemini' as const, endpoint: 'https://api.example.com' },
+    { platform: 'antigravity' as GroupPlatform, clientType: 'claude' as const, endpoint: 'https://api.example.com/antigravity' }
+  ])('leaves /v1 out of the $platform endpoint', ({ platform, clientType, endpoint }) => {
+    for (const baseUrl of ['https://api.example.com/v1', 'https://api.example.com/v1/']) {
+      const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({ ...baseInput, baseUrl, platform, clientType }))
+
+      expect(params.get('endpoint')).toBe(endpoint)
+    }
+  })
+
   it('keeps Antigravity imports on the selected client endpoint without a model parameter', () => {
     const params = paramsFromDeeplink(
       buildCcSwitchImportDeeplink({
