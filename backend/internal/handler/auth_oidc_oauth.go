@@ -291,7 +291,6 @@ func (h *AuthHandler) OIDCOAuthCallback(c *gin.Context) {
 			description = exchangeErr.Error()
 		} else {
 			log.Printf("[OIDC OAuth] token exchange failed: %v", err)
-			description = err.Error()
 		}
 		redirectOAuthError(c, frontendCallback, "token_exchange_failed", "failed to exchange oauth code", singleLine(description))
 		return

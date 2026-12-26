@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -238,7 +239,6 @@ func (h *AuthHandler) LinuxDoOAuthCallback(c *gin.Context) {
 			description = exchangeErr.Error()
 		} else {
 			log.Printf("[LinuxDo OAuth] token exchange failed: %v", err)
-			description = err.Error()
 		}
 		redirectOAuthError(c, frontendCallback, "token_exchange_failed", "failed to exchange oauth code", singleLine(description))
 		return
@@ -817,6 +817,27 @@ func redirectOAuthError(c *gin.Context, frontendCallback string, code string, me
 		fragment.Set("error_description", truncateFragmentValue(description))
 	}
 	redirectWithFragment(c, frontendCallback, fragment)
+}
+
+// oauthFailureForBrowser says why a request to a sign-in provider failed. An answer of the provider helps the
+// visitor. An error of the network goes to the log instead, because it names private hosts and proxies.
+func oauthFailureForBrowser(provider string, err error) string {
+	var netErr net.Error
+	if !errors.As(err, &netErr) {
+		return singleLine(err.Error())
+	}
+	log.Printf("[%s OAuth] provider not reachable: %v", provider, err)
+	return "the sign-in provider could not be reached"
+}
+
+// hideQuery takes the query out of an error of http.Client, which names the whole address. WeChat and DingTalk
+// want secrets in the query.
+func hideQuery(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		urlErr.URL, _, _ = strings.Cut(urlErr.URL, "?")
+	}
+	return err
 }
 
 func redirectOAuthTokenPair(c *gin.Context, frontendCallback string, tokenPair *service.TokenPair, redirectTo string) {

@@ -143,12 +143,12 @@ func (h *AuthHandler) emailOAuthCallback(c *gin.Context, provider string) {
 
 	tokenResp, err := exchangeEmailOAuthCode(c.Request.Context(), cfg, code)
 	if err != nil {
-		redirectOAuthError(c, frontendCallback, "token_exchange_failed", "failed to exchange oauth code", singleLine(err.Error()))
+		redirectOAuthError(c, frontendCallback, "token_exchange_failed", "failed to exchange oauth code", oauthFailureForBrowser(provider, err))
 		return
 	}
 	profile, err := fetchEmailOAuthProfile(c.Request.Context(), provider, cfg, tokenResp)
 	if err != nil {
-		redirectOAuthError(c, frontendCallback, "userinfo_failed", "failed to fetch verified email", singleLine(err.Error()))
+		redirectOAuthError(c, frontendCallback, "userinfo_failed", "failed to fetch verified email", oauthFailureForBrowser(provider, err))
 		return
 	}
 	h.emailOAuthCallbackWithProfile(c, provider, cfg, frontendCallback, redirectTo, profile)

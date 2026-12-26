@@ -210,7 +210,7 @@ func (h *AuthHandler) WeChatOAuthCallback(c *gin.Context) {
 
 	tokenResp, userInfo, err := fetchWeChatOAuthIdentity(c.Request.Context(), cfg, code)
 	if err != nil {
-		redirectOAuthError(c, frontendCallback, "provider_error", "wechat_identity_fetch_failed", singleLine(err.Error()))
+		redirectOAuthError(c, frontendCallback, "provider_error", "wechat_identity_fetch_failed", oauthFailureForBrowser("WeChat", err))
 		return
 	}
 
@@ -442,7 +442,7 @@ func (h *AuthHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 	cfg.redirectURI = h.resolveWeChatPaymentOAuthCallbackURL(c.Request.Context(), c)
 	tokenResp, err := exchangeWeChatOAuthCode(c.Request.Context(), cfg, code)
 	if err != nil {
-		redirectOAuthError(c, frontendCallback, "token_exchange_failed", "failed to exchange oauth code", err.Error())
+		redirectOAuthError(c, frontendCallback, "token_exchange_failed", "failed to exchange oauth code", oauthFailureForBrowser("WeChat", err))
 		return
 	}
 
@@ -1156,7 +1156,7 @@ func exchangeWeChatOAuthCode(ctx context.Context, cfg wechatOAuthConfig, code st
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request wechat access token: %w", err)
+		return nil, fmt.Errorf("request wechat access token: %w", hideQuery(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -1204,7 +1204,7 @@ func fetchWeChatUserInfo(ctx context.Context, tokenResp *wechatOAuthTokenRespons
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request wechat userinfo: %w", err)
+		return nil, fmt.Errorf("request wechat userinfo: %w", hideQuery(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
