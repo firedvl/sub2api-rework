@@ -75,6 +75,21 @@ Neither the existence of a pool nor a successful client upgrade proves an
 upstream connection was opened. Local service tests cover bridges, leases,
 session isolation and pool behavior without production inference.
 
+### Failed turns and replay
+
+The pooled and passthrough paths forward a provider `error` immediately.
+They allow up to two seconds for a matching `response.failed` and its usage
+before ending the turn. A lone error retires the pooled connection. This
+short wait applies only after an error. It does not limit a normal pause
+between events.
+
+When a bridge or a recovered connection needs the full conversation, the
+gateway replays the last successful history with the new input. It keeps
+assistant text, tool calls and replayable encrypted reasoning without the
+old item IDs. A failed turn does not replace the last successful history.
+
+### Configuration sources
+
 Configuration loads environment over YAML over defaults. `CONFIG_FILE` selects
 an explicit file; otherwise `DATA_DIR`, `/app/data`, the working directory,
 `./config`, and `/etc/sub2api` are searched in order. Viper maps dots to
