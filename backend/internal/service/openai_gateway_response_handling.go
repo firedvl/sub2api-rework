@@ -16,6 +16,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
@@ -254,6 +255,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	failedMessage := ""
 	clientOutputStarted := false
 	codexFailureTerminal := account != nil && account.IsOpenAIOAuthLike()
+	// Codex skips "error" events and then reports only a lost connection.
+	codexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
 	upstreamRequestID := strings.TrimSpace(resp.Header.Get("x-request-id"))
 	var streamEarlyErr error
 	terminalFailurePending := false
@@ -320,11 +323,15 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}
 		errorEventSent = true
 		payload := `{"type":"error","sequence_number":0,"code":` + strconv.Quote(code) + `,"message":` + strconv.Quote(message) + `,"param":null}`
+		event := "event: error\ndata: " + payload + "\n\n"
+		if codexClient {
+			event = buildOpenAIResponseFailedSSE(responseID, originalModel, []byte(payload), message)
+		}
 		if err := flushBuffered(); err != nil {
 			clientDisconnected = true
 			return
 		}
-		if _, err := writePendingString("event: error\ndata: " + payload + "\n\n"); err != nil {
+		if _, err := writePendingString(event); err != nil {
 			clientDisconnected = true
 			return
 		}
@@ -475,6 +482,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			return
 		}
 		if eventType, ok := extractOpenAISSEEventLine(line); ok {
+			if codexClient && !codexFailureTerminal && strings.TrimSpace(eventType) == "error" {
+				line, eventType = "event: response.failed", "response.failed"
+			}
 			pendingSSEEventType = eventType
 			eventType = strings.TrimSpace(eventType)
 			suppressCurrentEvent = codexFailureTerminal && (eventType == "error" || (sawBareError && !sawResponseFailed && eventType != "response.failed"))
@@ -483,6 +493,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		if data, ok := extractOpenAISSEDataLine(line); ok {
 			dataBytes := []byte(data)
 			eventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
+			if codexClient && !codexFailureTerminal && eventType == "error" {
+				_, data, _ = strings.Cut(strings.TrimSpace(buildOpenAIResponseFailedSSE(responseID, originalModel, dataBytes, "")), "\ndata: ")
+				dataBytes, eventType, line = []byte(data), "response.failed", "data: "+data
+			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed &&
 				(eventType == "response.completed" || eventType == "response.done") {
 				// A later successful terminal is authoritative over a pending bare
@@ -1842,6 +1856,9 @@ func buildOpenAIResponseFailedSSE(responseID, model string, source []byte, fallb
 	code := strings.TrimSpace(gjson.GetBytes(source, "error.code").String())
 	if code == "" {
 		code = strings.TrimSpace(gjson.GetBytes(source, "response.error.code").String())
+	}
+	if code == "" {
+		code = strings.TrimSpace(gjson.GetBytes(source, "code").String())
 	}
 	if code == "" {
 		code = "upstream_error"

@@ -181,19 +181,18 @@ func TestRefusedReasoningIsSentOnce(t *testing.T) {
 		`{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"gAAAAold"}`,
 		`{"type":"function_call","id":"fc_1","call_id":"call_1","name":"look_up","arguments":"{\"animal\":\"Leo\"}","status":"completed"}`,
 	}}
-	accounts := []service.Account{reasoningAccount("OpenAI API key", 1)}
-	serve := openAIServer(t, accounts, relay, nil)
-	first := serve("/v1/messages", leoAsksGPT)
+	gateway := openAIRoutes(t, []service.Account{reasoningAccount("OpenAI API key", 1)}, relay, nil)
+	first := send(gateway, "/v1/messages", leoAsksGPT)
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
 
 	relay.made, relay.output[0] = "gAAAAnew", strings.Replace(relay.output[0], "gAAAAold", "gAAAAnew", 1)
 	request := claudeCodeTurn(t, leoAsksGPT, claudeContent(t, first.Body.String()))
-	second := serve("/v1/messages", request)
+	second := send(gateway, "/v1/messages", request)
 	require.Equal(t, http.StatusOK, second.Code, second.Body.String())
 	require.Len(t, relay.requests, 3, "once with the reasoning and once without")
 	require.NotContains(t, relay.chat(), "reasoning gAAAAold")
 
-	third := serve("/v1/messages", claudeCodeTurn(t, request, claudeContent(t, second.Body.String())))
+	third := send(gateway, "/v1/messages", claudeCodeTurn(t, request, claudeContent(t, second.Body.String())))
 	require.Equal(t, http.StatusOK, third.Code, third.Body.String())
 	require.Len(t, relay.requests, 4, "the gateway remembers what was refused")
 	require.Contains(t, relay.chat(), "reasoning gAAAAnew")

@@ -72,6 +72,11 @@ type testGroup struct {
 
 func (g testGroup) serve(t *testing.T, path, body string, upstream service.HTTPUpstream, account service.Account, userSlot ...func(context.Context, int64, int, string) (bool, error)) *httptest.ResponseRecorder {
 	t.Helper()
+	return send(g.routes(t, upstream, account, userSlot...), path, body)
+}
+
+func (g testGroup) routes(t *testing.T, upstream service.HTTPUpstream, account service.Account, userSlot ...func(context.Context, int64, int, string) (bool, error)) http.Handler {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	groupID := int64(70)
@@ -108,12 +113,7 @@ func (g testGroup) serve(t *testing.T, path, body string, upstream service.HTTPU
 	router.POST("/v1/messages", h.Messages)
 	router.POST("/v1/messages/count_tokens", h.CountTokens)
 	router.POST("/v1beta/models/*modelAction", h.GeminiV1BetaModels)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, req)
-	return rec
+	return router
 }
 
 // readAsSDK reads a stream the way the official SDK for its format does and returns
