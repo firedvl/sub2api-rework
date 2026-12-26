@@ -11650,7 +11650,37 @@ const siteBillingMode = computed<SiteBillingMode>({
   set: mode => Object.assign(form, billingModeToSettings(mode)),
 });
 
+// "md:" is a Markdown page of the custom menu.
+function isCompleteAddress(url: string): boolean {
+  return !url || /^(https?:\/\/|md:)/i.test(url);
+}
+
+// The form is novalidate because a browser cannot point at a field in a section that is
+// not open. This opens the section of the first wrong field, then lets the browser explain it.
+function revealInvalidField(): boolean {
+  const fields = settingsFormRef.value?.querySelectorAll<HTMLInputElement>(
+    'input[type="url"]',
+  );
+  const wrong = Array.from(fields ?? []).find((field) => {
+    field.setCustomValidity(
+      isCompleteAddress(field.value) ? "" : t("admin.settingsUi.urlIncomplete"),
+    );
+    return !field.checkValidity();
+  });
+  if (!wrong) return false;
+
+  const tab = settingsTabForPanel(wrong.closest('[role="tabpanel"]')?.id ?? "");
+  if (tab) activeTab.value = tab;
+  void nextTick(() => {
+    wrong.scrollIntoView?.({ block: "center" });
+    wrong.reportValidity();
+    wrong.addEventListener("input", () => wrong.setCustomValidity(""), { once: true });
+  });
+  return true;
+}
+
 async function saveSettings() {
+  if (revealInvalidField()) return;
   saving.value = true;
   try {
     for (const [index, tier] of form.payment_recharge_bonus_tiers.entries()) {
@@ -11783,19 +11813,10 @@ async function saveSettings() {
       );
       return;
     }
-    // Validate URL fields — novalidate disables browser-native checks, so we validate here
-    const isValidHttpUrl = (url: string): boolean => {
-      if (!url) return true;
-      try {
-        const u = new URL(url);
-        return u.protocol === "http:" || u.protocol === "https:";
-      } catch {
-        return false;
-      }
-    };
-    // Optional URL fields: auto-clear invalid values so they don't cause backend 400 errors
-    if (!isValidHttpUrl(form.frontend_url)) form.frontend_url = "";
-    if (!isValidHttpUrl(form.doc_url)) form.doc_url = "";
+    // This field goes away with the password reset switch, and then nobody can correct it.
+    if (!isCompleteAddress(form.frontend_url)) {
+      form.frontend_url = settingsBaseline.value?.form.frontend_url ?? "";
+    }
     syncWeChatConnectMode();
     const wechatStoredMode = deriveWeChatConnectStoredMode(
       form.wechat_connect_open_enabled,

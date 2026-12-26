@@ -6,5 +6,6 @@ export default {
     about: '说明',
     saved: '已保存',
     details: '详情',
+    urlIncomplete: '请输入以 https:// 或 http:// 开头的完整地址',
   },
 }
