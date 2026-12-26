@@ -1088,7 +1088,16 @@ func (s *BackupService) downloadBackupParts(ctx context.Context, objectStore Bac
 			return "", fmt.Errorf("download backup part %d: %w", part.Index, downloadErr)
 		}
 		hash := sha256.New()
-		written, copyErr := io.Copy(io.MultiWriter(archive, hash), body)
+		written, copyErr := io.Copy(io.MultiWriter(archive, hash), io.LimitReader(body, part.SizeBytes))
+		// Probe separately so the archive never grows past the declared size, even at MaxInt64.
+		if copyErr == nil && written == part.SizeBytes {
+			var extra [1]byte
+			if _, err := io.ReadFull(body, extra[:]); err == nil {
+				copyErr = fmt.Errorf("size mismatch: more than %d bytes", written)
+			} else if err != io.EOF {
+				copyErr = err
+			}
+		}
 		closeErr := body.Close()
 		if copyErr != nil {
 			cleanup()

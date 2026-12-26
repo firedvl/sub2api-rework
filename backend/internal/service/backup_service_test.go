@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -828,6 +829,64 @@ func TestBackupService_RestoreBackup_SplitPartsMissingPartDoesNotRestore(t *test
 
 	require.Error(t, svc.RestoreBackup(context.Background(), record.ID))
 	require.Empty(t, dumper.restored)
+}
+
+type backupDownloadBody struct {
+	*strings.Reader
+	closed bool
+}
+
+func (b *backupDownloadBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+type backupDownloadStore struct {
+	BackupObjectStore
+	bodies map[string]*backupDownloadBody
+}
+
+func (s backupDownloadStore) Download(_ context.Context, key string) (io.ReadCloser, error) {
+	return s.bodies[key], nil
+}
+
+func TestBackupService_DownloadStopsAtFirstExcessByte(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		size     int64
+		data     string
+		wantRead int
+	}{
+		{"exact", 3, "abc", 3},
+		{"extra", 3, strings.Repeat("x", 1024), 4},
+		{"short", 3, "ab", 2},
+		{"large metadata", math.MaxInt64, "abc", 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := backupTempDir(t)
+			first := &backupDownloadBody{Reader: strings.NewReader("1")}
+			second := &backupDownloadBody{Reader: strings.NewReader(tt.data)}
+			store := backupDownloadStore{bodies: map[string]*backupDownloadBody{"a": first, "b": second}}
+			parts := []BackupPart{{Index: 1, S3Key: "a", SizeBytes: 1}, {Index: 2, S3Key: "b", SizeBytes: tt.size}}
+			path, err := (&BackupService{}).downloadBackupParts(context.Background(), store, parts)
+			require.True(t, first.closed && second.closed)
+			if int64(len(tt.data)) == tt.size {
+				require.NoError(t, err)
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, "1abc", string(data))
+				require.NoError(t, os.Remove(path))
+			} else {
+				require.ErrorContains(t, err, "backup part 2")
+				require.ErrorContains(t, err, "size mismatch")
+				require.Empty(t, path)
+			}
+			files, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Empty(t, files)
+			require.Equal(t, tt.wantRead, len(tt.data)-second.Len())
+		})
+	}
 }
 
 func TestBackupService_DownloadBackupPartsRejectsMismatchedMetadata(t *testing.T) {
