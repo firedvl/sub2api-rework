@@ -18,10 +18,11 @@ type snapshotCacheEntry struct {
 }
 
 type snapshotCache struct {
-	mu    sync.RWMutex
-	ttl   time.Duration
-	items map[string]snapshotCacheEntry
-	sf    singleflight.Group
+	mu        sync.RWMutex
+	ttl       time.Duration
+	items     map[string]snapshotCacheEntry
+	nextSweep time.Time
+	sf        singleflight.Group
 }
 
 type snapshotCacheLoadResult struct {
@@ -48,13 +49,7 @@ func (c *snapshotCache) Get(key string) (snapshotCacheEntry, bool) {
 	c.mu.RLock()
 	entry, ok := c.items[key]
 	c.mu.RUnlock()
-	if !ok {
-		return snapshotCacheEntry{}, false
-	}
-	if now.After(entry.ExpiresAt) {
-		c.mu.Lock()
-		delete(c.items, key)
-		c.mu.Unlock()
+	if !ok || now.After(entry.ExpiresAt) {
 		return snapshotCacheEntry{}, false
 	}
 	return entry, true
@@ -64,15 +59,27 @@ func (c *snapshotCache) Set(key string, payload any) snapshotCacheEntry {
 	if c == nil {
 		return snapshotCacheEntry{}
 	}
+	etag := buildETagFromAny(payload)
+	now := time.Now()
 	entry := snapshotCacheEntry{
-		ETag:      buildETagFromAny(payload),
+		ETag:      etag,
 		Payload:   payload,
-		ExpiresAt: time.Now().Add(c.ttl),
+		ExpiresAt: now.Add(c.ttl),
 	}
 	if key == "" {
 		return entry
 	}
 	c.mu.Lock()
+	// Rolling time ranges rarely repeat. Sweep on writes once per TTL so
+	// a stale reader never deletes a replacement stored after its lookup.
+	if !now.Before(c.nextSweep) {
+		for k, item := range c.items {
+			if now.After(item.ExpiresAt) {
+				delete(c.items, k)
+			}
+		}
+		c.nextSweep = entry.ExpiresAt
+	}
 	c.items[key] = entry
 	c.mu.Unlock()
 	return entry
