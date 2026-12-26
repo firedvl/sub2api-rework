@@ -1,6 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
-import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { createMemoryHistory, createRouter } from "vue-router";
+import {
+  DOMWrapper,
+  enableAutoUnmount,
+  flushPromises,
+  mount,
+  type VueWrapper,
+} from "@vue/test-utils";
 
 import en from "@/i18n/locales/en";
 import SettingsView from "../SettingsView.vue";
@@ -47,25 +54,28 @@ vi.mock("@/composables/useClipboard", () => ({
 
 const i18n = createI18n({ legacy: false, locale: "en", messages: { en } });
 
-async function mountSettings(stored: AnyRecord = {}) {
-  settingsAPI.getSettings.mockResolvedValue({ ...stored });
+const stubs = {
+  AppLayout: { template: "<main><slot /></main>" },
+  BackupSettings: true,
+  EmailTemplateEditor: true,
+  UpdateSettingsCard: true,
+  TotpStepUpDialog: true,
+  RouterLink: true,
+};
+
+function store(settings: AnyRecord) {
+  settingsAPI.getSettings.mockResolvedValue({ ...settings });
   settingsAPI.updateSettings.mockImplementation(async (payload: AnyRecord) => ({
-    ...stored,
+    ...settings,
     ...payload,
   }));
+}
+
+async function mountSettings(stored: AnyRecord = {}) {
+  store(stored);
   const wrapper = mount(SettingsView, {
     attachTo: document.body,
-    global: {
-      plugins: [i18n],
-      stubs: {
-        AppLayout: { template: "<main><slot /></main>" },
-        BackupSettings: true,
-        EmailTemplateEditor: true,
-        UpdateSettingsCard: true,
-        TotpStepUpDialog: true,
-        RouterLink: true,
-      },
-    },
+    global: { plugins: [i18n], stubs },
   });
   await flushPromises();
   return wrapper;
@@ -96,10 +106,8 @@ function openTabName(wrapper: VueWrapper) {
   return wrapper.get('[role="tab"][aria-selected="true"]').attributes("id");
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  document.body.innerHTML = "";
-});
+enableAutoUnmount(afterEach);
+beforeEach(() => vi.clearAllMocks());
 
 describe("SettingsView: a web address that cannot work", () => {
   const docUrl = 'input[placeholder="https://docs.example.com"]';
@@ -278,5 +286,90 @@ describe("SettingsView: default Grok text model", () => {
     await wrapper.get(model).setValue(" ");
     await save(wrapper);
     expect(lastPayload().grok_default_text_model).toBe("");
+  });
+});
+
+describe("SettingsView: unsaved changes", () => {
+  async function openSettings() {
+    store({ site_name: "Sub2API" });
+    const page = (name: string) => ({ template: `<p>${name}</p>` });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/admin/settings", component: SettingsView },
+        { path: "/admin/accounts", component: page("accounts") },
+        { path: "/login", component: page("login") },
+      ],
+    });
+    await router.push("/admin/settings");
+    const wrapper = mount(
+      { template: "<router-view />" },
+      { attachTo: document.body, global: { plugins: [i18n, router], stubs } },
+    );
+    await flushPromises();
+    return { router, wrapper };
+  }
+
+  const edit = (wrapper: VueWrapper, name: string) =>
+    wrapper.get('[data-testid="settings-site-name"]').setValue(name);
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+  const answer = async (label: string) => {
+    Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!.click();
+    await flushPromises();
+  };
+
+  it("asks before another page throws them away", async () => {
+    const { router, wrapper } = await openSettings();
+    await edit(wrapper, "My gateway");
+
+    void router.push("/admin/accounts");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/admin/settings");
+    expect(dialog()?.textContent).toContain("Unsaved changes");
+
+    await answer("Stay");
+    expect(router.currentRoute.value.path).toBe("/admin/settings");
+    expect(wrapper.get<HTMLInputElement>('[data-testid="settings-site-name"]').element.value).toBe(
+      "My gateway",
+    );
+
+    void router.push("/admin/accounts");
+    await flushPromises();
+    await answer("Leave");
+    expect(router.currentRoute.value.path).toBe("/admin/accounts");
+  });
+
+  it("does not ask without changes, after a save, or when signing out", async () => {
+    const { router, wrapper } = await openSettings();
+    await router.push("/admin/accounts");
+    expect(router.currentRoute.value.path).toBe("/admin/accounts");
+
+    await router.push("/admin/settings");
+    await flushPromises();
+    await edit(wrapper, "My gateway");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    await router.push("/admin/accounts");
+    expect(router.currentRoute.value.path).toBe("/admin/accounts");
+
+    await router.push("/admin/settings");
+    await flushPromises();
+    await edit(wrapper, "My gateway");
+    await router.push("/login");
+    expect(router.currentRoute.value.path).toBe("/login");
+  });
+
+  it("lets the browser ask before a reload or a closed tab", async () => {
+    const { router, wrapper } = await openSettings();
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(unload()).toBe(false);
+    await edit(wrapper, "My gateway");
+    expect(unload()).toBe(true);
+    await router.push("/login");
+    expect(unload()).toBe(false);
   });
 });

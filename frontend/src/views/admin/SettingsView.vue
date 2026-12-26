@@ -8827,6 +8827,16 @@
         @confirm="handleAffiliateConfirm"
         @cancel="cancelAffiliateConfirm"
       />
+      <ConfirmDialog
+        :show="answerLeave !== null"
+        :title="t('admin.settings.unsavedChanges')"
+        :message="t('admin.settingsUi.leaveMessage')"
+        :confirm-text="t('admin.settingsUi.leave')"
+        :cancel-text="t('admin.settingsUi.stay')"
+        danger
+        @confirm="closeLeaveDialog(true)"
+        @cancel="closeLeaveDialog(false)"
+      />
       <!-- 关闭 step-up 开关等敏感保存操作触发的 TOTP 二次验证 -->
       <TotpStepUpDialog :controller="settingsStepUp" />
     </div>
@@ -8836,6 +8846,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
+import { onBeforeRouteLeave } from "vue-router";
 import { adminAPI } from "@/api";
 import {
   appendAuthSourceDefaultsToUpdateRequest,
@@ -9263,6 +9274,27 @@ function handleSaveShortcut(event: KeyboardEvent): void {
   settingsFormRef.value.requestSubmit();
 }
 
+// ---- Leaving with unsaved changes ----
+const answerLeave = ref<((leave: boolean) => void) | null>(null);
+
+function closeLeaveDialog(leave: boolean): void {
+  answerLeave.value?.(leave);
+  answerLeave.value = null;
+}
+
+onBeforeRouteLeave((to) => {
+  // After a sign-out there is no session left to save with.
+  if (!settingsDirty.value || to.path === "/login") return true;
+  closeLeaveDialog(false);
+  return new Promise<boolean>((resolve) => {
+    answerLeave.value = resolve;
+  });
+});
+
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+  if (settingsDirty.value) event.preventDefault();
+}
+
 onMounted(() => {
   if (typeof window.matchMedia === "function") {
     wideLayoutQuery = window.matchMedia("(min-width: 1100px)");
@@ -9270,12 +9302,14 @@ onMounted(() => {
   }
   updateWideLayout();
   window.addEventListener("keydown", handleSaveShortcut);
+  window.addEventListener("beforeunload", handleBeforeUnload);
 });
 
 onBeforeUnmount(() => {
   wideLayoutQuery?.removeEventListener?.("change", updateWideLayout);
   tabListObserver?.disconnect();
   window.removeEventListener("keydown", handleSaveShortcut);
+  window.removeEventListener("beforeunload", handleBeforeUnload);
   window.clearTimeout(searchFlashTimer);
   window.clearTimeout(saveSucceededTimer);
 });
