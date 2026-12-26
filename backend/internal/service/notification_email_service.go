@@ -497,7 +497,7 @@ func (s *NotificationEmailService) Unsubscribe(ctx context.Context, token string
 		return NotificationEmailUnsubscribeResult{}, fmt.Errorf("%s is transactional and cannot be unsubscribed", normalizedEvent)
 	}
 	if err := s.settingRepo.Set(ctx, notificationEmailPreferenceKey(normalizedEvent, claims.Email), "unsubscribed"); err != nil {
-		return NotificationEmailUnsubscribeResult{}, err
+		return NotificationEmailUnsubscribeResult{}, ErrServiceUnavailable.WithCause(err)
 	}
 	return NotificationEmailUnsubscribeResult{Event: normalizedEvent, Email: claims.Email, Done: true}, nil
 }
@@ -658,7 +658,7 @@ func (s *NotificationEmailService) unsubscribeSecret(ctx context.Context) (strin
 		return strings.TrimSpace(secret), nil
 	}
 	if err != nil && !errors.Is(err, ErrSettingNotFound) {
-		return "", err
+		return "", ErrServiceUnavailable.WithCause(err)
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -666,7 +666,7 @@ func (s *NotificationEmailService) unsubscribeSecret(ctx context.Context) (strin
 	}
 	secret = base64.RawURLEncoding.EncodeToString(buf)
 	if err := s.settingRepo.Set(ctx, notificationEmailUnsubscribeSecretKey, secret); err != nil {
-		return "", err
+		return "", ErrServiceUnavailable.WithCause(err)
 	}
 	return secret, nil
 }

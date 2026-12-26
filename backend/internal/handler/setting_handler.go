@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"html"
 	"net/http"
 	"strings"
@@ -137,6 +138,10 @@ func (h *SettingHandler) UnsubscribeNotificationEmail(c *gin.Context) {
 		return
 	}
 	result, err := h.notificationEmailService.Unsubscribe(c.Request.Context(), token)
+	if errors.Is(err, service.ErrServiceUnavailable) {
+		response.ErrorFrom(c, err)
+		return
+	}
 	if err != nil {
 		response.BadRequest(c, err.Error())
 		return

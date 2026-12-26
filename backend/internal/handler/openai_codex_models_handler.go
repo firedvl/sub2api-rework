@@ -54,7 +54,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			if errors.Is(err, service.ErrNoPinnedCodexModelsAccounts) {
 				h.errorResponse(c, http.StatusServiceUnavailable, "upstream_error", "No available pinned OpenAI accounts")
 			} else {
-				h.errorResponse(c, infraerrors.Code(err), "upstream_error", infraerrors.Message(err))
+				h.errorResponse(c, infraerrors.Code(err), "upstream_error", modelListFailure(c, err))
 			}
 			return
 		}
@@ -102,7 +102,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 				return
 			}
 			if lastUpstreamErr != nil {
-				h.errorResponse(c, infraerrors.Code(lastUpstreamErr), "upstream_error", infraerrors.Message(lastUpstreamErr))
+				h.errorResponse(c, infraerrors.Code(lastUpstreamErr), "upstream_error", modelListFailure(c, lastUpstreamErr))
 				return
 			}
 			h.errorResponse(c, http.StatusServiceUnavailable, "upstream_error", "No available OpenAI accounts")
@@ -124,7 +124,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 				lastUpstreamErr = err
 				continue
 			}
-			h.errorResponse(c, infraerrors.Code(err), "upstream_error", infraerrors.Message(err))
+			h.errorResponse(c, infraerrors.Code(err), "upstream_error", modelListFailure(c, err))
 			return
 		}
 		if err := h.gatewayService.CompleteAPIKeyCodexModelsManifestForClient(manifest, account); err != nil {

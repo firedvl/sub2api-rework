@@ -742,7 +742,8 @@ func classifyCreatePaymentError(req CreateOrderRequest, providerKey string, err 
 			"action": "open_in_wechat_or_scan_qr",
 		})
 	}
-	return infraerrors.ServiceUnavailable("PAYMENT_GATEWAY_ERROR", fmt.Sprintf("payment gateway error: %s", err.Error()))
+	// The caller has logged the cause. A buyer must not read it: it can name private hosts.
+	return infraerrors.ServiceUnavailable("PAYMENT_GATEWAY_ERROR", "payment gateway error")
 }
 
 func buildCreateOrderResponse(order *dbent.PaymentOrder, req CreateOrderRequest, payAmount float64, sel *payment.InstanceSelection, pr *payment.CreatePaymentResponse, resultType payment.CreatePaymentResultType) *CreateOrderResponse {

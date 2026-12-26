@@ -1922,6 +1922,12 @@ func IsRetryableCodexModelsManifestError(err error) bool {
 	return errors.As(err, &upstreamErr) && upstreamErr.retryable
 }
 
+// IsUpstreamModelListAnswer reports whether the provider itself refused to list its models.
+func IsUpstreamModelListAnswer(err error) bool {
+	var upstreamErr *codexModelsManifestUpstreamError
+	return errors.As(err, &upstreamErr) && upstreamErr.statusCode > 0
+}
+
 func canUseSameAccountCodexManifestSnapshot(err error) bool {
 	var upstreamErr *codexModelsManifestUpstreamError
 	return errors.As(err, &upstreamErr) && upstreamErr.sameAccountFallback

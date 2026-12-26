@@ -34,11 +34,21 @@ func (h *GatewayHandler) pinnedOpenAIModels(c *gin.Context, group *service.Group
 			writeOpenAIModelsError(c, http.StatusServiceUnavailable, "upstream_error", "No available OpenAI model discovery accounts")
 			return
 		}
-		writeOpenAIModelsError(c, infraerrors.Code(err), "upstream_error", infraerrors.Message(err))
+		writeOpenAIModelsError(c, infraerrors.Code(err), "upstream_error", modelListFailure(c, err))
 		return
 	}
 	setOpsSelectedAccount(c, account.ID, account.Platform)
 	writeOpenAIModelsResponse(c, response)
+}
+
+// modelListFailure tells an API client why the models of a provider could not be listed. An answer of the
+// provider helps the client. Any other cause can name private hosts and proxies, so only Ops gets it.
+func modelListFailure(c *gin.Context, err error) string {
+	if service.IsUpstreamModelListAnswer(err) {
+		return infraerrors.Message(err)
+	}
+	service.SetOpsUpstreamError(c, 0, err.Error(), "")
+	return "Upstream request failed"
 }
 
 func writeOpenAIModelsError(c *gin.Context, status int, errorType, message string) {
