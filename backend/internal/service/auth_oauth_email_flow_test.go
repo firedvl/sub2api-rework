@@ -340,6 +340,38 @@ func TestRegisterOAuthEmailAccountSetsNormalizedSignupSourceOnCreatedUser(t *tes
 	require.Equal(t, "oidc", userRepo.created[0].SignupSource)
 }
 
+func TestOAuthSignUpsGetTheDefaultRequestLimit(t *testing.T) {
+	for name, register := range map[string]func(*AuthService, context.Context) (*TokenPair, *User, error){
+		"e-mail code entered": func(s *AuthService, ctx context.Context) (*TokenPair, *User, error) {
+			return s.RegisterOAuthEmailAccount(ctx, "fresh@example.com", "secret-123", "246810", "", "oidc")
+		},
+		"e-mail verified by the provider": func(s *AuthService, ctx context.Context) (*TokenPair, *User, error) {
+			return s.RegisterVerifiedOAuthEmailAccount(ctx, "fresh@example.com", "secret-123", "", "google")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			userRepo := &userRepoStub{nextID: 77}
+			authService := newOAuthEmailFlowAuthService(
+				userRepo,
+				&redeemCodeRepoStub{},
+				&refreshTokenCacheStub{},
+				map[string]string{
+					SettingKeyRegistrationEnabled: "true",
+					SettingKeyDefaultUserRPMLimit: "60",
+				},
+				&emailCacheStub{data: &VerificationCodeData{Code: "246810", Attempts: 0}},
+				nil,
+			)
+
+			_, _, err := register(authService, context.Background())
+
+			require.NoError(t, err)
+			require.Len(t, userRepo.created, 1)
+			require.Equal(t, 60, userRepo.created[0].RPMLimit)
+		})
+	}
+}
+
 func TestRegisterOAuthEmailAccountKeepsGitHubAndGoogleSignupSource(t *testing.T) {
 	tests := []struct {
 		name         string

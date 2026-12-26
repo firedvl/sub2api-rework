@@ -159,6 +159,7 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		Role:         RoleUser,
 		Balance:      grantPlan.Balance,
 		Concurrency:  grantPlan.Concurrency,
+		RPMLimit:     s.settingService.GetDefaultUserRPMLimit(ctx),
 		Status:       StatusActive,
 		SignupSource: signupSource,
 	}
