@@ -3,6 +3,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -45,4 +46,13 @@ func TestS3BackupStore_UploadFile(t *testing.T) {
 	require.Equal(t, int64(len(content)), size)
 	require.Equal(t, int64(len(content)), receivedLength)
 	require.Equal(t, content, received)
+
+	section := io.NewSectionReader(bytes.NewReader(content), 2, 12)
+	_, err = section.Seek(3, io.SeekStart)
+	require.NoError(t, err)
+	size, err = store.Upload(t.Context(), "backup/part-2", section, "application/octet-stream")
+	require.NoError(t, err)
+	require.Equal(t, int64(9), size)
+	require.Equal(t, size, receivedLength)
+	require.Equal(t, content[5:14], received)
 }

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"testing"
@@ -16,8 +15,8 @@ import (
 
 func TestSplitBackupFile_ReassemblesExactBytes(t *testing.T) {
 	backupTempDir(t)
-	src := writeBackupArchiveFixture(t, []byte("0123456789abcdefg"))
-	parts, err := splitBackupFile(src, 5)
+	src := []byte("0123456789abcdefg")
+	parts, err := planBackupParts(bytes.NewReader(src), int64(len(src)), 5, "backups/example")
 	require.NoError(t, err)
 	require.Len(t, parts, 4)
 
@@ -25,8 +24,8 @@ func TestSplitBackupFile_ReassemblesExactBytes(t *testing.T) {
 	for i, part := range parts {
 		require.Equal(t, i+1, part.Index)
 		require.LessOrEqual(t, part.SizeBytes, int64(5))
-		data, readErr := os.ReadFile(part.Path)
-		require.NoError(t, readErr)
+		require.Equal(t, fmt.Sprintf("backups/example/payload.part-%06d", i+1), part.S3Key)
+		data := src[got.Len() : got.Len()+int(part.SizeBytes)]
 		require.Equal(t, fmt.Sprintf("%x", sha256.Sum256(data)), part.SHA256)
 		got.Write(data)
 	}
@@ -44,8 +43,8 @@ func backupTempDir(t *testing.T) string {
 
 func TestSplitBackupFile_RemovesEarlierPartsOnFailure(t *testing.T) {
 	dir := backupTempDir(t)
-	parts, err := splitBackupStream(io.NopCloser(strings.NewReader("abcd")), 6, 3)
-	require.ErrorContains(t, err, "write backup part 2")
+	parts, err := planBackupParts(strings.NewReader("abcd"), 6, 3, "backup")
+	require.ErrorContains(t, err, "read backup part 2")
 	require.Nil(t, parts)
 	files, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -53,32 +52,12 @@ func TestSplitBackupFile_RemovesEarlierPartsOnFailure(t *testing.T) {
 }
 
 func TestSplitBackupFile_RejectsInvalidInput(t *testing.T) {
-	src := writeBackupArchiveFixture(t, []byte("data"))
-
-	_, err := splitBackupFile(src, 0)
+	_, err := planBackupParts(strings.NewReader("data"), 4, 0, "backup")
 	require.ErrorContains(t, err, "backup part size must be positive")
 
-	empty := writeBackupArchiveFixture(t, nil)
-	_, err = splitBackupFile(empty, 5)
+	_, err = planBackupParts(strings.NewReader(""), 0, 5, "backup")
 	require.Error(t, err)
 
-	_, err = splitBackupFile(filepathForMissingBackupArchive(t), 5)
+	err = (&BackupService{}).uploadBackupArchive(t.Context(), nil, nil, nil, t.TempDir()+"/missing.gz")
 	require.Error(t, err)
-}
-
-func writeBackupArchiveFixture(t *testing.T, content []byte) string {
-	t.Helper()
-	path := filepathForBackupArchive(t)
-	require.NoError(t, os.WriteFile(path, content, 0o600))
-	return path
-}
-
-func filepathForBackupArchive(t *testing.T) string {
-	t.Helper()
-	return t.TempDir() + "/archive.gz"
-}
-
-func filepathForMissingBackupArchive(t *testing.T) string {
-	t.Helper()
-	return t.TempDir() + "/missing.gz"
 }

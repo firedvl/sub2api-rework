@@ -39,25 +39,20 @@ func NewS3BackupStoreFactory() service.BackupObjectStoreFactory {
 }
 
 func (s *S3BackupStore) Upload(ctx context.Context, key string, body io.Reader, contentType string) (int64, error) {
-	// 读取全部内容以获取大小（S3 PutObject 需要知道内容长度）
-	// 注意：阿里云 OSS 不兼容 s3manager 分片上传的签名方式，因此使用 PutObject
+	// Split backups are seekable archive sections. Keep the reader intact so
+	// the SDK can retry the PUT without buffering a multi-gigabyte part.
+	if part, ok := body.(*io.SectionReader); ok {
+		offset, err := part.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return 0, fmt.Errorf("locate backup part: %w", err)
+		}
+		return s.put(ctx, key, part, max(0, part.Size()-offset), contentType)
+	}
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return 0, fmt.Errorf("read body: %w", err)
 	}
-
-	finish := servertiming.ObserveDependency(ctx, "s3")
-	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:      &s.bucket,
-		Key:         &key,
-		Body:        bytes.NewReader(data),
-		ContentType: &contentType,
-	})
-	finish()
-	if err != nil {
-		return 0, fmt.Errorf("S3 PutObject: %w", err)
-	}
-	return int64(len(data)), nil
+	return s.put(ctx, key, bytes.NewReader(data), int64(len(data)), contentType)
 }
 
 func (s *S3BackupStore) UploadFile(ctx context.Context, key string, filePath string, contentType string) (int64, error) {
@@ -71,19 +66,21 @@ func (s *S3BackupStore) UploadFile(ctx context.Context, key string, filePath str
 	if err != nil {
 		return 0, fmt.Errorf("stat upload file: %w", err)
 	}
-	sizeBytes := info.Size()
+	return s.put(ctx, key, file, info.Size(), contentType)
+}
 
+func (s *S3BackupStore) put(ctx context.Context, key string, body io.ReadSeeker, sizeBytes int64, contentType string) (int64, error) {
 	finish := servertiming.ObserveDependency(ctx, "s3")
-	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:        &s.bucket,
 		Key:           &key,
-		Body:          file,
+		Body:          body,
 		ContentLength: &sizeBytes,
 		ContentType:   &contentType,
 	})
 	finish()
 	if err != nil {
-		return 0, fmt.Errorf("S3 PutObject file: %w", err)
+		return 0, fmt.Errorf("S3 PutObject: %w", err)
 	}
 	return sizeBytes, nil
 }

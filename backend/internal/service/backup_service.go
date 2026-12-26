@@ -872,50 +872,41 @@ func (s *BackupService) uploadBackupArchive(ctx context.Context, record *BackupR
 		return nil
 	}
 
-	localParts, err := splitBackupFile(archivePath, partSize)
-	if err != nil {
-		return fmt.Errorf("split backup archive: %w", err)
-	}
-	defer func() {
-		paths := make([]string, 0, len(localParts))
-		for _, part := range localParts {
-			paths = append(paths, part.Path)
-		}
-		_ = cleanupBackupFiles(paths...)
-	}()
 	if cfg == nil {
 		return errors.New("backup S3 config is unavailable for split upload")
 	}
-
-	record.S3Key = ""
-	record.Parts = make([]BackupPart, 0, len(localParts))
-	partRoot := strings.TrimRight(s.buildS3Key(cfg, record.ID), "/")
-	for _, part := range localParts {
-		record.Parts = append(record.Parts, BackupPart{
-			Index:     part.Index,
-			S3Key:     s.buildBackupPartKey(partRoot, part.Index),
-			SizeBytes: part.SizeBytes,
-			SHA256:    part.SHA256,
-		})
+	archive, err := os.Open(archivePath)
+	if err != nil {
+		return fmt.Errorf("open backup archive: %w", err)
 	}
+	defer func() { _ = archive.Close() }()
+	root := strings.TrimRight(s.buildS3Key(cfg, record.ID), "/")
+	parts, err := planBackupParts(archive, info.Size(), partSize, root)
+	if err != nil {
+		return fmt.Errorf("split backup archive: %w", err)
+	}
+	record.S3Key = ""
+	record.Parts = parts
 	if err := s.saveRecord(ctx, record); err != nil {
 		return fmt.Errorf("save split backup plan: %w", err)
 	}
-	for i, part := range localParts {
-		if _, err := objectStore.UploadFile(ctx, record.Parts[i].S3Key, part.Path, "application/octet-stream"); err != nil {
-			// PUT 可能已经在对象存储端成功、但客户端因超时收到错误；
-			// 因此失败时清理整份分卷计划，而不只清理此前返回成功的卷。
+	var offset int64
+	for _, part := range parts {
+		body := io.NewSectionReader(archive, offset, part.SizeBytes)
+		written, err := objectStore.Upload(ctx, part.S3Key, body, "application/octet-stream")
+		if err == nil && written != part.SizeBytes {
+			err = fmt.Errorf("expected %d bytes, uploaded %d", part.SizeBytes, written)
+		}
+		if err != nil {
+			// A timed-out PUT may have landed, so clean the entire plan.
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), backupObjectCleanupTimeout)
 			cleanupErr := deleteBackupObjectKeys(cleanupCtx, objectStore, record)
 			cleanupCancel()
 			return errors.Join(fmt.Errorf("upload backup part %d: %w", part.Index, err), cleanupErr)
 		}
+		offset += part.SizeBytes
 	}
 	return nil
-}
-
-func (s *BackupService) buildBackupPartKey(root string, index int) string {
-	return fmt.Sprintf("%s/payload.part-%06d", strings.TrimRight(root, "/"), index)
 }
 
 // RestoreBackup 从 S3 下载备份并恢复到数据库

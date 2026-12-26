@@ -19,77 +19,30 @@ type BackupPart struct {
 	SHA256    string `json:"sha256,omitempty"`
 }
 
-type localBackupPart struct {
-	Index     int
-	Path      string
-	SizeBytes int64
-	SHA256    string
-}
-
-func splitBackupFile(srcPath string, partSize int64) ([]localBackupPart, error) {
-	src, err := os.Open(srcPath)
-	if err != nil {
-		return nil, fmt.Errorf("open backup archive: %w", err)
-	}
-	info, err := src.Stat()
-	if err != nil {
-		_ = src.Close()
-		return nil, fmt.Errorf("stat backup archive: %w", err)
-	}
-	return splitBackupStream(src, info.Size(), partSize)
-}
-
-func splitBackupStream(src io.ReadCloser, remaining, partSize int64) (parts []localBackupPart, err error) {
-	// Keep paths independent of the result, which is nil on a failed split.
-	var paths []string
-	defer func() {
-		if closeErr := src.Close(); err == nil && closeErr != nil {
-			err = fmt.Errorf("close backup archive: %w", closeErr)
-		}
-		if err != nil {
-			err = errors.Join(err, cleanupBackupFiles(paths...))
-			parts = nil
-		}
-	}()
-
+// planBackupParts hashes the archive in order. Uploads reuse the same open
+// file so the complete plan can be saved before any object reaches storage.
+func planBackupParts(src io.Reader, remaining, partSize int64, root string) ([]BackupPart, error) {
 	if partSize <= 0 {
 		return nil, errors.New("backup part size must be positive")
 	}
 	if remaining <= 0 {
 		return nil, errors.New("backup archive is empty")
 	}
-
+	var parts []BackupPart
 	for index := 1; remaining > 0; index++ {
-		partFile, createErr := os.CreateTemp("", "sub2api-backup-part-*")
-		if createErr != nil {
-			return nil, fmt.Errorf("create backup part: %w", createErr)
-		}
-		partPath := partFile.Name()
-		paths = append(paths, partPath)
-		partBytes := partSize
-		if remaining < partBytes {
-			partBytes = remaining
-		}
-
 		hash := sha256.New()
-		written, copyErr := io.CopyN(io.MultiWriter(partFile, hash), src, partBytes)
-		closeErr := partFile.Close()
-		if copyErr != nil {
-			return nil, fmt.Errorf("write backup part %d: %w", index, copyErr)
+		written, err := io.CopyN(hash, src, min(remaining, partSize))
+		if err != nil {
+			return nil, fmt.Errorf("read backup part %d: %w", index, err)
 		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("close backup part %d: %w", index, closeErr)
-		}
-
-		parts = append(parts, localBackupPart{
+		parts = append(parts, BackupPart{
 			Index:     index,
-			Path:      partPath,
+			S3Key:     fmt.Sprintf("%s/payload.part-%06d", root, index),
 			SizeBytes: written,
 			SHA256:    hex.EncodeToString(hash.Sum(nil)),
 		})
 		remaining -= written
 	}
-
 	return parts, nil
 }
 

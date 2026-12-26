@@ -174,12 +174,13 @@ func (d *blockingDumper) Restore(_ context.Context, data io.Reader) error {
 }
 
 type mockObjectStore struct {
-	objects          map[string][]byte
-	mu               sync.Mutex
-	failUploadFileAt int
-	uploadFileCalls  int
-	deletedKeys      []string
-	failDeleteKeys   map[string]error
+	beforeUpload   func(io.Reader)
+	objects        map[string][]byte
+	mu             sync.Mutex
+	failUploadAt   int
+	uploadCalls    int
+	deletedKeys    []string
+	failDeleteKeys map[string]error
 }
 
 type cancelingUploadFailureStore struct {
@@ -187,18 +188,10 @@ type cancelingUploadFailureStore struct {
 	cancel context.CancelFunc
 }
 
-func (m *cancelingUploadFailureStore) UploadFile(_ context.Context, key string, filePath string, _ string) (int64, error) {
-	file, err := os.Open(filePath)
+func (m *cancelingUploadFailureStore) Upload(_ context.Context, key string, body io.Reader, _ string) (int64, error) {
+	data, err := io.ReadAll(body)
 	if err != nil {
 		return 0, err
-	}
-	data, readErr := io.ReadAll(file)
-	closeErr := file.Close()
-	if readErr != nil {
-		return 0, readErr
-	}
-	if closeErr != nil {
-		return 0, closeErr
 	}
 
 	m.mu.Lock()
@@ -220,6 +213,17 @@ func newMockObjectStore() *mockObjectStore {
 }
 
 func (m *mockObjectStore) Upload(_ context.Context, key string, body io.Reader, _ string) (int64, error) {
+	m.mu.Lock()
+	m.uploadCalls++
+	call := m.uploadCalls
+	failAt := m.failUploadAt
+	m.mu.Unlock()
+	if failAt > 0 && call == failAt {
+		return 0, fmt.Errorf("injected upload failure at call %d", call)
+	}
+	if m.beforeUpload != nil {
+		m.beforeUpload(body)
+	}
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return 0, err
@@ -231,14 +235,6 @@ func (m *mockObjectStore) Upload(_ context.Context, key string, body io.Reader, 
 }
 
 func (m *mockObjectStore) UploadFile(ctx context.Context, key string, filePath string, contentType string) (int64, error) {
-	m.mu.Lock()
-	m.uploadFileCalls++
-	call := m.uploadFileCalls
-	failAt := m.failUploadFileAt
-	m.mu.Unlock()
-	if failAt > 0 && call == failAt {
-		return 0, fmt.Errorf("injected upload failure at call %d", call)
-	}
 	file, err := os.Open(filePath)
 	if err != nil {
 		return 0, err
@@ -498,6 +494,7 @@ func TestBackupService_CreateBackup_Streaming(t *testing.T) {
 }
 
 func TestBackupService_CreateBackup_SplitsCompressedArchive(t *testing.T) {
+	dir := backupTempDir(t)
 	repo := newMockSettingRepo()
 	seedS3Config(t, repo)
 	dumpContent := entropyBackupFixture(512)
@@ -505,12 +502,36 @@ func TestBackupService_CreateBackup_SplitsCompressedArchive(t *testing.T) {
 	store := newMockObjectStore()
 	svc := newTestBackupService(repo, dumper, store)
 	svc.partSizeBytes = 32
+	var diskBytes int64
+	var planned []BackupRecord
+	store.beforeUpload = func(body io.Reader) {
+		require.IsType(t, &io.SectionReader{}, body)
+		if planned != nil {
+			return
+		}
+		files, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		for _, file := range files {
+			info, err := file.Info()
+			require.NoError(t, err)
+			diskBytes += info.Size()
+		}
+		raw, err := repo.GetValue(t.Context(), settingKeyBackupRecords)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal([]byte(raw), &planned))
+	}
 
 	record, err := svc.CreateBackup(context.Background(), "manual", 14)
 	require.NoError(t, err)
 	require.Equal(t, "completed", record.Status)
 	require.Greater(t, len(record.Parts), 1)
 	require.Empty(t, record.S3Key)
+	require.Len(t, planned, 1)
+	require.Equal(t, record.Parts, planned[0].Parts)
+	require.Equal(t, record.SizeBytes, diskBytes, "only the original archive should exist at first PUT")
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
 
 	var compressed bytes.Buffer
 	store.mu.Lock()
@@ -518,6 +539,8 @@ func TestBackupService_CreateBackup_SplitsCompressedArchive(t *testing.T) {
 		data, ok := store.objects[part.S3Key]
 		require.True(t, ok)
 		require.LessOrEqual(t, len(data), 32)
+		require.Equal(t, int64(len(data)), part.SizeBytes)
+		require.Equal(t, fmt.Sprintf("%x", sha256.Sum256(data)), part.SHA256)
 		compressed.Write(data)
 	}
 	store.mu.Unlock()
@@ -549,10 +572,11 @@ func TestBackupService_StartBackup_SplitsCompressedArchive(t *testing.T) {
 }
 
 func TestBackupService_StartBackup_UploadFailureCleansUploadedParts(t *testing.T) {
+	dir := backupTempDir(t)
 	repo := newMockSettingRepo()
 	seedS3Config(t, repo)
 	store := newMockObjectStore()
-	store.failUploadFileAt = 2
+	store.failUploadAt = 2
 	svc := newTestBackupService(repo, &mockDumper{dumpData: entropyBackupFixture(512)}, store)
 	svc.partSizeBytes = 32
 
@@ -564,7 +588,12 @@ func TestBackupService_StartBackup_UploadFailureCleansUploadedParts(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, "failed", final.Status)
 	require.NotEmpty(t, final.Parts)
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
 	store.mu.Lock()
+	require.Equal(t, 2, store.uploadCalls)
+	require.Empty(t, store.objects)
 	deletedKeys := append([]string(nil), store.deletedKeys...)
 	store.mu.Unlock()
 	for _, part := range final.Parts {
