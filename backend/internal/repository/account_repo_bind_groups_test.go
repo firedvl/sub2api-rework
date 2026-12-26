@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 
 	"entgo.io/ent/dialect"
@@ -40,5 +41,7 @@ func TestBindGroups_RemovingEveryGroupTellsTheScheduler(t *testing.T) {
 	require.Contains(t, exec.execQueries[0], "INSERT INTO scheduler_outbox")
 	require.Equal(t, service.SchedulerOutboxEventAccountGroupsChanged, exec.execArgs[0][0])
 	require.Equal(t, &accountID, exec.execArgs[0][1])
-	require.JSONEq(t, `{"group_ids":[1]}`, string(exec.execArgs[0][3].([]byte)), "the group that has to let go of the account")
+	payload, ok := exec.execArgs[0][3].([]byte)
+	require.True(t, ok, "expected a JSON payload, got %T", exec.execArgs[0][3])
+	require.JSONEq(t, fmt.Sprintf(`{"group_ids":[%d]}`, group.ID), string(payload), "the group that has to let go of the account")
 }

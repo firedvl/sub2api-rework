@@ -139,7 +139,7 @@ func TestReasoningFitsEveryClaudeModel(t *testing.T) {
 							continue // refused with a reason
 						}
 						name := fmt.Sprintf("%s, effort %q, summary %q, limit %s, forced tool %v", model.model, effort, summary, limitName, forced)
-						if problem := model.problem(out); problem != "" && !(forced && !model.forcedTools) {
+						if problem := model.problem(out); problem != "" && (!forced || model.forcedTools) {
 							rejected[model.model]++
 							t.Errorf("%s: %s", name, problem)
 						}

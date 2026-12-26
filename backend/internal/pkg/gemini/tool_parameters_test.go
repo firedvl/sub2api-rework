@@ -66,9 +66,13 @@ func refusedByGoogle(schema map[string]any, level int) string {
 	}
 	properties, _ := schema["properties"].(map[string]any)
 	required, _ := schema["required"].([]any)
-	for _, name := range required {
-		if _, ok := properties[name.(string)]; !ok {
-			return "required names a property that is not there: " + name.(string)
+	for _, value := range required {
+		name, ok := value.(string)
+		if !ok {
+			return "required contains a non-string name"
+		}
+		if _, ok := properties[name]; !ok {
+			return "required names a property that is not there: " + name
 		}
 	}
 	for key, value := range schema {

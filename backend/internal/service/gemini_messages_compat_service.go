@@ -2932,8 +2932,9 @@ func appendGeminiThought(blocks []any, thought, signature string) []any {
 		return blocks
 	}
 	if len(blocks) > 0 {
-		if last := blocks[len(blocks)-1].(map[string]any); last["type"] == "thinking" {
-			last["thinking"] = last["thinking"].(string) + thought
+		if last, _ := blocks[len(blocks)-1].(map[string]any); last["type"] == "thinking" {
+			before, _ := last["thinking"].(string)
+			last["thinking"] = before + thought
 			last["signature"] = signature
 			return blocks
 		}
@@ -3255,7 +3256,10 @@ func convertClaudeMessagesToGeminiGenerateContent(body []byte, model string) ([]
 	mode, only := gemini.ToolMode(req["tool_choice"], geminiFunctionNames(tools))
 	if mode == "NONE" {
 		// The mode is for functions only, so Google's search must not be offered.
-		tools = slices.DeleteFunc(tools, func(tool any) bool { return tool.(map[string]any)["googleSearch"] != nil })
+		tools = slices.DeleteFunc(tools, func(tool any) bool {
+			fields, _ := tool.(map[string]any)
+			return fields["googleSearch"] != nil
+		})
 	}
 	if len(tools) > 0 {
 		out["tools"] = tools
@@ -3640,10 +3644,14 @@ func convertClaudeToolsToGeminiTools(tools any) []any {
 
 func geminiFunctionNames(tools []any) []string {
 	var names []string
-	for _, tool := range tools {
-		declarations, _ := tool.(map[string]any)["functionDeclarations"].([]any)
-		for _, declaration := range declarations {
-			names = append(names, declaration.(map[string]any)["name"].(string))
+	for _, rawTool := range tools {
+		tool, _ := rawTool.(map[string]any)
+		declarations, _ := tool["functionDeclarations"].([]any)
+		for _, raw := range declarations {
+			declaration, _ := raw.(map[string]any)
+			if name, _ := declaration["name"].(string); name != "" {
+				names = append(names, name)
+			}
 		}
 	}
 	return names

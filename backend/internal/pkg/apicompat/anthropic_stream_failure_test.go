@@ -157,7 +157,7 @@ func TestAnthropicStreamFailureReachesChatClients(t *testing.T) {
 		for _, chunk := range ResponsesEventToChatChunks(&events[i], state) {
 			frame, err := ChatChunkToSSE(chunk)
 			require.NoError(t, err)
-			sse.WriteString(frame)
+			_, _ = sse.WriteString(frame)
 		}
 	}
 	require.Empty(t, FinalizeResponsesChatStream(state))

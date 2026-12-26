@@ -170,13 +170,13 @@ func (w *streamErrorWriter) writeErrorEvent(body []byte, status int) error {
 	}
 	var event bytes.Buffer
 	if GetInboundEndpoint(w.c) != EndpointGeminiModels {
-		event.WriteString("event: error\n") // Google's libraries read data lines only.
+		_, _ = event.WriteString("event: error\n") // Google's libraries read data lines only.
 	}
-	event.WriteString("data: ")
+	_, _ = event.WriteString("data: ")
 	if err := json.Compact(&event, body); err != nil {
 		return err
 	}
-	event.WriteString("\n\n")
+	_, _ = event.WriteString("\n\n")
 	_, err := w.Write(event.Bytes())
 	w.Flush()
 	return err
