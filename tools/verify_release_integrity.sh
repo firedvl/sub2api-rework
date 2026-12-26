@@ -30,6 +30,7 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; d
     "$out" --version 2>&1 | grep -F "Sub2API $expected_version (commit: $expected_sha,"
   fi
   printf '%s vcs.revision=%s vcs.modified=false\n' "$target" "$expected_sha"
+  rm -f -- "$out"
 done
 
 [[ -z "$(git status --porcelain=v1)" ]]
