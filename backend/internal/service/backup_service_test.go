@@ -29,6 +29,7 @@ type mockSettingRepo struct {
 	mu            sync.Mutex
 	data          map[string]string
 	getValueErr   error
+	s3ReadErr     error
 	getValueCalls int
 }
 
@@ -50,6 +51,9 @@ func (m *mockSettingRepo) GetValue(_ context.Context, key string) (string, error
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.getValueCalls++
+	if key == settingKeyBackupS3Config && m.s3ReadErr != nil {
+		return "", m.s3ReadErr
+	}
 	if m.getValueErr != nil {
 		return "", m.getValueErr
 	}
@@ -957,6 +961,50 @@ func TestBackupService_RestoreBackup_NotCompleted(t *testing.T) {
 
 	err := svc.RestoreBackup(context.Background(), "fail-1")
 	require.Error(t, err)
+}
+
+func TestBackupS3ReadFailurePreservesSettingsAndObjects(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"database unavailable", context.DeadlineExceeded},
+		{"malformed settings", ErrBackupS3ConfigCorrupt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newMockSettingRepo()
+			seedS3Config(t, repo)
+			if tc.err == ErrBackupS3ConfigCorrupt {
+				repo.data[settingKeyBackupS3Config] = "{"
+			} else {
+				repo.s3ReadErr = tc.err
+			}
+			before := repo.data[settingKeyBackupS3Config]
+			svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
+			svc.storeFactory = func(context.Context, *BackupS3Config) (BackupObjectStore, error) {
+				t.Fatal("an unreadable setting must not start an object store request")
+				return nil, nil
+			}
+			record := &BackupRecord{ID: "saved", Status: "completed", S3Key: "saved.sql"}
+			require.NoError(t, svc.saveRecord(ctx, record))
+			_, err := svc.GetS3Config(ctx)
+			require.ErrorIs(t, err, tc.err)
+			_, err = svc.UpdateS3Config(ctx, BackupS3Config{Prefix: "new"})
+			require.ErrorIs(t, err, tc.err)
+			require.Equal(t, before, repo.data[settingKeyBackupS3Config])
+			require.ErrorIs(t, svc.TestS3Connection(ctx, BackupS3Config{}), tc.err)
+			require.ErrorIs(t, svc.DeleteBackup(ctx, record.ID), tc.err)
+			_, err = svc.GetBackupRecord(ctx, record.ID)
+			require.NoError(t, err)
+		})
+	}
+	repo := newMockSettingRepo()
+	repo.s3ReadErr = ErrSettingNotFound
+	svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
+	cfg, err := svc.GetS3Config(ctx)
+	require.NoError(t, err)
+	require.Empty(t, cfg)
 }
 
 func TestBackupService_DeleteBackup(t *testing.T) {
