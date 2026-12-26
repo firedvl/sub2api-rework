@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -130,7 +131,10 @@ func (h *OpsHandler) getOpsSnapshot(ctx context.Context, key string, filter *ser
 		load := &opsSnapshotLoad{done: make(chan struct{}), retry: true}
 		current, waiting := opsSnapshotLoads.LoadOrStore(key, load)
 		if waiting {
-			other := current.(*opsSnapshotLoad)
+			other, ok := current.(*opsSnapshotLoad)
+			if !ok || other == nil {
+				return snapshotCacheEntry{}, false, errors.New("invalid pending Ops snapshot")
+			}
 			select {
 			case <-ctx.Done():
 				return snapshotCacheEntry{}, false, ctx.Err()

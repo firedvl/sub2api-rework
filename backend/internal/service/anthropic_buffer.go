@@ -117,8 +117,8 @@ func appendAnthropicText(builder *strings.Builder, dst *string, fragment string)
 	}
 	if builder.Len() == 0 {
 		builder.Grow(len(*dst) + len(fragment))
-		builder.WriteString(*dst)
+		_, _ = builder.WriteString(*dst)
 	}
-	builder.WriteString(fragment)
+	_, _ = builder.WriteString(fragment)
 	*dst = builder.String()
 }
