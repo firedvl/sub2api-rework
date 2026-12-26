@@ -162,9 +162,13 @@ func filterGrokFreeQuotaAccountsCore(
 			entry, valid := cached.(grokFreeQuotaGateCacheEntry)
 			if valid {
 				age := now.Sub(entry.checkedAt)
-				// cacheTTL == 0 means "no expiry" for known entries (still fail-open
-				// on first miss; refresh is only scheduled when missing/stale).
-				fresh := settings.cacheTTL <= 0 || (age >= 0 && age < settings.cacheTTL)
+				// Zero TTL keeps successful reads indefinitely. A transient
+				// failure still needs a retry after the usual negative backoff.
+				ttl := settings.cacheTTL
+				if !entry.known && ttl == 0 {
+					ttl = time.Minute
+				}
+				fresh := ttl == 0 || (age >= 0 && age < ttl)
 				if fresh {
 					if entry.known && entry.tokens >= settings.gateTokens {
 						blocked[account.ID] = struct{}{}

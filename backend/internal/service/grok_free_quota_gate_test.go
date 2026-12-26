@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -113,51 +114,64 @@ func TestGrokFreeQuotaRefreshPerCache(t *testing.T) {
 
 type stalledGrokQuotaRepo struct {
 	UsageLogRepository
-	calls   int
+	calls   atomic.Int32
 	release chan struct{}
-	err     error
+	result  chan error
 }
 
 func (r *stalledGrokQuotaRepo) GetAccountWindowStatsBatch(ctx context.Context, ids []int64, _ time.Time) (map[int64]*usagestats.AccountStats, error) {
-	r.calls++
-	if r.calls == 1 {
+	if r.calls.Add(1) == 1 {
+		var err error
 		select {
 		case <-ctx.Done():
-			r.err = ctx.Err()
+			err = ctx.Err()
 		case <-r.release:
-			r.err = errors.New("forced cleanup")
+			err = errors.New("forced cleanup")
 		}
-		return nil, r.err
+		r.result <- err
+		return nil, err
 	}
 	return map[int64]*usagestats.AccountStats{ids[0]: {Tokens: 500_000}}, nil
 }
 
 func TestGrokFreeQuotaRefreshTimeoutAndRetry(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		repo := &stalledGrokQuotaRepo{release: make(chan struct{})}
-		defer close(repo.release)
-		scheduler := &defaultOpenAIAccountScheduler{service: &OpenAIGatewayService{cfg: grokFreeQuotaTestConfig(), usageLogRepo: repo}}
-		accounts := []Account{{ID: 1, Platform: PlatformGrok, Type: AccountTypeOAuth, Credentials: map[string]any{"plan_type": "free"}}}
-		ctx, cancel := context.WithCancel(t.Context())
-		require.Len(t, scheduler.filterGrokFreeQuotaAccounts(ctx, accounts), 1)
-		cancel()
-		synctest.Wait()
-		require.Equal(t, 1, repo.calls)
-		require.NoError(t, repo.err)
-		time.Sleep(grokQuotaUpstreamTimeout + 5*time.Second)
-		synctest.Wait()
-		require.ErrorIs(t, repo.err, context.DeadlineExceeded)
-		_, pending := scheduler.grokFreeQuotaGateCache.inFlight.Load(int64(1))
-		require.False(t, pending)
-		require.Len(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts), 1)
-		synctest.Wait()
-		require.Equal(t, 1, repo.calls, "negative cache should suppress immediate retries")
-		time.Sleep(time.Minute)
-		require.Len(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts), 1)
-		synctest.Wait()
-		require.Equal(t, 2, repo.calls)
-		require.Empty(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts))
-	})
+	for _, ttl := range []int{60, 0} {
+		t.Run(fmt.Sprintf("ttl=%d", ttl), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				repo := &stalledGrokQuotaRepo{release: make(chan struct{}), result: make(chan error, 1)}
+				defer close(repo.release)
+				cfg := grokFreeQuotaTestConfig()
+				cfg.Gateway.Grok.FreeQuotaStatsCacheSeconds = ttl
+				scheduler := &defaultOpenAIAccountScheduler{service: &OpenAIGatewayService{cfg: cfg, usageLogRepo: repo}}
+				accounts := []Account{{ID: 1, Platform: PlatformGrok, Type: AccountTypeOAuth, Credentials: map[string]any{"plan_type": "free"}}}
+				ctx, cancel := context.WithCancel(t.Context())
+				require.Len(t, scheduler.filterGrokFreeQuotaAccounts(ctx, accounts), 1)
+				cancel()
+				synctest.Wait()
+				require.Equal(t, int32(1), repo.calls.Load())
+				require.Empty(t, repo.result, "client cancellation must not cancel a shared refresh")
+				time.Sleep(grokQuotaUpstreamTimeout + 5*time.Second)
+				synctest.Wait()
+				require.Len(t, repo.result, 1)
+				require.ErrorIs(t, <-repo.result, context.DeadlineExceeded)
+				_, pending := scheduler.grokFreeQuotaGateCache.inFlight.Load(int64(1))
+				require.False(t, pending)
+				require.Len(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts), 1)
+				synctest.Wait()
+				require.Equal(t, int32(1), repo.calls.Load(), "negative cache should suppress immediate retries")
+				time.Sleep(time.Minute)
+				require.Len(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts), 1)
+				synctest.Wait()
+				require.Equal(t, int32(2), repo.calls.Load())
+				require.Empty(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts))
+				if ttl == 0 {
+					time.Sleep(time.Hour)
+					require.Empty(t, scheduler.filterGrokFreeQuotaAccounts(t.Context(), accounts))
+					require.Equal(t, int32(2), repo.calls.Load())
+				}
+			})
+		})
+	}
 }
 
 func TestGrokFreeQuotaSweepKeepsConcurrentReplacement(t *testing.T) {
