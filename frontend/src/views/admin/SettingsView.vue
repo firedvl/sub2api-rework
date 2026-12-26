@@ -8509,7 +8509,7 @@
           <!-- 订阅到期提醒 -->
           <div class="card">
             <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("admin.settings.subscriptionExpiryNotify.title") }}</h3>
+              <h2 class="settings-card-title">{{ t("admin.settings.subscriptionExpiryNotify.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.subscriptionExpiryNotify.description") }}</HelpTooltip>
             </div>
             <div class="px-6 py-6">
@@ -8534,7 +8534,7 @@
           <!-- Balance Low Notification -->
           <div class="card">
             <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("admin.settings.balanceNotify.title") }}</h3>
+              <h2 class="settings-card-title">{{ t("admin.settings.balanceNotify.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.balanceNotify.description") }}</HelpTooltip>
             </div>
             <div class="px-6 py-6 space-y-4">
@@ -8588,7 +8588,7 @@
           <!-- Account Quota Notification -->
           <div class="card">
             <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("admin.settings.quotaNotify.title") }}</h3>
+              <h2 class="settings-card-title">{{ t("admin.settings.quotaNotify.title") }}</h2>
               <HelpTooltip interactive width-class="w-72" :aria-label="t('admin.settingsUi.about')">{{ t("admin.settings.quotaNotify.description") }}</HelpTooltip>
             </div>
             <div class="px-6 py-6 space-y-4">

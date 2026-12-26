@@ -637,6 +637,15 @@ describe("SettingsView: names of the controls", () => {
     await flushPromises();
     expect(toggle.attributes("aria-checked")).not.toBe(before);
   });
+
+  it("every card has a heading of the same level", async () => {
+    const wrapper = await mountSettings();
+    const others = wrapper
+      .findAll(".settings-content .card")
+      .map((card) => card.find("h1, h2, h3, h4"))
+      .filter((heading) => heading.exists() && heading.element.tagName !== "H2");
+    expect(others.map((heading) => heading.text())).toEqual([]);
+  });
 });
 
 describe("SettingsView: web search providers", () => {
