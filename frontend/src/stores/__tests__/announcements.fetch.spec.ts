@@ -3,8 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAnnouncementStore } from '../announcements'
 import type { UserAnnouncement } from '@/types'
 
-const list = vi.hoisted(() => vi.fn())
-vi.mock('@/api', () => ({ announcementsAPI: { list } }))
+const { list, markRead } = vi.hoisted(() => ({ list: vi.fn(), markRead: vi.fn() }))
+vi.mock('@/api', () => ({ announcementsAPI: { list, markRead } }))
 
 const notice = (id: number): UserAnnouncement => ({
   id, title: `Notice ${id}`, content: 'Content', notify_mode: 'popup',
@@ -23,9 +23,53 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe('announcement fetch ownership', () => {
+  it('keeps popup order when a refresh arrives during the dismissal delay', async () => {
+    vi.useFakeTimers()
+    const store = useAnnouncementStore()
+    list.mockResolvedValueOnce([notice(1), notice(2)]).mockResolvedValueOnce([notice(2), notice(3)])
+    await store.fetchAnnouncements()
+    await store.dismissPopup()
+    await store.fetchAnnouncements(true)
+    expect(store.currentPopup).toBeNull()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(store.currentPopup?.id).toBe(2)
+  })
+
+  it('does not skip the first popup after another session dismissed one', async () => {
+    vi.useFakeTimers()
+    const store = useAnnouncementStore()
+    list.mockResolvedValueOnce([notice(1), notice(2)]).mockResolvedValueOnce([notice(3), notice(4)])
+    await store.fetchAnnouncements()
+    await store.dismissPopup()
+    store.reset()
+    await store.fetchAnnouncements()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(store.currentPopup?.id).toBe(3)
+    await store.dismissPopup()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(store.currentPopup?.id).toBe(4)
+  })
+
+  it.each([true, false])('applies a delayed read only within its session (reset=%s)', async (reset) => {
+    const store = useAnnouncementStore()
+    let finish!: () => void
+    markRead.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+    list.mockResolvedValueOnce([notice(1)]).mockResolvedValueOnce([notice(1)])
+    await store.fetchAnnouncements()
+    const receipt = store.markAsRead(1)
+    if (reset) store.reset()
+    await store.fetchAnnouncements(true)
+    finish()
+    await receipt
+    expect(store.unreadCount).toBe(reset ? 1 : 0)
+  })
+
   it('does not restore announcements or popups after logout resets the store', async () => {
     const store = useAnnouncementStore()
     const old = pendingList()

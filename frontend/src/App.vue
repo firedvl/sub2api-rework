@@ -92,7 +92,7 @@ watch(subscriptionSyncReady, (enabled) => {
 
 watch(
   () => authStore.isAuthenticated,
-  (isAuthenticated, oldValue) => {
+  (isAuthenticated) => {
     if (isAuthenticated) {
       if (authStore.isAdmin) {
         adminComplianceStore.fetchStatus().catch((error) => {
@@ -105,38 +105,42 @@ watch(
       if (subscriptionSyncReady.value) {
         startSubscriptionSync()
       }
-
-      // Announcements: new login vs page refresh restore
-      if (oldValue === false) {
-        // New login: delay 3s then force fetch
-        setTimeout(() => announcementStore.fetchAnnouncements(true), 3000)
-      } else {
-        // Page refresh restore (oldValue was undefined)
-        announcementStore.fetchAnnouncements()
-      }
-
-      // Register visibility change listener
-      document.addEventListener('visibilitychange', onVisibilityChange)
     } else {
       // User logged out: clear data and stop polling
       subscriptionStore.clear()
-      announcementStore.reset()
       adminComplianceStore.reset()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   },
   { immediate: true }
 )
 
-// Route change trigger (throttled by store)
-router.afterEach(() => {
-  if (authStore.isAuthenticated) {
-    announcementStore.fetchAnnouncements()
-  }
-})
+// Observe logout synchronously even if another session starts in the same tick.
+watch(
+  () => authStore.isAuthenticated,
+  (authenticated, previous, onCleanup) => {
+    if (!authenticated) {
+      announcementStore.reset()
+      return
+    }
+    const refresh = () => { void announcementStore.fetchAnnouncements() }
+    const removeRouteHook = router.afterEach(refresh)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    // Navigation usually fetches first. Retry failed or missing requests only.
+    if (previous === false) {
+      const fallback = window.setTimeout(refresh, 3000)
+      onCleanup(() => window.clearTimeout(fallback))
+    } else {
+      refresh()
+    }
+    onCleanup(() => {
+      removeRouteHook()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    })
+  },
+  { immediate: true, flush: 'sync' }
+)
 
 onBeforeUnmount(() => {
-  document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('admin-compliance-required', onAdminComplianceRequired)
 })
 

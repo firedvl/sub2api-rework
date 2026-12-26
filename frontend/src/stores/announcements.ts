@@ -16,6 +16,8 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   // Session-scoped dedup set — not reactive, used as plain lookup only
   let shownPopupIds = new Set<number>()
   let fetchGeneration = 0
+  let session = 0
+  let popupTimer: number | undefined
 
   // Getters
   const unreadCount = computed(() =>
@@ -61,7 +63,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
       }
     }
 
-    if (!currentPopup.value) {
+    if (!currentPopup.value && popupTimer === undefined) {
       showNextPopup()
     }
   }
@@ -85,13 +87,18 @@ export const useAnnouncementStore = defineStore('announcements', () => {
 
     // Show next popup after a short delay
     if (popupQueue.value.length > 0) {
-      setTimeout(() => showNextPopup(), 300)
+      popupTimer = window.setTimeout(() => {
+        popupTimer = undefined
+        showNextPopup()
+      }, 300)
     }
   }
 
   async function markAsRead(id: number) {
+    const startedIn = session
     try {
       await announcementsAPI.markRead(id)
+      if (session !== startedIn) return
       const ann = announcements.value.find((a) => a.id === id)
       if (ann) {
         ann.read_at = new Date().toISOString()
@@ -123,6 +130,9 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   }
 
   function reset() {
+    session++
+    window.clearTimeout(popupTimer)
+    popupTimer = undefined
     fetchGeneration++
     announcements.value = []
     lastFetchTime.value = 0
