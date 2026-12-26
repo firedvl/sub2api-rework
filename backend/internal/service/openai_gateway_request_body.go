@@ -673,10 +673,14 @@ func normalizeOpenAIParallelToolCallsWithoutTools(body []byte, responsesLite boo
 
 // openAIRequestBodyHasTools 同时识别顶层 tools 和 input[].additional_tools。
 func openAIRequestBodyHasTools(body []byte) bool {
-	if tools := gjson.GetBytes(body, "tools"); tools.IsArray() && len(tools.Array()) > 0 {
+	if !bytes.Contains(body, []byte("tools")) && !bytes.Contains(body, []byte("\\u")) {
+		return false
+	}
+	raw := openAIWSPayloadStringView(body)
+	if tools := gjson.Get(raw, "tools"); tools.IsArray() && len(tools.Array()) > 0 {
 		return true
 	}
-	for _, item := range gjson.GetBytes(body, "input").Array() {
+	for _, item := range gjson.Get(raw, "input").Array() {
 		if strings.TrimSpace(item.Get("type").String()) != "additional_tools" {
 			continue
 		}
@@ -2639,15 +2643,26 @@ func validateGPT61SolCompatRequest(body []byte, model string) error {
 }
 
 func gpt61ChatRequestHasToolCalls(body []byte) bool {
-	if openAIRequestBodyHasTools(body) || len(gjson.GetBytes(body, "functions").Array()) > 0 {
+	if openAIRequestBodyHasTools(body) {
 		return true
 	}
-	for _, item := range gjson.GetBytes(body, "input").Array() {
-		if isCodexToolCallContextItemType(item.Get("type").String()) || isCodexToolCallOutputItemType(item.Get("type").String()) {
+	// Every signal below needs a tool/function name or a type key. Unicode
+	// escapes can hide either, so always inspect those bodies structurally.
+	if !bytes.Contains(body, []byte("tool")) && !bytes.Contains(body, []byte("function")) &&
+		!bytes.Contains(body, []byte("type")) && !bytes.Contains(body, []byte("\\u")) {
+		return false
+	}
+	raw := openAIWSPayloadStringView(body)
+	if len(gjson.Get(raw, "functions").Array()) > 0 {
+		return true
+	}
+	for _, item := range gjson.Get(raw, "input").Array() {
+		typ := item.Get("type").String()
+		if isCodexToolCallContextItemType(typ) || isCodexToolCallOutputItemType(typ) {
 			return true
 		}
 	}
-	for _, message := range gjson.GetBytes(body, "messages").Array() {
+	for _, message := range gjson.Get(raw, "messages").Array() {
 		if role := message.Get("role").String(); role == "tool" || role == "function" {
 			return true
 		}

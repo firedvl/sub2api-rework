@@ -63,6 +63,12 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	return s.forwardAsChatCompletions(ctx, c, account, body, promptCacheKey, defaultMappedModel, false)
 }
 
+func openAIChatHasResponsesShape(body []byte) bool {
+	// Avoid copying the complete history just to check field presence.
+	raw := openAIWSPayloadStringView(body)
+	return !gjson.Get(raw, "messages").Exists() && gjson.Get(raw, "input").Exists()
+}
+
 func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	ctx context.Context,
 	c *gin.Context,
@@ -113,7 +119,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	// Cursor compatibility: some clients send a Responses-shaped body to the
 	// /v1/chat/completions URL. Detect it before adaptive routing so adaptive
 	// accounts never forward the body unchanged to a Chat Completions endpoint.
-	isResponsesShape := !gjson.GetBytes(body, "messages").Exists() && gjson.GetBytes(body, "input").Exists()
+	isResponsesShape := openAIChatHasResponsesShape(body)
 
 	// OpenCode Go：按模型原生协议分流（与 inbound 协议正交）。
 	// 规则未命中一律兜底 Chat Completions，只有显式 Responses 才走下方转换链。
