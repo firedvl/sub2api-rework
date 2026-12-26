@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -189,7 +188,7 @@ type BackupService struct {
 	instanceID string
 
 	wg            sync.WaitGroup     // 追踪活跃的备份/恢复 goroutine
-	shuttingDown  atomic.Bool        // 阻止新备份启动
+	shuttingDown  bool               // guarded by opMu
 	bgCtx         context.Context    // 所有后台操作的 parent context
 	bgCancel      context.CancelFunc // 取消所有活跃后台操作
 	partSizeBytes int64              // 分卷阈值；生产使用 4 GiB，测试可注入更小值
@@ -330,9 +329,34 @@ func (s *BackupService) cleanupStaleBackupObjects(ctx context.Context, record *B
 	return s.deleteBackupObjects(ctx, record)
 }
 
+// Count accepted work before any storage calls. Stop closes admission under
+// the same lock, so a concurrent startup cannot add work after Wait returns.
+func (s *BackupService) admitOperation(active *bool, busy error) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.shuttingDown {
+		return infraerrors.ServiceUnavailable("SERVER_SHUTTING_DOWN", "server is shutting down")
+	}
+	if *active {
+		return busy
+	}
+	*active = true
+	s.wg.Add(1)
+	return nil
+}
+
+func (s *BackupService) finishOperation(active *bool) {
+	s.opMu.Lock()
+	*active = false
+	s.opMu.Unlock()
+	s.wg.Done()
+}
+
 // Stop 停止定时备份并等待活跃操作完成
 func (s *BackupService) Stop() {
-	s.shuttingDown.Store(true)
+	s.opMu.Lock()
+	s.shuttingDown = true
+	s.opMu.Unlock()
 
 	var cronStopped context.Context
 	s.cronMu.Lock()
@@ -545,9 +569,7 @@ func (s *BackupService) removeCronSchedule() {
 }
 
 func (s *BackupService) runScheduledBackup() {
-	s.wg.Add(1)
-	defer s.wg.Done()
-
+	// Stop waits for the scheduler callback, including its retention work.
 	ctx, cancel := context.WithTimeout(s.bgCtx, 30*time.Minute)
 	defer cancel()
 
@@ -600,22 +622,10 @@ func (s *BackupService) CreateBackup(ctx context.Context, triggeredBy string, ex
 }
 
 func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, expireDays int, schedule *BackupScheduleConfig) (*BackupRecord, error) {
-	if s.shuttingDown.Load() {
-		return nil, infraerrors.ServiceUnavailable("SERVER_SHUTTING_DOWN", "server is shutting down")
+	if err := s.admitOperation(&s.backingUp, ErrBackupInProgress); err != nil {
+		return nil, err
 	}
-
-	s.opMu.Lock()
-	if s.backingUp {
-		s.opMu.Unlock()
-		return nil, ErrBackupInProgress
-	}
-	s.backingUp = true
-	s.opMu.Unlock()
-	defer func() {
-		s.opMu.Lock()
-		s.backingUp = false
-		s.opMu.Unlock()
-	}()
+	defer s.finishOperation(&s.backingUp)
 
 	s3Cfg, err := s.loadS3Config(ctx)
 	if err != nil {
@@ -683,25 +693,13 @@ func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, ex
 
 // StartBackup 异步创建备份，立即返回 running 状态的记录
 func (s *BackupService) StartBackup(ctx context.Context, triggeredBy string, expireDays int) (*BackupRecord, error) {
-	if s.shuttingDown.Load() {
-		return nil, infraerrors.ServiceUnavailable("SERVER_SHUTTING_DOWN", "server is shutting down")
+	if err := s.admitOperation(&s.backingUp, ErrBackupInProgress); err != nil {
+		return nil, err
 	}
-
-	s.opMu.Lock()
-	if s.backingUp {
-		s.opMu.Unlock()
-		return nil, ErrBackupInProgress
-	}
-	s.backingUp = true
-	s.opMu.Unlock()
-
-	// 初始化阶段出错时自动重置标志
 	launched := false
 	defer func() {
 		if !launched {
-			s.opMu.Lock()
-			s.backingUp = false
-			s.opMu.Unlock()
+			s.finishOperation(&s.backingUp)
 		}
 	}()
 
@@ -749,14 +747,8 @@ func (s *BackupService) StartBackup(ctx context.Context, triggeredBy string, exp
 	// 在启动 goroutine 前完成拷贝，避免数据竞争
 	result := *record
 
-	s.wg.Add(1)
 	go func() {
-		defer s.wg.Done()
-		defer func() {
-			s.opMu.Lock()
-			s.backingUp = false
-			s.opMu.Unlock()
-		}()
+		defer s.finishOperation(&s.backingUp)
 		defer func() {
 			if r := recover(); r != nil {
 				logger.LegacyPrintf("service.backup", "[Backup] panic recovered: %v", r)
@@ -909,18 +901,10 @@ func (s *BackupService) uploadBackupArchive(ctx context.Context, record *BackupR
 
 // RestoreBackup 从 S3 下载备份并恢复到数据库
 func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) error {
-	s.opMu.Lock()
-	if s.restoring {
-		s.opMu.Unlock()
-		return ErrRestoreInProgress
+	if err := s.admitOperation(&s.restoring, ErrRestoreInProgress); err != nil {
+		return err
 	}
-	s.restoring = true
-	s.opMu.Unlock()
-	defer func() {
-		s.opMu.Lock()
-		s.restoring = false
-		s.opMu.Unlock()
-	}()
+	defer s.finishOperation(&s.restoring)
 
 	record, err := s.GetBackupRecord(ctx, backupID)
 	if err != nil {
@@ -949,25 +933,13 @@ func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) erro
 
 // StartRestore 异步恢复备份，立即返回
 func (s *BackupService) StartRestore(ctx context.Context, backupID string) (*BackupRecord, error) {
-	if s.shuttingDown.Load() {
-		return nil, infraerrors.ServiceUnavailable("SERVER_SHUTTING_DOWN", "server is shutting down")
+	if err := s.admitOperation(&s.restoring, ErrRestoreInProgress); err != nil {
+		return nil, err
 	}
-
-	s.opMu.Lock()
-	if s.restoring {
-		s.opMu.Unlock()
-		return nil, ErrRestoreInProgress
-	}
-	s.restoring = true
-	s.opMu.Unlock()
-
-	// 初始化阶段出错时自动重置标志
 	launched := false
 	defer func() {
 		if !launched {
-			s.opMu.Lock()
-			s.restoring = false
-			s.opMu.Unlock()
+			s.finishOperation(&s.restoring)
 		}
 	}()
 
@@ -998,14 +970,8 @@ func (s *BackupService) StartRestore(ctx context.Context, backupID string) (*Bac
 	launched = true
 	result := *record
 
-	s.wg.Add(1)
 	go func() {
-		defer s.wg.Done()
-		defer func() {
-			s.opMu.Lock()
-			s.restoring = false
-			s.opMu.Unlock()
-		}()
+		defer s.finishOperation(&s.restoring)
 		defer func() {
 			if r := recover(); r != nil {
 				logger.LegacyPrintf("service.backup", "[Backup] restore panic recovered: %v", r)

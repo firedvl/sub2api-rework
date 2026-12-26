@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,57 @@ type backupDelayedReadRepo struct {
 	fired  atomic.Bool
 	loaded chan struct{}
 	resume chan struct{}
+}
+
+func TestBackupStopWaitsForInitialization(t *testing.T) {
+	for _, op := range []string{"StartBackup", "StartRestore", "CreateBackup", "RestoreBackup"} {
+		t.Run(op, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				repo := newMockSettingRepo()
+				seedS3Config(t, repo)
+				svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
+				delayed := &backupDelayedReadRepo{mockSettingRepo: repo, loaded: make(chan struct{}), resume: make(chan struct{})}
+				svc.settingRepo = delayed
+				run := func() error {
+					switch op {
+					case "StartBackup":
+						_, err := svc.StartBackup(t.Context(), "manual", 0)
+						return err
+					case "CreateBackup":
+						_, err := svc.CreateBackup(t.Context(), "manual", 0)
+						return err
+					case "StartRestore":
+						_, err := svc.StartRestore(t.Context(), "missing")
+						return err
+					default:
+						return svc.RestoreBackup(t.Context(), "missing")
+					}
+				}
+				result := make(chan error, 1)
+				go func() { result <- run() }()
+				<-delayed.loaded
+				stopped := make(chan struct{})
+				go func() { svc.Stop(); close(stopped) }()
+				synctest.Wait()
+				select {
+				case <-stopped:
+					t.Error("shutdown missed the admitted operation")
+				default:
+				}
+				close(delayed.resume)
+				err := <-result
+				if op == "StartBackup" || op == "CreateBackup" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, ErrBackupNotFound)
+				}
+				<-stopped
+				svc.wg.Wait()
+				require.False(t, svc.backingUp || svc.restoring)
+				require.ErrorContains(t, run(), "shutting down")
+			})
+		})
+	}
 }
 
 func (r *backupDelayedReadRepo) GetValue(ctx context.Context, key string) (string, error) {

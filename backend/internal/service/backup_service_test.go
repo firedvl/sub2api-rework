@@ -1390,7 +1390,7 @@ func TestStartBackup_ShuttingDown(t *testing.T) {
 	seedS3Config(t, repo)
 	svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("data")}, newMockObjectStore())
 
-	svc.shuttingDown.Store(true)
+	svc.Stop()
 
 	_, err := svc.StartBackup(context.Background(), "manual", 14)
 	require.Error(t, err)
