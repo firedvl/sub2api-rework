@@ -476,8 +476,8 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 	var statusCode int
 
 	switch resp.StatusCode {
-	case 400:
-		c.Data(http.StatusBadRequest, "application/json", body)
+	case 400, 422:
+		c.Data(resp.StatusCode, "application/json", claudeErrorReply(body, upstreamMsg))
 		summary := upstreamMsg
 		if summary == "" {
 			summary = truncateForLog(body, 512)
@@ -531,6 +531,22 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 		return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
 	}
 	return nil, fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, upstreamMsg)
+}
+
+// claudeErrorReply puts a provider's refusal into the format of Claude's API, in which
+// clients look for the reason. Bedrock, Vertex and proxies have formats of their own.
+func claudeErrorReply(body []byte, message string) []byte {
+	if gjson.ValidBytes(body) && gjson.GetBytes(body, "error.type").Str != "" && gjson.GetBytes(body, "error.message").Str != "" {
+		return body
+	}
+	if text := strings.TrimSpace(string(body)); message == "" && !strings.HasPrefix(text, "<") {
+		message = sanitizeUpstreamErrorMessage(truncateString(text, 512))
+	}
+	reply, _ := json.Marshal(gin.H{"type": "error", "error": gin.H{
+		"type":    "invalid_request_error",
+		"message": firstNonEmpty(message, openAIUpstreamClientErrorFallbackMessage),
+	}})
+	return reply
 }
 
 func (s *GatewayService) handleRetryExhaustedSideEffects(ctx context.Context, resp *http.Response, account *Account) {
