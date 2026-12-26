@@ -203,6 +203,7 @@ func (s *OpenAIGatewayService) ProxyGrokRealtimeConn(ctx context.Context, c *gin
 		return false, fmt.Errorf("realtime connection is required")
 	}
 	conn := upstream.conn
+	client.SetReadLimit(openAIWSMessageReadLimitBytes)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
