@@ -137,7 +137,7 @@ describe('Select keyboard interaction', () => {
     await trigger.trigger('click')
     await nextTick()
 
-    const dropdown = document.body.querySelector<HTMLElement>('.select-dropdown-portal')
+    const dropdown = document.body.querySelector<HTMLElement>('[role="listbox"]')
     expect(document.activeElement).toBe(dropdown)
     dropdown?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     dropdown?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))

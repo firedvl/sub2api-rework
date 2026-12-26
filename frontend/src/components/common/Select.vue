@@ -6,6 +6,7 @@
       @click="toggle"
       :disabled="disabled"
       :aria-expanded="isOpen"
+      :aria-controls="isOpen ? listId : undefined"
       aria-haspopup="listbox"
       :id="id"
       :aria-label="ariaLabel"
@@ -57,9 +58,6 @@
           class="select-dropdown-portal operator-select-menu operator-menu"
           :class="[instanceId, dropdownPosition === 'top' && 'select-dropdown-up']"
           :style="dropdownStyle"
-          role="listbox"
-          tabindex="-1"
-          :aria-activedescendant="activeOptionId"
           @click.stop
           @mousedown.stop
           @keydown="onDropdownKeyDown"
@@ -73,6 +71,7 @@
               type="text"
               :placeholder="searchPlaceholderText"
               :aria-label="searchPlaceholderText"
+              :aria-controls="listId"
               :aria-activedescendant="activeOptionId"
               class="select-search-input"
               @click.stop
@@ -80,7 +79,15 @@
           </div>
 
           <!-- Options list -->
-          <div class="select-options" ref="optionsListRef">
+          <div
+            :id="listId"
+            class="select-options"
+            ref="optionsListRef"
+            role="listbox"
+            tabindex="-1"
+            :aria-label="ariaLabel || selectedLabel"
+            :aria-activedescendant="isSearchable ? undefined : activeOptionId"
+          >
             <div
               v-for="(option, index) in filteredOptions"
               :id="optionId(index)"
@@ -200,6 +207,7 @@ const dropdownPosition = ref<'bottom' | 'top'>('bottom')
 const triggerRect = ref<DOMRect | null>(null)
 // aria-label hides the chosen value from screen readers, so the value is added as a description.
 const valueId = `${instanceId}-value`
+const listId = `${instanceId}-list`
 const describedBy = computed(() =>
   [props.ariaLabel && valueId, props.ariaDescribedby].filter(Boolean).join(' ') || undefined
 )
@@ -407,7 +415,7 @@ watch(isOpen, (open) => {
     if (isSearchable.value) {
       nextTick(() => searchInputRef.value?.focus())
     } else {
-      nextTick(() => dropdownRef.value?.focus())
+      nextTick(() => optionsListRef.value?.focus())
     }
     // Add scroll listener to update position
     window.addEventListener('scroll', updateTriggerRect, { capture: true, passive: true })

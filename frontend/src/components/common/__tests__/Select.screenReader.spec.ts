@@ -39,16 +39,31 @@ describe('what a screen reader says about a Select', () => {
   })
 
   it.each([false, true])('is the option that the arrow keys reached (search: %s)', async (searchable) => {
-    await mountSelect({ searchable }).get('button').trigger('click')
+    const trigger = mountSelect({ searchable, ariaLabel: 'Account' }).get('button')
+    await trigger.trigger('click')
     await nextTick()
     await nextTick()
     const focused = document.activeElement!
+    const list = document.getElementById(trigger.attributes('aria-controls')!)
+    expect(list?.getAttribute('role')).toBe('listbox')
+    expect(list?.getAttribute('aria-label')).toBe('Account')
+    if (searchable) {
+      expect(focused.getAttribute('aria-controls')).toBe(list?.id)
+      expect(list?.contains(focused)).toBe(false)
+    } else {
+      expect(focused).toBe(list)
+    }
     expect(textOf(focused.getAttribute('aria-activedescendant')!)).toEqual(['First'])
 
     focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     await nextTick()
 
     expect(textOf(focused.getAttribute('aria-activedescendant')!)).toEqual(['Second'])
+    expect(list?.contains(document.getElementById(focused.getAttribute('aria-activedescendant')!))).toBe(true)
+    focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(trigger.attributes('aria-controls')).toBeUndefined()
+    expect(document.activeElement).toBe(trigger.element)
   })
 
   it('is in the language of the console for the clear button', () => {
