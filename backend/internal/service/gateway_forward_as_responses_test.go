@@ -231,8 +231,14 @@ func TestAppendRawJSON_EmptyObjectPlaceholder(t *testing.T) {
 	t.Parallel()
 
 	fragment := `{"query":"status"}`
-	require.JSONEq(t, fragment, string(appendRawJSON(json.RawMessage("{ \n\t }"), fragment)))
-	require.Equal(t, `{"existing":true}{"query":"status"}`, string(appendRawJSON(json.RawMessage(`{"existing":true}`), fragment)))
+	require.JSONEq(t, fragment, string(new(anthropicBlockBuffer).appendRawJSON(json.RawMessage("{ \n\t }"), fragment)))
+	require.Equal(t, `{"existing":true}{"query":"status"}`, string(new(anthropicBlockBuffer).appendRawJSON(json.RawMessage(`{"existing":true}`), fragment)))
+	var buf anthropicBlockBuffer
+	var input json.RawMessage
+	for _, part := range []string{" \n{", "\t", "}\r", fragment} {
+		input = buf.appendRawJSON(input, part)
+	}
+	require.Equal(t, fragment, string(input))
 }
 
 func TestHandleResponsesStreamingResponse_RestoresNamespaceTool(t *testing.T) {
