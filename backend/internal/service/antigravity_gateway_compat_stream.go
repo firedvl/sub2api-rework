@@ -58,7 +58,14 @@ func (a *antigravityChatStreamAdapter) Finalize(writer *antigravityClientWriter)
 }
 
 func (a *antigravityChatStreamAdapter) WriteError(writer *antigravityClientWriter, reason string) {
-	writer.Fprintf("data: {\"error\":{\"message\":%q,\"type\":\"upstream_error\"}}\n\n", reason)
+	writer.Fprintf("data: {\"error\":{\"message\":%q,\"type\":\"upstream_error\",\"code\":%q}}\n\n", antigravityStreamErrorMessages[reason], reason)
+}
+
+var antigravityStreamErrorMessages = map[string]string{
+	"stream_read_error":  "Upstream response stream was interrupted",
+	"stream_timeout":     "Upstream response stream timed out",
+	"response_too_large": "Upstream response exceeded the size limit",
+	"empty_stream":       "Upstream sent an empty answer",
 }
 
 func (a *antigravityChatStreamAdapter) emitResponseEvent(event *apicompat.ResponsesStreamEvent, writer *antigravityClientWriter) {
@@ -101,7 +108,7 @@ func (a *antigravityResponsesStreamAdapter) Finalize(writer *antigravityClientWr
 }
 
 func (a *antigravityResponsesStreamAdapter) WriteError(writer *antigravityClientWriter, reason string) {
-	writer.Fprintf("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"upstream_error\",\"message\":%q}}\n\n", reason)
+	writer.Fprintf("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"upstream_error\",\"code\":%q,\"message\":%q}}\n\n", reason, antigravityStreamErrorMessages[reason])
 }
 
 func (a *antigravityResponsesStreamAdapter) emitResponseEvent(

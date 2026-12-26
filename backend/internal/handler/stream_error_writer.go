@@ -63,12 +63,16 @@ func (w *streamErrorWriter) begin() {
 
 func (w *streamErrorWriter) Write(body []byte) (int, error) {
 	w.begin()
-	status := int(w.failed.Swap(0))
+	status, reply := int(w.failed.Swap(0)), body
 	if status == 0 {
 		status = w.startStreamForCodex(body)
 	}
+	if event, isError := bytes.CutPrefix(body, []byte("event: error\ndata: ")); isError && isCodex(w.c) {
+		// Codex skips "error" events and then reports only a lost connection.
+		status, reply = http.StatusBadGateway, bytes.TrimSpace(event)
+	}
 	if status != 0 {
-		if err := w.writeErrorEvent(body, status); err != nil {
+		if err := w.writeErrorEvent(reply, status); err != nil {
 			return 0, err
 		}
 		return len(body), nil
