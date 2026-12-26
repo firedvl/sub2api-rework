@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -537,6 +538,76 @@ func TestAccountTestService_GrokVideoUpstreamErrorIsNotMaskedAsSuccess(t *testin
 	require.Contains(t, rec.Body.String(), `"type":"error"`)
 	require.Contains(t, rec.Body.String(), "Grok videos API returned 400")
 	require.NotContains(t, rec.Body.String(), `"success":true`)
+}
+
+func TestGrokVideoPreviewRequiresCompleteResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  io.Reader
+		content io.Reader
+		wantOK  bool
+	}{
+		{"broken status", io.MultiReader(strings.NewReader(`{"status":"done","url":"https://example.test/clip"}`), passthroughErrReadCloser{}), nil, false},
+		{"empty preview", strings.NewReader(`{"status":"done"}`), strings.NewReader(""), false},
+		{"broken preview", strings.NewReader(`{"status":"done"}`), io.MultiReader(strings.NewReader("part"), passthroughErrReadCloser{}), false},
+		{"complete preview", strings.NewReader(`{"status":"done"}`), strings.NewReader("clip"), true},
+		{"hosted preview", strings.NewReader(`{"status":"done","url":"https://example.test/clip"}`), nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			upstream := &httpUpstreamRecorder{responses: []*http.Response{
+				{StatusCode: http.StatusAccepted, Body: io.NopCloser(strings.NewReader(`{"id":"job"}`))},
+				{StatusCode: http.StatusOK, Body: io.NopCloser(tc.status)},
+			}}
+			if tc.content != nil {
+				upstream.responses = append(upstream.responses, &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(tc.content)})
+			}
+			svc := &AccountTestService{httpUpstream: upstream}
+			account := &Account{Platform: PlatformGrok, Type: AccountTypeOAuth}
+			err := svc.testGrokVideoGeneration(c, t.Context(), account, "test", "grok-imagine-video", "clip", AccountTestOptions{})
+			if tc.wantOK {
+				require.NoError(t, err)
+				require.Contains(t, rec.Body.String(), `"success":true`)
+			} else {
+				require.Error(t, err)
+				require.Contains(t, rec.Body.String(), `"type":"error"`)
+				require.NotContains(t, rec.Body.String(), `"type":"video"`)
+				require.NotContains(t, rec.Body.String(), `"success":true`)
+			}
+		})
+	}
+}
+
+type stalledGrokVideoPoll struct{ httpUpstreamRecorder }
+
+func (s *stalledGrokVideoPoll) Do(req *http.Request, proxy string, id int64, concurrency int) (*http.Response, error) {
+	if req.Method == http.MethodPost {
+		return s.httpUpstreamRecorder.Do(req, proxy, id, concurrency)
+	}
+	if _, ok := req.Context().Deadline(); !ok {
+		return nil, errors.New("missing poll deadline")
+	}
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestGrokVideoStatusHasDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+		upstream := &stalledGrokVideoPoll{}
+		upstream.resp = &http.Response{StatusCode: http.StatusAccepted, Body: io.NopCloser(strings.NewReader(`{"id":"job"}`))}
+		svc := &AccountTestService{httpUpstream: upstream}
+		account := &Account{Platform: PlatformGrok, Type: AccountTypeOAuth}
+		start := time.Now()
+		err := svc.testGrokVideoGeneration(c, t.Context(), account, "test", "grok-imagine-video", "clip", AccountTestOptions{})
+		require.Error(t, err)
+		require.Equal(t, time.Minute, time.Since(start))
+		require.Contains(t, rec.Body.String(), "still processing after 60s")
+	})
 }
 
 type grokRealtimeTestConn struct {

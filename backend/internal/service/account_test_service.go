@@ -1477,22 +1477,29 @@ func (s *AccountTestService) testGrokVideoGeneration(c *gin.Context, ctx context
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid Grok video status URL: %s", err.Error()))
 	}
 
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			return s.sendErrorAndEnd(c, "Grok video poll canceled")
-		}
-		statusReq, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
+	pollCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for pollCtx.Err() == nil {
+		statusReq, err := http.NewRequestWithContext(pollCtx, http.MethodGet, statusURL, nil)
 		if err != nil {
 			return s.sendErrorAndEnd(c, "Failed to create Grok video status request")
 		}
 		s.applyGrokTestRequestHeaders(statusReq, account, authToken, "application/json")
 		statusResp, err := s.httpUpstream.Do(statusReq, s.grokTestProxyURL(account), account.ID, account.Concurrency)
 		if err != nil {
+			if pollCtx.Err() != nil {
+				break
+			}
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video status failed: %s", err.Error()))
 		}
-		statusBody, _ := io.ReadAll(statusResp.Body)
+		statusBody, err := io.ReadAll(statusResp.Body)
 		_ = statusResp.Body.Close()
+		if pollCtx.Err() != nil {
+			break
+		}
+		if err != nil {
+			return s.sendErrorAndEnd(c, "Failed to read Grok video status")
+		}
 		if statusResp.StatusCode != http.StatusOK && statusResp.StatusCode != http.StatusAccepted {
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video status returned %d: %s", statusResp.StatusCode, string(statusBody)))
 		}
@@ -1510,10 +1517,12 @@ func (s *AccountTestService) testGrokVideoGeneration(c *gin.Context, ctx context
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video failed: %s", string(statusBody)))
 		}
 		select {
-		case <-ctx.Done():
-			return s.sendErrorAndEnd(c, "Grok video poll canceled")
+		case <-pollCtx.Done():
 		case <-time.After(3 * time.Second):
 		}
+	}
+	if ctx.Err() != nil {
+		return s.sendErrorAndEnd(c, "Grok video poll canceled")
 	}
 	return s.sendErrorAndEnd(c, "Grok video still processing after 60s (request_id="+requestID+")")
 }
@@ -1549,7 +1558,6 @@ func (s *AccountTestService) emitGrokVideoResult(c *gin.Context, ctx context.Con
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video content download failed: %s", err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20)) // 64 MiB cap for admin preview
 	if resp.StatusCode != http.StatusOK {
 		// Fall back to status URL when binary content is unavailable.
 		if videoURL != "" {
@@ -1558,7 +1566,15 @@ func (s *AccountTestService) emitGrokVideoResult(c *gin.Context, ctx context.Con
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
 		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 301))
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok video content returned %d: %s", resp.StatusCode, truncateString(string(body), 300)))
+	}
+	body, err := readUpstreamResponseBodyLimited(resp.Body, 64<<20)
+	if errors.Is(err, ErrUpstreamResponseBodyTooLarge) {
+		return s.sendErrorAndEnd(c, "Grok video exceeds the 64 MiB preview limit")
+	}
+	if err != nil || len(body) == 0 {
+		return s.sendErrorAndEnd(c, "Failed to read a complete Grok video preview")
 	}
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" || strings.HasPrefix(ct, "application/octet-stream") {
